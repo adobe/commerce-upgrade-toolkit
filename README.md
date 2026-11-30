@@ -41,7 +41,7 @@ node --version
 npm --version
 ```
 
-Confirm Node.js 22+ before continuing.
+Confirm Node.js 22+ and npm are available before continuing.
 
 **2. Install Adobe I/O CLI**
 
