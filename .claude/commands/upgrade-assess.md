@@ -36,7 +36,7 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
    wording" so the instance, version pair, individual commands, ambient mounts, attestation and
    files are all named in that one confirmation): exact project path and
    container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan, one UCT scan with `--ignore-current-version-compatibility-issues`
+   (the `next-steps` status helper, PHPCompatibility/PHPStan (including, when the project has none, the isolated `composer require phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
    or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
    lookups for third-party packages, normalization, controlled URL helper, read-only source
    helper) and the metadata files this command will write. The user attests the instance is
@@ -56,8 +56,9 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
 Apply `uct-install`'s **Assessment prerequisite** before collecting UCT evidence or
 generating scan-dependent reports. Reuse its Magento, Composer and standalone probes in
 the verified environment; do not create a second detection or installation flow.
-never install dependencies in this command. If missing, offer the human-run installation
-procedure, then re-probe afterward. If installation is declined or fails, continue only
+Never install dependencies in this command except the `uct-install` Step 3 standalone UCT
+install into `var/ccua/uct-standalone`, and only after the user's explicit approval of that
+choice. If missing, offer that install, then re-probe afterward. If installation is declined or fails, continue only
 after the user's explicit incomplete-assessment choice; otherwise pause.
 Use the shared failure recovery for `execution-failed` and `normalization-unsupported`;
 installed tooling is not completed evidence. A later scan/capture/normalization failure
