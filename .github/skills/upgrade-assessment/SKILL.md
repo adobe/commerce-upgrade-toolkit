@@ -69,9 +69,37 @@ Each section writes one object into the assessment data (Section 5). Every table
 - Scope: `app/code` and `app/design` only (never `vendor/`).
 - Routine-scope commands, run with the detected `containerPrefix` and typed arguments:
   `vendor/bin/phpcs --standard=PHPCompatibility --runtime-set testVersion <phpVersion> app/code app/design`
-  and, when the project has `phpstan.neon`, `vendor/bin/phpstan analyse -c phpstan.neon`.
-- If the tools are not installed, do not install them: record `NOT ASSESSED` and add the
-  exact human-run command to the runbook.
+  and PHPStan (mandatory; see "PHPStan resolution" below).
+- **PHPStan resolution** (never touches the project's `composer.json`/`composer.lock`).
+  The PHP version is the target PHP of the hop being run, converted to PHPStan's id
+  (`major*10000 + minor*100`, for example PHP 8.5 -> `80500`):
+  1. Project has `vendor/bin/phpstan`: use it with the generated config from step 3.
+  2. Not installed: install it into an isolated tool directory, `.ccua/tools/phpstan/`
+     (gitignored, own `composer.json`), by running `composer require phpstan/phpstan
+     --no-interaction --no-plugins --no-scripts` inside that directory only. This exact
+     command and directory are named in the single Step 0 approval.
+  3. Generate `.ccua/tools/phpstan/phpstan.neon` containing only `parameters:` with
+     `phpVersion: <id>`, `level: 6` and `bootstrapFiles` (the project's `vendor/autoload.php`).
+     Scan paths are passed on the command line, like the PHPCompatibility run, so they resolve
+     from the project root. Run from the project root:
+     `vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --error-format=json --no-progress app/code app/design`
+     (or `.ccua/tools/phpstan/vendor/bin/phpstan` in the isolated case). Always use this
+     generated config so the hop's target `phpVersion` is applied; a project `phpstan.neon`
+     is not used for the assessment unless it already sets that same `phpVersion`.
+  4. Normalize results into `upgrade-findings.json` as a separate PHP section (distinct
+     from UCT). PHPCompatibility findings merge into the same PHP section.
+     Level 6 output is mostly type/missing-class hygiene, not target-PHP breakage. Count
+     only compatibility findings in the PHP section: messages whose text starts with
+     `Deprecated in PHP` / contains `is deprecated in PHP`, or whose identifier is one of
+     `parameter.implicitlyNullable`, `cast.deprecated`, `*.removed`, `function.deprecated`,
+     `method.deprecated`, `class.deprecated`, `constant.deprecated`, `property.deprecated`.
+     Report the remaining messages only as one excluded-total line (for example "6,058
+     level-6 type messages excluded"), never as PHP breakage. Group rows by rule and
+     module, and state that analysis emulates the target `phpVersion` on the container's
+     actual PHP, so it is static evidence, not a runtime test.
+  5. Only if the install or run fails (no network, no Composer, approval declined): record
+     `NOT ASSESSED` with the stated reason, a visible blocker and the exact human-run
+     commands. Never report PHP as clean when it was not analysed.
 - Output rows: severity, module, file:line, rule id, short escaped message, complexity.
 
 ### 3.2 Adobe Commerce (UCT) compatibility — single scan with current-version issues ignored
@@ -259,9 +287,9 @@ operations.
 ### 3.10 Template conformance (Professional Services template details)
 
 Apply these in addition to 3.1–3.9; they come from the PS assessment template.
-- **PHP (3.1):** when no `phpstan.neon` exists, propose one with `phpVersion` set to the
-  target (for example `80500`), `level: 6` and paths `app/code`, `app/design`; present it as
-  a human-run proposal, not a write. Classify PHP findings as deprecated (for example
+- **PHP (3.1):** use the generated config from 3.1 (`phpVersion` = the hop's target PHP
+  id, for example `80500`, `level: 6`; paths `app/code app/design` on the command line);
+  fall back to a human-run proposal only when the isolated run fails. Classify PHP findings as deprecated (for example
   `utf8_encode()`, dynamic properties, nullable arguments to internal functions).
 - **UCT (3.2):** use `uct-install` Step 5's safe capture invocation for the live-verified
   executable, with the current and target versions, the ignore-current-version flag (or the
