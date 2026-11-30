@@ -2,6 +2,15 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [1.0.12]
+
+- Install UCT inside the project at `var/ccua/uct-standalone` for every Docker type instead of the machine's home directory (`~/.claude/tools/...`, `~/.aio-ccua/tools/...`), so agents can reliably detect it. `uct_runner.py` and `assess_tools.mjs next-steps` now default to and check that project-local path.
+- Allow the agent to run the standalone UCT install (`composer create-project magento/upgrade-compatibility-tool`, with `--ignore-platform-req=php` when the project's PHP is below 8.4) after the user explicitly approves the "install UCT into the project" choice, which shows the exact commands, working directory and effects. The install is limited to `var/ccua/uct-standalone`, is never auto-retried, and every other dependency change stays human-run.
+- Make PHPStan a mandatory part of PHP compatibility in `/upgrade-hop` (new Step 2b) and `/upgrade-assess`: use the project's `vendor/bin/phpstan`, or install it only into the isolated `.ccua/tools/phpstan/` directory without touching the project's `composer.json`/`composer.lock`. Results are normalized as a PHP section separate from UCT and rendered as 2.1 PHP Compatibility (UCT stays 2.2) in hop and assessment reports. If PHPStan cannot run, the report records `NOT ASSESSED` with a blocker and human-run commands, never a clean result.
+- Include the PHPStan run and its isolated install in the single approval confirmation for `/upgrade-hop` analysis mode.
+- Update tests for the new UCT path and runner defaults.
+- No change to approval, write-scope, encryption or sensitive-action gates; Composer install/update/config/auth for the project itself, SSH and Cloud CLIs stay outside routine scope.
+
 ## [1.0.11]
 
 - Treat the credentials that local stacks mount into the PHP container (Warden's host `~/.composer`, its SSH volume and the forwarded SSH agent socket) as ambient developer credentials: they no longer pause or block assessment/hop execution, and the workflow never asks the user to remove them. The approval names them; agents still never read, list or print them, and "host credential exclusions" is clarified to cover the agent's own native tools only.
