@@ -245,3 +245,27 @@ if (process.argv[3] === 'list') {
     assert.equal(existsSync(join(dir, 'probe.txt')), false);
   }));
 }
+
+for (const prefix of ['.claude', '.github']) {
+  test(`${prefix} --mutagen-flush does nothing when no Mutagen session syncs the project`, () => fixture((dir) => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'mutagen'), '#!/usr/bin/env node\nprocess.stdout.write("[]");\n', { mode: 0o755 });
+    const result = spawnSync('python3', ['-B', join(root, prefix, 'scripts/capture_uct.py'), '--project-root', '.',
+      '--agent', prefix === '.claude' ? 'claude-code' : 'github-copilot', '--mode', 'file', '--mutagen-flush', '--',
+      process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1].split("=")[1], "{\\"errors\\":[],\\"warnings\\":[]}")',
+      '--', '--json-output-path={uct-report}'].map(arg => arg),
+    { cwd: dir, encoding: 'utf8', timeout: 10000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(dir, prefix, 'context/upgrade-findings.json'), 'utf8'), '{"errors":[],"warnings":[]}');
+  }));
+  test(`${prefix} container-run UCT capture commands pass --mutagen-flush; host-run ones do not`, () => {
+    const text = read(prefix === '.claude' ? '.claude/skills/uct-install.md' : '.github/skills/uct-install/SKILL.md');
+    const commands = [...text.matchAll(/```bash\n(python3 \S*capture_uct\.py[\s\S]*?)```/g)].map(match => match[1]);
+    assert.ok(commands.length >= 4);
+    for (const command of commands) {
+      const container = /\{containerPrefix\} php /.test(command);
+      assert.equal(command.includes('--mutagen-flush'), container, command);
+    }
+  });
+}

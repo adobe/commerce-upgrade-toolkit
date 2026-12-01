@@ -57,21 +57,30 @@ def read_capture(descriptor):
 
 
 def mutagen_flush(root):
-    """Flush the one Mutagen session that syncs this project root, so container writes reach the host."""
-    listing = subprocess.run(["mutagen", "sync", "list", "--template", "{{json .}}"],
-                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    """Flush the one Mutagen session that syncs this project root so container writes reach the host.
+
+    Returns False (nothing to do) when Mutagen is not installed or no active session syncs the root,
+    so the flag is safe to pass on every container-run scan."""
+    try:
+        listing = subprocess.run(["mutagen", "sync", "list", "--template", "{{json .}}"],
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    except FileNotFoundError:
+        return False
     if listing.returncode != 0:
         raise ValueError("mutagen session list failed")
     sessions = json.loads(listing.stdout or b"[]")
     matches = [item.get("identifier") for item in sessions
                if os.path.realpath(item.get("alpha", {}).get("path", "")) == os.path.realpath(root)
                and not item.get("paused")]
+    if not matches:
+        return False
     if len(matches) != 1 or not re.fullmatch(r"sync_[A-Za-z0-9]{10,64}", str(matches[0])):
         raise ValueError("expected exactly one active mutagen session for the project root")
     flushed = subprocess.run(["mutagen", "sync", "flush", matches[0]], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=False)
     if flushed.returncode != 0:
         raise ValueError("mutagen sync flush failed")
+    return True
 
 
 def raw_state(directory):
@@ -107,7 +116,8 @@ def main():
     parser.add_argument("--mode", choices=("stdout", "file"), required=True)
     parser.add_argument("--mutagen-flush", action="store_true",
                         help="after a file-mode scan run in a container, flush the project's Mutagen sync "
-                             "session and adopt the synced capture file (no-follow, regular, single link)")
+                             "session and adopt the synced capture file (no-follow, regular, single link); "
+                             "does nothing when Mutagen is not installed or no session syncs the project")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     descriptors = []
@@ -153,11 +163,11 @@ def main():
             raise ValueError("scan command failed")
         if args.mutagen_flush:
             phase = "sync flush"
-            mutagen_flush(root)
-            # Mutagen replaces the file with a new inode; re-open it no-follow inside the private
-            # 0700 directory and validate it as a regular single-link file instead of the old descriptor.
-            capture_fd = os.open("report.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=temporary_fd)
-            descriptors.append(capture_fd)
+            if mutagen_flush(root):
+                # Mutagen replaces the file with a new inode; re-open it no-follow inside the private
+                # 0700 directory and validate it as a regular single-link file instead of the old descriptor.
+                capture_fd = os.open("report.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=temporary_fd)
+                descriptors.append(capture_fd)
         phase = "capture validation"
         current = os.stat("report.json", dir_fd=temporary_fd, follow_symlinks=False)
         if not stat.S_ISREG(current.st_mode) or identity(current) != identity(os.fstat(capture_fd)):
