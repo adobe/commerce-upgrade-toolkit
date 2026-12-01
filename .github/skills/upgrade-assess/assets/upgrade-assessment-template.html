@@ -95,7 +95,7 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
 
   <div class="tabs">
     <button class="tab-btn active" onclick="showTab(0)">1. Code Compatibility</button>
-    <button class="tab-btn" onclick="showTab(1)">2. Cloud Services</button>
+    <button class="tab-btn" onclick="showTab(1)">2. {{SERVICES_TAB_LABEL}}</button>
     <button class="tab-btn" onclick="showTab(2)">3. Third-Party Modules</button>
     <button class="tab-btn" onclick="showTab(3)">4. Custom Modules</button>
     <button class="tab-btn" onclick="showTab(4)">5. Patches</button>
@@ -119,7 +119,9 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   </div>
 
   <div class="tab-content">
-    <h2>2. Cloud Services Upgrade</h2>
+    <!-- {{SERVICES_TAB_LABEL}} / {{SERVICES_TITLE}}: "Cloud Services" / "Cloud Services Upgrade" for a Cloud profile,
+         otherwise "Platform Services" / "Platform Services Upgrade" with no Cloud-only content. -->
+    <h2>2. {{SERVICES_TITLE}}</h2>
     <table id="services-table"><thead><tr><th>Service</th><th>Current Version</th><th>Upgrade Version</th><th>Comments</th></tr></thead><tbody>{{SERVICES_ROWS}}</tbody></table>
     {{SERVICES_NOTES}}
   </div>

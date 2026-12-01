@@ -424,9 +424,15 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    (`# | Severity | Module | File:Line | Effort | Issue`); 1.2 Adobe Commerce target version
    compatibility, UCT critical-only differential (`# | Severity | Module | Domain |
    File:Line | Effort | Issue`) with a short legend of critical codes.
-2. **Cloud Services Upgrade** — `Service | Current Version | Upgrade Version | Comments`,
-   a brief per-service list, the support-ticket note (open 30 days before enforcement,
-   validate on non-production first) and the system-requirements and lifecycle-policy links.
+2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
+   profile) — `Service | Current Version | Upgrade Version | Comments`, a brief per-service
+   list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
+   the support-ticket note (open 30 days before enforcement, validate on non-production
+   first). When the source is not a Cloud template (`hostingProfile: on-premises`), use the
+   Platform title and omit every Cloud-only item: Adobe Support tickets, `ece-tools`,
+   `.magento.app.yaml`/`services.yaml`/`.magento.env.yaml`, the Cloud patches package and
+   Cloud environment names. Treat the `magento-cloud-metapackage` alone as a Cloud signal
+   only when the user confirms a Cloud hosting profile; label it as a package signal.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
    Target | PHP | Commerce | Evidence | Decision | Findings (UCT/PHP) | Effort | Risk`,
    method bullets and the decision legend.

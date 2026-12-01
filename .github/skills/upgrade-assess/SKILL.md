@@ -134,7 +134,7 @@ dispatch `commerce-documentation-engineer` with the data file path and the repor
 - `.github/reports/upgrade-assessment-{date}.html`
 - `.github/reports/upgrade-assessment-{date}.md`
 
-Give the agent the HTML template `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout".
+Give the agent the HTML template `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
 
 Include the **Document report persistence handoff** from `write-scope`: if the child lacks
 write tools, the approved parent may persist only the complete reviewed proposals for these
