@@ -37,7 +37,8 @@ const SKILL_COMMANDS = new Set([
 
 // context/*.html templates that move under their owning skill's assets/ folder.
 const CONTEXT_ASSET_OWNERS = {
-  'upgrade-report-template.html': 'upgrade-hop-report'
+  'upgrade-report-template.html': 'upgrade-hop-report',
+  'upgrade-assessment-template.html': 'upgrade-assess'
 }
 
 // applyTo scoping for converted guardrails -> instructions (avoid "**" overreach).

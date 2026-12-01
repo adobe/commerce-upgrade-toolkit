@@ -134,6 +134,8 @@ dispatch `commerce-documentation-engineer` with the data file path and the repor
 - `.github/reports/upgrade-assessment-{date}.html`
 - `.github/reports/upgrade-assessment-{date}.md`
 
+Give the agent the HTML template `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout".
+
 Include the **Document report persistence handoff** from `write-scope`: if the child lacks
 write tools, the approved parent may persist only the complete reviewed proposals for these
 two files. Read back and verify each document before printing its path as a saved artifact.

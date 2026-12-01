@@ -71,6 +71,10 @@ Boundary reason     — one line: why this hop stops here (from hopPlan.reason)
   and quarantined findings remain human-review blockers rather than classified safe findings.
   Project commands require approved routine scope in the local/dev non-production host."
 
+[Layout] Use report-branding's "Shared HTML layout": full viewport width (no max-width),
+the same header, banner, tab bar and filter-chip styling as the Upgrade Assessment HTML (its CSS/JS
+in `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` is the reference). Filter keys here: `data-sev` and `data-dom`.
+
 [Tabs]
   Tab 1: Planned Tasks         (default active)
   Tab 2: Findings Detail

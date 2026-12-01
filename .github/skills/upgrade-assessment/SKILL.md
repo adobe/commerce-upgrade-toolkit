@@ -406,6 +406,12 @@ reporting either document as saved:
 - HTML: `.github/reports/upgrade-assessment-{date}.html`
 - Markdown: `.github/reports/upgrade-assessment-{date}.md`
 
+HTML layout: start from `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` and follow `report-branding`'s
+"Shared HTML layout": full viewport width, one tab per chapter (1-5), and interactive filter
+chips on the larger tables (1.1/1.2 by severity and module/domain, 3 by decision, 4 by
+status, 5 by action) using `data-<key>` attributes on each row. Same look and navigation as
+the PRE-HOP PLAN report. Filters are display-only: every row stays in the DOM and prints.
+
 Apply `report-branding` to both formats: shared title metadata and attribution, the same
 evidence-status banner and a visible plain-language blocker/gap summary before the chapters.
 Keep the existing five-chapter client structure; branding adds no new assessment procedure.
