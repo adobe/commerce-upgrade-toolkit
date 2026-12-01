@@ -327,7 +327,7 @@ async function generateContext (skillNames) {
   let mirrored = 0
   for (const file of files) {
     const owner = CONTEXT_ASSET_OWNERS[file]
-    if (owner && skillNames.includes(owner)) {
+    if (owner && (skillNames.includes(owner) || SKILL_COMMANDS.has(owner))) {
       const assetsDir = path.join(githubDir, 'skills', owner, 'assets')
       await fs.ensureDir(assetsDir)
       await fs.copy(path.join(srcDir, file), path.join(assetsDir, file), { overwrite: true })
