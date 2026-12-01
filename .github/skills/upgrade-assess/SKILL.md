@@ -41,7 +41,7 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
    wording" so the instance, version pair, individual commands, ambient mounts, attestation and
    files are all named in that one confirmation): exact project path and
    container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan (including, when the project has none, the isolated `composer require phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
+   (the `next-steps` status helper, PHPCompatibility/PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated pinned `composer require --dev phpstan/phpstan:2.1.32` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
    or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
    lookups for third-party packages, normalization, controlled URL helper, read-only source
    helper) and the metadata files this command will write. The user attests the instance is

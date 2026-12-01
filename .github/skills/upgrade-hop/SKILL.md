@@ -23,7 +23,7 @@ requesting missing inputs. Group available planning facts and missing questions 
 `unknown`/`skip for now`. Before project commands, obtain one user attestation that the instance
 is local/dev non-production, plus live approval of the known instance/hop/routine scope, in a
 single confirmation, worded as `write-scope`'s "Required approval wording" (instance, version pair,
-individual routine commands including the `next-steps` helper and, in analysis mode, the PHPStan run (and its isolated `.ccua/tools/phpstan/` install when the project has none), ambient mounts, attestation, files
+individual routine commands including the `next-steps` helper and, in analysis mode, the PHPStan baseline and target runs (and its isolated, pinned `.ccua/tools/phpstan/` install), ambient mounts, attestation, files
 to write); do not demand a confirmed hop plan before proposing one. Name any ambient
 developer mounts the environment reports (Composer home, SSH volume/agent socket) in that
 confirmation. They are expected local-stack defaults, are never read, and are not a blocker;
@@ -578,16 +578,18 @@ Keep unresolved quarantine findings blocking even though the scan ran.
 ### Step 2b: PHP Compatibility (PHPStan)
 
 Run in the same approved routine scope as Step 2 (name the commands below in the single
-Step 0 confirmation). Apply `upgrade-assessment` §3.1 "PHPStan resolution" for the target PHP
-of this hop (`phpVersion` id = target PHP, for example 8.5 -> `80500`): use the project's
-`vendor/bin/phpstan`, or install it only into the isolated `.ccua/tools/phpstan/` directory
-(`composer require phpstan/phpstan --no-interaction --no-plugins --no-scripts` run inside
-that directory, never against the project's `composer.json`/`composer.lock`). Generate
-`.ccua/tools/phpstan/phpstan.neon` (`phpVersion`, `level: 6`, project `vendor/autoload.php`
-as bootstrap) and run from the project root:
-`vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --error-format=json --no-progress app/code app/design`
-(or the isolated binary). Normalize the
-results into `context/upgrade-findings.json` as a PHP section separate from UCT; Step 8's
+Step 0 confirmation). Apply `upgrade-assessment` §3.1 "PHPStan resolution" (baseline method)
+for this hop: install PHPStan standalone and pinned (`composer require --dev
+phpstan/phpstan:2.1.32 --no-interaction --no-plugins --no-scripts`, run only inside the
+isolated `.ccua/tools/phpstan/` directory, never against the project's `composer.json`/
+`composer.lock`; the project's own `vendor/bin/phpstan` is not used). Generate the baseline of
+existing issues at the current PHP id (`--generate-baseline`), then switch the generated
+`.ccua/tools/phpstan/phpstan.neon` to the target PHP id (for example 8.5 -> `80500`) with the
+baseline included, and run the analysis again from the project root with
+`--autoload-file=vendor/autoload.php --error-format=json --no-progress app/code app/design`.
+Non-ignorable messages that also occur at the current PHP (which a baseline cannot hold) are subtracted using a current-PHP JSON run. Only findings introduced by the PHP change remain; they are not necessarily critical errors and
+do not replace runtime testing on the target PHP. Normalize them into
+`context/upgrade-findings.json` as a PHP section separate from UCT; Step 8's
 PDF renders them as 2.1 PHP Compatibility (UCT stays 2.2). If install, approval or run fails,
 record `NOT ASSESSED` with the reason, a visible blocker and the human-run commands; never
 report PHP as clean. A PHPStan failure does not block the independent UCT scan.
