@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import subprocess
@@ -55,6 +56,24 @@ def read_capture(descriptor):
     return raw
 
 
+def mutagen_flush(root):
+    """Flush the one Mutagen session that syncs this project root, so container writes reach the host."""
+    listing = subprocess.run(["mutagen", "sync", "list", "--template", "{{json .}}"],
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=False)
+    if listing.returncode != 0:
+        raise ValueError("mutagen session list failed")
+    sessions = json.loads(listing.stdout or b"[]")
+    matches = [item.get("identifier") for item in sessions
+               if os.path.realpath(item.get("alpha", {}).get("path", "")) == os.path.realpath(root)
+               and not item.get("paused")]
+    if len(matches) != 1 or not re.fullmatch(r"sync_[A-Za-z0-9]{10,64}", str(matches[0])):
+        raise ValueError("expected exactly one active mutagen session for the project root")
+    flushed = subprocess.run(["mutagen", "sync", "flush", matches[0]], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, check=False)
+    if flushed.returncode != 0:
+        raise ValueError("mutagen sync flush failed")
+
+
 def raw_state(directory):
     try:
         metadata = os.stat(REPORT, dir_fd=directory, follow_symlinks=False)
@@ -86,6 +105,9 @@ def main():
     parser.add_argument("--project-root", default=".")
     parser.add_argument("--agent", choices=("claude-code", "github-copilot"), required=True)
     parser.add_argument("--mode", choices=("stdout", "file"), required=True)
+    parser.add_argument("--mutagen-flush", action="store_true",
+                        help="after a file-mode scan run in a container, flush the project's Mutagen sync "
+                             "session and adopt the synced capture file (no-follow, regular, single link)")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     descriptors = []
@@ -99,6 +121,8 @@ def main():
         if not command:
             raise ValueError("missing approved command argv")
         outputs = [arg for arg in command if arg.startswith("--json-output-path")]
+        if args.mutagen_flush and args.mode != "file":
+            raise ValueError("--mutagen-flush applies to file mode only")
         if outputs != ([PLACEHOLDER] if args.mode == "file" else []):
             raise ValueError("only the private output placeholder is permitted")
         root = os.path.abspath(args.project_root)
@@ -127,6 +151,13 @@ def main():
         if result.returncode != 0:
             print("UCT command exit status: " + str(result.returncode), file=sys.stderr)
             raise ValueError("scan command failed")
+        if args.mutagen_flush:
+            phase = "sync flush"
+            mutagen_flush(root)
+            # Mutagen replaces the file with a new inode; re-open it no-follow inside the private
+            # 0700 directory and validate it as a regular single-link file instead of the old descriptor.
+            capture_fd = os.open("report.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=temporary_fd)
+            descriptors.append(capture_fd)
         phase = "capture validation"
         current = os.stat("report.json", dir_fd=temporary_fd, follow_symlinks=False)
         if not stat.S_ISREG(current.st_mode) or identity(current) != identity(os.fstat(capture_fd)):
@@ -161,6 +192,11 @@ def main():
     except (OSError, ValueError, RecursionError):
         print("UCT capture failed during " + phase + ". Stop; do not consume a previous report.",
               file=sys.stderr)
+        if phase == "capture validation" and args.mode == "file":
+            print("If UCT ran in a container with a file-sync tool such as Mutagen, the sync may "
+                  "have replaced the capture file (new inode) or not delivered it yet (empty report). "
+                  "Retry with --mutagen-flush, exclude " + context + "/.uct-capture-* from sync, or run UCT "
+                  "through uct_runner.py on the host; the check is intentional and is not bypassed.", file=sys.stderr)
         if private and not published:
             print("Private audit capture retained for human review: " + private, file=sys.stderr)
         if published:

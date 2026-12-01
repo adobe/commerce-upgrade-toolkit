@@ -2,6 +2,14 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [1.0.13]
+
+- Fix `capture_uct.py` rejecting a valid UCT report when UCT runs inside the project container on a Mutagen-synced project. Mutagen replaces the container-written capture file on the host (new inode, or not yet delivered), so the helper failed in "capture validation" with "capture path changed" or "empty UCT report" although the scan succeeded.
+- Add an opt-in `--mutagen-flush` flag (file mode only): after the scan the helper flushes the single active Mutagen session whose alpha path is the project root (`mutagen sync list` / `mutagen sync flush`), then re-opens the synced capture file no-follow inside its private 0700 folder and validates it as a regular single-link file. Without the flag the strict descriptor/inode check is unchanged.
+- Failures in the capture-validation phase now print an actionable hint (retry with `--mutagen-flush`, exclude the capture folder from sync, or run UCT through `uct_runner.py`). `uct-install` documents the Mutagen behaviour and options.
+- Add tests for the flush path (fake `mutagen`) and for rejecting the flag outside file mode.
+- No change to approval, write-scope, encryption or sensitive-action gates.
+
 ## [1.0.12]
 
 - Install UCT inside the project at `var/ccua/uct-standalone` for every Docker type instead of the machine's home directory (`~/.claude/tools/...`, `~/.aio-ccua/tools/...`), so agents can reliably detect it. `uct_runner.py` and `assess_tools.mjs next-steps` now default to and check that project-local path.

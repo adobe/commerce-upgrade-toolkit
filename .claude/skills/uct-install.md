@@ -358,6 +358,16 @@ The helper creates a private no-follow capture, rejects unsafe final destination
 launch, and atomically publishes only after rechecking them. Unrecognized prior raw artifacts
 require human archival before retry. Failed captures retain private audit files for human
 review; never consume a stale report. Exit 0 means capture completed, not a clean UCT scan.
+**Mutagen sync:** when UCT runs inside the container in file mode, Mutagen replaces the
+container-written capture file on the host. The helper then fails in "capture validation" with
+"capture path changed" (new inode) or "empty UCT report" (sync not yet delivered), even though the
+scan succeeded. When UCT runs in the container (`{containerPrefix}` modes) on a Mutagen-synced project,
+add `--mutagen-flush` to the `capture_uct.py` call (file mode only): after the scan the helper flushes the
+single active Mutagen session whose alpha path is the project root (`mutagen sync list` / `mutagen sync flush`),
+then re-opens the synced capture file no-follow inside its private 0700 folder and validates it as a
+regular single-link file. Without the flag the strict descriptor check is unchanged. Alternatives: run UCT through
+`uct_runner.py` (External runner mode, writes directly on the host), or keep `.claude/context/.uct-capture-*`
+(or `.github/context/...`) out of Mutagen sync. Never bypass or weaken the capture check otherwise.
 The helper executes approved argv without a shell; it is not a sandbox or consent mechanism
 and cannot restrict filesystem authority of malicious project code or same-user attackers.
 
