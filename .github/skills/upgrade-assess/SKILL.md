@@ -44,7 +44,7 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
    `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
    Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
    instance, version pair, individual routine commands (the `next-steps` status helper,
-   PHPCompatibility/PHPStan incl. the isolated `.ccua/tools/phpstan/` install when needed, one UCT
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated pinned `composer require --dev phpstan/phpstan:2.1.32` inside `.ccua/tools/phpstan/` only), one UCT
    scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
    read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
    developer mounts (expected, never read, never a blocker), the standing local/dev non-production
@@ -136,6 +136,8 @@ dispatch `commerce-documentation-engineer` with the data file path and the repor
 `upgrade-assessment.md` Section 6 to produce:
 - `.github/reports/upgrade-assessment-{date}.html`
 - `.github/reports/upgrade-assessment-{date}.md`
+
+Give the agent the HTML template `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
 
 Include the **Document report persistence handoff** from `write-scope`: if the child lacks
 write tools, the approved parent may persist only the complete reviewed proposals for these

@@ -66,6 +66,10 @@ Boundary reason     — one line: why this hop stops here (from hopPlan.reason)
   and quarantined findings remain human-review blockers rather than classified safe findings.
   Project commands require approved routine scope in the local/dev non-production host."
 
+[Layout] Use report-branding's "Shared HTML layout": full viewport width (no max-width),
+the same header, banner, tab bar and filter-chip styling as the Upgrade Assessment HTML (its CSS/JS
+in `.claude/context/upgrade-assessment-template.html` is the reference). Filter keys here: `data-sev` and `data-dom`.
+
 [Tabs]
   Tab 1: Planned Tasks         (default active)
   Tab 2: Findings Detail
@@ -266,7 +270,7 @@ Tab 7 — Notes
 Source: `context/upgrade-assessment.json` (must have passed `assess_tools.mjs validate`).
 Outputs (same HTML requirements below, plus a Markdown twin with identical chapters):
 `.claude/reports/upgrade-assessment-{date}.html` and `.md`. One tab per chapter:
-1 Introduction · 2 Code compatibility · 3 Platform and cloud services · 4 Core upgrade ·
+1 Introduction · 2 Code compatibility · 3 Platform services (Cloud services only for a Cloud profile) · 4 Core upgrade ·
 5 Third-party modules · 6 Custom modules · 7 Patches · 8 Composer and dependencies ·
 9 Complexity and delivery outline (includes risks and branching strategy) ·
 10 Open items and client inputs. Show complexity as High/Medium/Small/UNKNOWN badges with

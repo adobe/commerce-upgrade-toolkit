@@ -37,7 +37,8 @@ const SKILL_COMMANDS = new Set([
 
 // context/*.html templates that move under their owning skill's assets/ folder.
 const CONTEXT_ASSET_OWNERS = {
-  'upgrade-report-template.html': 'upgrade-hop-report'
+  'upgrade-report-template.html': 'upgrade-hop-report',
+  'upgrade-assessment-template.html': 'upgrade-assess'
 }
 
 // applyTo scoping for converted guardrails -> instructions (avoid "**" overreach).
@@ -326,7 +327,7 @@ async function generateContext (skillNames) {
   let mirrored = 0
   for (const file of files) {
     const owner = CONTEXT_ASSET_OWNERS[file]
-    if (owner && skillNames.includes(owner)) {
+    if (owner && (skillNames.includes(owner) || SKILL_COMMANDS.has(owner))) {
       const assetsDir = path.join(githubDir, 'skills', owner, 'assets')
       await fs.ensureDir(assetsDir)
       await fs.copy(path.join(srcDir, file), path.join(assetsDir, file), { overwrite: true })
