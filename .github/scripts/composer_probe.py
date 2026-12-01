@@ -5,6 +5,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run one read-only Composer metadata query inside the approved dev container.
 
+Two further ops, `resolve` and `fetch`, work only in the scratch directory
+`.ccua/tools/resolve` and never touch the project's composer.json, composer.lock or vendor/:
+`resolve` writes a generated composer.json (target Commerce product, the project's third-party
+requirements and `config.platform.php` set to the target PHP) and runs a lock-only
+`composer update --no-install`; `fetch` runs `composer archive` for one resolved package and
+extracts the tarball with strict member validation. Nothing fetched is ever executed. They are
+outside the routine scope and need a separate exact-action approval.
+
 The container's ambient Composer credentials (for example the Warden ~/.composer mount that
 holds repo.magento.com and vendor license keys) authenticate the query implicitly. This helper
 never reads, lists, forwards or prints any credential: it builds a fixed Composer argv from
@@ -15,8 +23,10 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 
 sys.dont_write_bytecode = True
 from normalize_uct import unique_object, reject_constant, escaped
@@ -43,6 +53,19 @@ FAILURES = (
     ("not-found", re.compile(r"could not find (?:package|a matching version)|not found|"
                              r"no composer\.json|is not installed", re.I)),
 )
+
+
+SCRATCH = ".ccua/tools/resolve"
+EDITIONS = {"community": "magento/product-community-edition", "enterprise": "magento/product-enterprise-edition"}
+PHP_VERSION = re.compile(r"^[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?$")
+CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|framework|ece-tools|"
+                          r"magento-composer-installer|composer-root-update-plugin|"
+                          r"composer-dependency-version-audit-plugin|inventory-composer-installer)")
+STABILITY = ("stable", "RC", "beta", "alpha", "dev")
+RESOLVER_LINE = re.compile(r"^\s*(?:Problem \d+|-\s).{0,300}$")
+MAX_RESOLVE_PACKAGES = 150
+MAX_ISOLATED_RUNS = 40
+MAX_MEMBERS, MAX_MEMBER_BYTES, MAX_TOTAL_BYTES, MAX_MANIFEST = 50_000, 20_000_000, 200_000_000, 4_000_000
 
 
 class Withheld(ValueError):
@@ -141,10 +164,245 @@ def composer_argv(args):
     return ["composer", "show", "--all", "--format=json", args.package, args.version] + FIXED
 
 
+def read_manifest(root):
+    path = os.path.join(root, "composer.json")
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > MAX_MANIFEST:
+        raise ValueError("project composer.json is not a regular file within the size limit")
+    with open(path, "rb") as handle:
+        data = json.loads(handle.read(), object_pairs_hook=unique_object, parse_constant=reject_constant)
+    if not isinstance(data, dict):
+        raise ValueError("unexpected composer.json shape")
+    return data
+
+
+def third_party_requirements(manifest):
+    require = manifest.get("require")
+    require = require if isinstance(require, dict) else {}
+    names = sorted(name for name in require if isinstance(name, str) and PACKAGE.match(name)
+                   and not CORE_PACKAGE.match(name))
+    return names[:MAX_RESOLVE_PACKAGES]
+
+
+def safe_repositories(manifest):
+    repos, skipped = [], 0
+    value = manifest.get("repositories")
+    for repo in (list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []):
+        url = repo.get("url") if isinstance(repo, dict) else None
+        if (isinstance(repo, dict) and repo.get("type") == "composer" and isinstance(url, str)
+                and re.match(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$", url)
+                and not CREDENTIAL.search(url)):
+            repos.append({"type": "composer", "url": url})
+        else:
+            skipped += 1
+    return repos, skipped
+
+
+def scratch_dir(root, create=True):
+    path = os.path.join(root, *SCRATCH.split("/"))
+    parent = os.path.join(root, ".ccua")
+    if os.path.islink(parent) or os.path.islink(os.path.join(parent, "tools")) or os.path.islink(path):
+        raise ValueError("scratch path must not be a symlink")
+    if create:
+        os.makedirs(path, exist_ok=True)
+    real_root = os.path.realpath(root)
+    if os.path.commonpath([real_root, os.path.realpath(path)]) != real_root:
+        raise ValueError("scratch path escapes the project root")
+    return path
+
+
+def write_scratch_manifest(root, manifest, requirements, edition, target_version, target_php):
+    repos, skipped = safe_repositories(manifest)
+    stability = manifest.get("minimum-stability")
+    document = {
+        "name": "ccua/resolve", "description": "Throwaway target-version resolution", "type": "project",
+        "require": dict(requirements, **{EDITIONS[edition]: target_version}),
+        "repositories": repos,
+        "config": {"platform": {"php": target_php}, "allow-plugins": False, "sort-packages": True},
+        "minimum-stability": stability if stability in STABILITY else "stable", "prefer-stable": True,
+    }
+    directory = scratch_dir(root)
+    lock = os.path.join(directory, "composer.lock")
+    if os.path.lexists(lock):
+        os.remove(lock)
+    with open(os.path.join(directory, "composer.json"), "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=2)
+    return skipped
+
+
+def composer_scratch_argv(verb, extra=()):
+    return ["composer", verb, "--working-dir=" + SCRATCH] + list(extra) + FIXED
+
+
+def run_composer(prefix, argv, root, environment, timeout):
+    return subprocess.run(prefix + argv, cwd=root, env=environment, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=timeout, check=False)
+
+
+def resolver_blockers(stderr):
+    lines = []
+    for line in stderr.decode("utf-8", "replace").splitlines():
+        if RESOLVER_LINE.match(line):
+            try:
+                lines.append(" ".join(text(line, 300).split()))
+            except Withheld:
+                continue
+        if len(lines) >= 12:
+            break
+    return lines
+
+
+def read_lock(root, requested):
+    path = os.path.join(scratch_dir(root, create=False), "composer.lock")
+    if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 60_000_000:
+        raise ValueError("resolved lock is missing")
+    with open(path, "rb") as handle:
+        lock = json.loads(handle.read(), object_pairs_hook=unique_object, parse_constant=reject_constant)
+    found = {}
+    for entry in lock.get("packages", []) if isinstance(lock, dict) else []:
+        if isinstance(entry, dict) and entry.get("name") in requested:
+            found[entry["name"]] = {
+                "name": text(entry.get("name"), 130), "version": text(entry.get("version"), 40),
+                "released": optional_text(entry.get("time"), 40), "type": text(entry.get("type"), 60),
+                "requires": package_map(entry.get("require")), "abandoned": abandoned(entry.get("abandoned"))}
+    return found
+
+
+def resolve_once(prefix, root, environment, timeout, manifest, names, args):
+    skipped = write_scratch_manifest(root, manifest, {name: "*" for name in names},
+                                     args.edition, args.target_version, args.target_php)
+    result = run_composer(prefix, composer_scratch_argv("update", [
+        "--no-install", "--no-audit", "--ignore-platform-req=ext-*", "--ignore-platform-req=lib-*"]),
+        root, environment, timeout)
+    return result, skipped
+
+
+def main_resolve(args, tokens):
+    if args.edition not in EDITIONS or not args.target_version or not VERSION.match(args.target_version) \
+            or not args.target_php or not PHP_VERSION.match(args.target_php):
+        raise ValueError("resolve requires --edition, a validated --target-version and --target-php")
+    root = os.path.abspath(args.project_root)
+    if not os.path.isdir(root):
+        raise ValueError("project root is not a directory")
+    prefix = prefix_argv(tokens)
+    environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
+    timeout = max(1, min(args.timeout_seconds, 900))
+    manifest = read_manifest(root)
+    names = third_party_requirements(manifest)
+    if not names:
+        print(escaped({"op": "resolve", "status": "ok", "data": {"product": None, "packages": [], "skippedRepositories": 0}}))
+        return 0
+    rows, skipped, product = {}, 0, None
+    try:
+        result, skipped = resolve_once(prefix, root, environment, timeout, manifest, names, args)
+        if result.returncode == 0:
+            found = read_lock(root, set(names) | {EDITIONS[args.edition]})
+            product = found.pop(EDITIONS[args.edition], None)
+            for name in names:
+                rows[name] = ({"status": "RESOLVED", **found[name]} if name in found else
+                              {"status": "UNKNOWN", "name": name, "reason": "absent-from-lock"})
+        else:
+            # The combined set cannot be installed together; isolate each package to attribute the blocker.
+            for name in names[:MAX_ISOLATED_RUNS]:
+                single, skipped = resolve_once(prefix, root, environment, timeout, manifest, [name], args)
+                if single.returncode == 0:
+                    found = read_lock(root, {name, EDITIONS[args.edition]})
+                    product = product or found.pop(EDITIONS[args.edition], None)
+                    rows[name] = {"status": "RESOLVED", **found[name]} if name in found else \
+                        {"status": "UNKNOWN", "name": name, "reason": "absent-from-lock"}
+                else:
+                    raw = (single.stdout + b"\n" + single.stderr).decode("utf-8", "replace")[:200_000]
+                    kind = classify(raw)
+                    rows[name] = {"status": "UNKNOWN" if kind in ("authentication", "network") else "UNRESOLVABLE",
+                                  "name": name, "kind": kind, "blockers": resolver_blockers(single.stderr)}
+            for name in names[MAX_ISOLATED_RUNS:]:
+                rows[name] = {"status": "UNKNOWN", "name": name, "reason": "isolation-budget-exceeded"}
+    except subprocess.TimeoutExpired:
+        print(escaped({"op": "resolve", "status": "failed", "kind": "timeout", "exit": None}))
+        return 1
+    except (OSError, ValueError, RecursionError) as error:
+        print(escaped({"op": "resolve", "status": "failed", "kind": "execution-failed", "exit": None,
+                       "detail": str(error)[:120] if isinstance(error, ValueError) else None}))
+        return 1
+    combined = all(row["status"] == "RESOLVED" for row in rows.values())
+    print(escaped({"op": "resolve", "status": "ok", "data": {
+        "targetPhp": args.target_php, "targetVersion": args.target_version, "edition": args.edition,
+        "combined": combined, "product": product, "skippedRepositories": skipped,
+        "packages": [rows[name] for name in names]}}))
+    return 0
+
+
+def extract_archive(archive, destination):
+    shutil.rmtree(destination, ignore_errors=True)
+    os.makedirs(destination)
+    count = total = 0
+    with tarfile.open(archive, "r:*") as tar:
+        for member in tar:
+            parts = member.name.split("/")
+            if (member.name.startswith("/") or ".." in parts or "\x00" in member.name
+                    or not (member.isreg() or member.isdir())):
+                raise ValueError("archive contains a member that is not a plain relative file or directory")
+            count += 1
+            total += member.size
+            if count > MAX_MEMBERS or member.size > MAX_MEMBER_BYTES or total > MAX_TOTAL_BYTES:
+                raise ValueError("archive exceeds the size limits")
+            target = os.path.normpath(os.path.join(destination, member.name))
+            if os.path.commonpath([destination, target]) != destination:
+                raise ValueError("archive member escapes the destination")
+            if member.isdir():
+                os.makedirs(target, exist_ok=True)
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            with tar.extractfile(member) as source, open(target, "wb") as sink:
+                shutil.copyfileobj(source, sink)
+            os.chmod(target, 0o644)
+    return count, total
+
+
+def main_fetch(args, tokens):
+    if not args.package or not PACKAGE.match(args.package) or not args.version or not VERSION.match(args.version):
+        raise ValueError("fetch requires a validated --package and --version")
+    root = os.path.abspath(args.project_root)
+    directory = scratch_dir(root)
+    if not os.path.isfile(os.path.join(directory, "composer.json")):
+        raise ValueError("run resolve first: the scratch composer.json is missing")
+    prefix = prefix_argv(tokens)
+    environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
+    timeout = max(1, min(args.timeout_seconds, DEFAULT_TIMEOUT))
+    stem = args.package.replace("/", "__") + "-" + args.version
+    os.makedirs(os.path.join(directory, "targets"), exist_ok=True)
+    archive = os.path.join(directory, "targets", stem + ".tar")
+    if os.path.lexists(archive):
+        os.remove(archive)
+    try:
+        result = run_composer(prefix, composer_scratch_argv("archive", [
+            "--format=tar", "--dir=targets", "--file=" + stem, args.package, args.version]), root, environment, timeout)
+    except subprocess.TimeoutExpired:
+        print(escaped({"op": "fetch", "status": "failed", "kind": "timeout", "exit": None}))
+        return 1
+    if result.returncode != 0 or not os.path.isfile(archive) or os.path.islink(archive):
+        raw = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace")[:200_000]
+        print(escaped({"op": "fetch", "status": "failed", "kind": classify(raw), "exit": result.returncode}))
+        return 1
+    destination = os.path.join(directory, "src", *args.package.split("/"))
+    try:
+        files, size = extract_archive(archive, destination)
+    except (ValueError, tarfile.TarError, OSError) as error:
+        shutil.rmtree(destination, ignore_errors=True)
+        print(escaped({"op": "fetch", "status": "failed", "kind": "unsafe-archive", "exit": 0,
+                       "detail": str(error)[:120] if isinstance(error, ValueError) else None}))
+        return 1
+    print(escaped({"op": "fetch", "status": "ok", "package": args.package, "data": {
+        "version": args.version, "path": SCRATCH + "/src/" + args.package, "files": files, "bytes": size}}))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project-root", default=".")
-    parser.add_argument("--op", choices=("outdated", "versions", "release"), required=True)
+    parser.add_argument("--op", choices=("outdated", "versions", "release", "resolve", "fetch"), required=True)
+    parser.add_argument("--edition")
+    parser.add_argument("--target-version")
+    parser.add_argument("--target-php")
     parser.add_argument("--package")
     parser.add_argument("--version")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT)
@@ -152,6 +410,8 @@ def main():
     args = parser.parse_args()
     try:
         tokens = args.prefix[1:] if args.prefix[:1] == ["--"] else args.prefix
+        if args.op in ("resolve", "fetch"):
+            return main_resolve(args, tokens) if args.op == "resolve" else main_fetch(args, tokens)
         command = prefix_argv(tokens) + composer_argv(args)
         root = os.path.abspath(args.project_root)
         if not os.path.isdir(root):

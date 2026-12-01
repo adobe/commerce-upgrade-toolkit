@@ -165,7 +165,46 @@ the target PHP, declared Commerce/framework constraints, Commerce `conflict` ent
 report's Domain, Purpose, PHP and Evidence columns; an open-ended constraint such as `>=7.3`
 only shows the installed release does not exclude the target PHP, not that the vendor tested
 it. Packages that cannot be evaluated stay `REVIEW`/`UNKNOWN` and are listed for client
-or vendor confirmation (never "Not assessed" without a stated reason). Then apply
+or vendor confirmation (never "Not assessed" without a stated reason). **Target-version resolution and analysis (required; target releases, not installed ones).**
+Installed-release evidence above is only the starting point. Compatibility is judged on the
+release Composer would actually install alongside the target Commerce version:
+
+1. **Composer resolution.** Run `composer_probe.py --op resolve --edition <community|enterprise>
+   --target-version <target> --target-php <targetPhp>` (the exact command, scratch directory
+   `.ccua/tools/resolve`, container and effects go into one separate exact-action approval; it
+   is not routine scope). It generates a throwaway composer.json (target product, the
+   project's third-party requirements as `*`, `config.platform.php` = target PHP, only
+   credential-free `composer` repositories) and runs a lock-only `composer update --no-install
+   --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
+   extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
+   are never touched. If the combined set cannot be installed together, the helper isolates each
+   package and returns, per package, `RESOLVED` + newest resolvable version, `UNRESOLVABLE` +
+   filtered resolver blockers (direct and transitive), or `UNKNOWN` (authentication/network/
+   budget). Packages from private/VCS repositories the helper skips resolve as `UNKNOWN` and go
+   on the client input list.
+2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
+   `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
+   package (`composer archive`) and extracts it with strict member validation into
+   `.ccua/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
+   Then, through the existing routine procedures, run UCT for the hop's version pair
+   against that directory (`uct-install`/`upgrade-uca-scan`; critical-only differential) and
+   PHPStan plus PHPCompatibility with the generated target-`phpVersion` config
+   (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
+   `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
+   cannot run stays `Not assessed` with its reason; it is never reported as clean.
+3. **Combine.** Save the resolve output plus the per-package maps (`uct`, `php`) to
+   `context/upgrade-findings-third-party.json` and run
+   `node .claude/scripts/assess_tools.mjs third-party <projectDir> --php <targetPhp>
+   --assessment <file> --resolution context/upgrade-findings-third-party.json`. Each row
+   then carries `targetVersion` and three separate dimensions: `composerCompat`
+   (`Resolved`/`Unresolvable`/`Not assessed`), `commerceCompat` (UCT: `Compatible`/`Issues`/
+   `Not assessed`) and `phpTargetCompat` (`Compatible`/`Issues`/`Same PHP`/`Not assessed`).
+   The decision is derived from all three: `UNRESOLVABLE` -> `BLOCKED`; resolvable with UCT/PHP
+   findings -> `REVIEW`; resolvable but not analysed -> `REVIEW`/`UNKNOWN`; `KEEP`,
+   `UPGRADE_MINOR` and `UPGRADE_MAJOR` require a clean UCT/PHP analysis of the target release.
+   `validate` rejects a pass decision that rests on resolution alone.
+
+Then apply
 `marketplace-extension-analysis` for release-level compatibility evidence (its Step 1b runs
 `composer_probe.py` inside the verified container to find newer releases, using the container's
 ambient Composer keys without reading them; a failed probe leaves the package `UNKNOWN`), and assign exactly
@@ -407,8 +446,14 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    a brief per-service list, the support-ticket note (open 30 days before enforcement,
    validate on non-production first) and the system-requirements and lifecycle-policy links.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
-   Target | PHP | Commerce | Evidence | Decision | Findings (UCT/PHP) | Effort | Risk`,
-   method bullets and the decision legend.
+   Target (resolved by Composer) | Composer | Commerce (UCT) | PHP | Evidence | Decision |
+   Effort | Risk`, where Composer, Commerce (UCT) and PHP are the three separate
+   `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT critical and PHP
+   finding counts and, for `Unresolvable`, the resolver blocker) and Target is the version
+   Composer can install alongside the target Commerce version. Method bullets state that
+   target releases were resolved with the target PHP platform override and analysed
+   (UCT, PHPStan), and the decision legend. Never present a resolved version as compatible
+   unless its UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
@@ -418,6 +463,13 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
 Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
 one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,
 days or costs.
+
+**Table layout.** Every table spans the full available page width: the report container
+is fluid (no fixed or centred max-width, side padding only), tables use `width:100%` inside an
+`overflow-x:auto` wrapper, and short columns (`#`, versions, Effort, Composer/Commerce/PHP
+values) use `white-space:nowrap` so long Package, Purpose, Evidence and Risk text takes the
+remaining width instead of wrapping letter by letter. Print/PDF keeps the fixed layout from
+`upgrade-assessment-pdf`.
 
 **Do not render in the client report** (they stay in `upgrade-assessment.json` for the
 team): Introduction with purpose/audience/context/objective, core-upgrade narrative,

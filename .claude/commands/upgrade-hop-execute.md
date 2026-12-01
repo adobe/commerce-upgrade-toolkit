@@ -11,7 +11,7 @@ gates, authorized routine commands, scoped state updates and one-finding special
 Retain effective host permissions and all non-production, scope and sensitive-action gates.
 
 Authorized routine commands execute automatically within the live-approved instance/hop
-scope in the attested local/dev non-production instance. Outside-scope commands require separate approval.
+scope in the standing local/dev non-production instance. Outside-scope commands require separate approval.
 Every application/config/test patch requires live approval for the exact files/diff and environment,
 role scope verification and restricted security review BEFORE WRITE. A hop/chunk approval
 does not authorize outside-scope commands or application edits. Unknown environments or missing controls block
@@ -93,7 +93,7 @@ pre-execution checklist with the known facts, missing evidence and `unknown` opt
 
 | Item | Required live answer/evidence | If missing or declined |
 |---|---|---|
-| Execution scope | Local/dev attestation, exact instance/hop and routine scope unless already approved in this live session | No project commands; return verification/runbook proposals |
+| Execution scope | Standing local/dev profile, exact instance/hop and routine scope unless already approved in this live session | No project commands; return verification/runbook proposals |
 | Storefront type | Confirm headless, luma, hyva or both if unresolved | No chunk/test selection; show both review tracks |
 | Configuration/key backup | Confirmation plus non-secret external backup reference | Block remediation; human backs up configuration/key material |
 | Database backup | Confirmation plus non-secret dump/snapshot reference | Block remediation; human takes the database backup |

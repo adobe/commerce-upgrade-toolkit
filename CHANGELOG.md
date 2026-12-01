@@ -2,6 +2,16 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- `/upgrade-hop` and `/upgrade-assess` now ask only two questions: Commerce edition and target version. Everything else is detected or defaulted and marked unreviewed.
+- Local/dev non-production is a standing profile: no attestation or approval question; a non-blocking run notice is printed instead. A production signal (Cloud production/staging runtime, non-local host) withdraws it and falls back to human-run runbooks.
+- Removed the hop-strategy, project-facts and "what next" multi-select questions; `next-steps` is now a text checklist.
+- Third-party module compatibility now evaluates the release Composer would install alongside the target Commerce version, not the installed one. `composer_probe.py` gains `--op resolve` (generated throwaway manifest in `.ccua/tools/resolve` with `config.platform.php` set to the target PHP, lock-only `composer update --no-install`, per-package isolation with filtered resolver blockers when the set conflicts) and `--op fetch` (`composer archive` of one resolved package, extracted with strict member validation, never executed). Both run only in the scratch directory, never touch the project's `composer.json`/`composer.lock`/`vendor`, and need a separate exact-action approval.
+- `assess_tools.mjs third-party --resolution <file>` combines resolution with per-package UCT and PHPStan results into three separate row fields (`composerCompat`, `commerceCompat`, `phpTargetCompat`) plus `targetVersion`; `KEEP`/`UPGRADE_*` require a clean UCT/PHP analysis of the target release and `validate` rejects a pass decision based on resolution alone.
+- Assessment tables use the full available width (fluid container, scrollable wrapper, no-wrap short columns); the Third-Party chapter shows Composer, Commerce (UCT) and PHP as separate columns.
+- Unchanged: exact-diff approval for code edits, security review, encryption human gates, quarantine blockers, explicit approval for the UCT install.
+
 ## [1.0.12]
 
 - Install UCT inside the project at `var/ccua/uct-standalone` for every Docker type instead of the machine's home directory (`~/.claude/tools/...`, `~/.aio-ccua/tools/...`), so agents can reliably detect it. `uct_runner.py` and `assess_tools.mjs next-steps` now default to and check that project-local path.

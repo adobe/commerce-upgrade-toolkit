@@ -37,19 +37,23 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
 
 ## Step 0: Approval and environment
 
-1. Obtain the single live approval described in `write-scope.md` (use its "Required approval
-   wording" so the instance, version pair, individual commands, ambient mounts, attestation and
-   files are all named in that one confirmation): exact project path and
-   container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan (including, when the project has none, the isolated `composer require phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
-   or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
-   lookups for third-party packages, normalization, controlled URL helper, read-only source
-   helper) and the metadata files this command will write. The user attests the instance is
-   local/dev non-production with no production credentials. List the ambient developer mounts
-   the environment reports (e.g. Warden's `~/.composer` and SSH volume) in that same approval;
-   they are expected, are never read, and never block or pause execution (`write-scope`,
-   Ambient developer credentials). Do not offer an option to remove them.
-   If declined or unknown, do not execute: return a human-run runbook for each blocked step.
+1. **Two-input intake** (the only questions this command asks): Commerce edition
+   (Community / Enterprise / Cloud; pre-selected from composer detection, detected value wins on
+   mismatch) and target version (from `$ARGUMENTS` or `context/upgrade-state.md` `toVersion` if
+   present, otherwise a dropdown of newer releases). Reuse `editionType`/`toVersion` saved by
+   `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
+   Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
+   instance, version pair, individual routine commands (the `next-steps` status helper,
+   PHPCompatibility/PHPStan incl. the isolated `.ccua/tools/phpstan/` install when needed, one UCT
+   scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
+   read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
+   developer mounts (expected, never read, never a blocker), the standing local/dev non-production
+   profile and files written. Run routines automatically. If a production signal withdraws the
+   standing profile, return a human-run runbook for each blocked step.
+   Third-party target-release resolution (`composer_probe.py --op resolve|fetch` in the scratch
+   directory `.ccua/tools/resolve`, see `upgrade-assessment.md` 3.5) is not routine: list it in
+   the notice as a separate exact-action step and run it only after that approval; if declined,
+   third-party Composer/UCT/PHP columns stay `Not assessed` with the reason.
 2. Apply `environment-detection` for `dockerType`, `containerPrefix`, PHP and service
    versions, and detect the hosting profile (Cloud vs. on-premises) per
    `upgrade-assessment.md` Section 2.
@@ -77,10 +81,9 @@ the report; empty differential rows are not proof that no incompatibilities exis
 
 ## Step 1: Context intake
 
-Ask the user (one form) for: customer/project name, audience (names/roles), objective,
-whether the extension use/business-owner comments can be provided, and the location of a
-pristine target-version tree for patch dry runs if one exists. Anything not provided is
-recorded as `not provided` and appears under open items.
+Do not ask. Record customer/project name, audience, objective, extension comments and
+pristine target tree as `not provided` unless already in state or supplied in chat; they appear
+under open items. Never infer the project name from the directory.
 
 ## Step 2: Collect evidence (read-only)
 
@@ -148,11 +151,9 @@ with the one-line "not proof of production readiness" statement.
 
 ## Step 6: Hand-off
 
-Finish by applying `upgrade-hop`'s **Guided next steps**: run
-`node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot` (Copilot uses
-`.github/scripts/` and `--agent github-copilot`), ask the structured "What would you like to do
-now?" question with its `options`, and act on the selection under the same rules (a selection is
-not approval, human items stay human-run). Do the same when this command stops early.
+Finish by running `node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot --text`
+(Copilot uses `.github/scripts/` and `--agent github-copilot`) and print the checklist as text;
+ask no question. Human items stay human-run. Do the same when this command stops early.
 Print the paths of both documents and the human-run conversion runbook for **PDF** and
 **DOCX** (Section 6 of the skill). Agents do not create binary documents or run converters.
 Mention the toolkit's human-run helper: `node <toolkit>/scripts/export-assessment.mjs --html <report.html> --md <report.md> --out-dir <dir>`

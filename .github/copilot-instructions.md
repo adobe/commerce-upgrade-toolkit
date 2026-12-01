@@ -12,9 +12,9 @@ Read @.github/instructions/encryption-safety.instructions.md
 Read @.github/instructions/secure-code-generation.instructions.md
 
 Terminal visibility is not permission. Reviewed commands may run only in a local/dev non-production
-instance without production access or credentials, confirmed by one user attestation (the user
-states the instance is local/dev, not production; independent host proof is not required), with
-live approval of the instance, hop plan, routine commands and metadata/generated effects.
+instance without production access or credentials. The standing local/dev profile is assumed and
+never asked; a printed non-blocking run notice names the instance, hop plan, routine commands and
+metadata/generated effects. A detected production signal withdraws the profile.
 Execute authorized routines automatically; outside-scope or sensitive actions need separate
 exact-action approval. No unrestricted allow-all, broad shell grants or automatic command hooks. Verify
 effective parent/subagent permissions. Do not ask the user to provision separate disposable
