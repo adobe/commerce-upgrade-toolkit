@@ -445,7 +445,14 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Effort | Comments`, a one-line action summary and a short
-   "How to assess patches" list.
+   "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
+   wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
+   `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
+   found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
+
+**Cloud applicability rule (whole report, both Assessment and Pre-Hop Plan):** treat the
+project as Cloud only when the hosting profile is Cloud. If the source is not a Cloud
+template, no section, row, note or link in either report may assume Cloud infrastructure.
 
 Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
 one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,

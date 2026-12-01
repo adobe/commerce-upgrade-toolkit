@@ -268,7 +268,7 @@ Tab 7 — Notes
 Source: `context/upgrade-assessment.json` (must have passed `assess_tools.mjs validate`).
 Outputs (same HTML requirements below, plus a Markdown twin with identical chapters):
 `.github/reports/upgrade-assessment-{date}.html` and `.md`. One tab per chapter:
-1 Introduction · 2 Code compatibility · 3 Platform and cloud services · 4 Core upgrade ·
+1 Introduction · 2 Code compatibility · 3 Platform services (Cloud services only for a Cloud profile) · 4 Core upgrade ·
 5 Third-party modules · 6 Custom modules · 7 Patches · 8 Composer and dependencies ·
 9 Complexity and delivery outline (includes risks and branching strategy) ·
 10 Open items and client inputs. Show complexity as High/Medium/Small/UNKNOWN badges with

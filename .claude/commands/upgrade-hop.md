@@ -355,7 +355,7 @@ Thumb rule: always confirm a version exists in the Adobe Commerce release catalo
 
 ### Step 4: Per-Hop Analysis
 
-Apply the `ece-tools-config` skill to derive infrastructure changes required per hop (services matrix: PHP, MySQL, OpenSearch/ES, RabbitMQ, Varnish).
+Apply the `ece-tools-config` skill to derive infrastructure changes required per hop (services matrix: PHP, MySQL, OpenSearch/ES, RabbitMQ, Varnish). Use its Cloud-specific parts (`.magento.app.yaml`, `services.yaml`, `.magento.env.yaml`, Support tickets) only when the hosting profile is Cloud; for a non-Cloud source list only the services matrix and omit Cloud-only items from the plan and its reports.
 
 Apply the `encryption-and-passwords` skill's planning proposal fallback for every hop.
 Research version-specific evidence, not a presumed rotation cutoff. Group proposals with
