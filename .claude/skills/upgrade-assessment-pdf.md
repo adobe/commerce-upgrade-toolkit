@@ -67,10 +67,16 @@ body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--rep
    (clickable in the PDF).
 3. **1. Introduction** — 1.1 Purpose of the Document, 1.2 Target Audience, 1.3 Context
    (project, edition, current → target version, hosting), 1.4 Objective.
-4. **2. Code Compatibility Assessment** — 2.1 PHP {targetPhp} Compatibility (PHPStan/PHP
-   findings), 2.2 Adobe Commerce {to} Compatibility. Table: severity (Critical/High/Medium/
-   Low) × count × example, from `upgrade-findings.json`/`.md`. State that raw UCT
-   errors/warnings (`rawErrorCount`/`rawWarningCount`) were classified into these buckets.
+4. **2. Code Compatibility Assessment** — always render both fixed
+   subsections: 2.1 PHP {targetPhp} Compatibility (PHPStan/PHP findings) and 2.2 Adobe
+   Commerce {to} Compatibility (UCT scan). Each has a table: severity (Critical/High/Medium/
+   Low) × count × example, from `upgrade-findings.json`/`.md`. 2.1 comes from the PHP
+   section (PHPStan, plus PHPCompatibility if run); 2.2 from UCT. If PHPStan was not run,
+   keep 2.1 with `NOT ASSESSED`, the reason and the human-run commands; never drop it or show
+   it as clean. 2.1 lists only target-PHP compatibility findings (per `upgrade-assessment`
+   §3.1 filter) with one excluded-total line for level-6 type noise, and notes it is static
+   analysis, not a runtime test. State that raw UCT errors/warnings (`rawErrorCount`/`rawWarningCount`) were
+   classified into these buckets.
 5. **3. Cloud Services Upgrade** — table: Service | Current | Required for {to} | Action
    (PHP, MySQL/MariaDB, OpenSearch, Redis/Valkey, RabbitMQ, Composer, Varnish/Fastly) from
    the services matrix in upgrade-state.md. One bullet of commentary per changed service.
