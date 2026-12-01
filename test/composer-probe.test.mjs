@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const fake = `const fs = require('node:fs');
 const path = require('node:path');
 const argv = process.argv.slice(2);
+if (argv[0] === 'cat') { fs.writeSync(1, fs.readFileSync(path.join(process.cwd(), argv[1]))); process.exit(0); }
 fs.writeFileSync(path.join(__dirname, 'seen.json'), JSON.stringify({ argv, env: Object.keys(process.env) }));
 const mode = fs.readFileSync(path.join(__dirname, 'mode.txt'), 'utf8');
 if (mode === 'auth-failure') {
@@ -112,6 +113,7 @@ const resolveFake = `const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const argv = process.argv.slice(2);
+if (argv[0] === 'cat') { fs.writeSync(1, fs.readFileSync(path.join(process.cwd(), argv[1]))); process.exit(0); }
 const log = path.join(__dirname, 'calls.jsonl');
 const dir = (argv.find(a => a.startsWith('--working-dir=')) || '').slice(14);
 const mode = fs.readFileSync(path.join(__dirname, 'mode.txt'), 'utf8');
@@ -120,6 +122,16 @@ const manifest = fs.existsSync(path.join(scratch, 'composer.json')) ? JSON.parse
 fs.appendFileSync(log, JSON.stringify({ argv, env: Object.keys(process.env), manifest }) + '\\n');
 if (argv[1] === 'update') {
   const wanted = Object.keys(manifest.require).filter(n => !n.startsWith('magento/'));
+  const hosts = (manifest.repositories || []).map(r => new URL(r.url).host);
+  if (hosts.includes('packages.private.example')) {
+    process.stderr.write("The 'https://packages.private.example/packages.json' URL required authentication (HT\\nTP 401).\\n");
+    process.exit(2);
+  }
+  const missing = wanted.find(n => n.startsWith('private/') && !hosts.includes('packages.private.example'));
+  if (missing) {
+    process.stderr.write('Your requirements could not be resolved to an installable set of packages.\\n  Problem 1\\n    - Root composer.json requires ' + missing + ', it could not be found in any version\\n');
+    process.exit(2);
+  }
   if (mode === 'conflict' && wanted.length > 1 || wanted.includes('vendor/bad')) {
     process.stderr.write('Your requirements could not be resolved to an installable set of packages.\\n  Problem 1\\n    - vendor/bad[1.0.0] requires magento/framework ^100 -> found magento/framework[103.0.0] but it conflicts with your root composer.json require (^104)\\nsecret=ghp_' + 'a'.repeat(30) + '\\n');
     process.exit(2);
@@ -184,6 +196,23 @@ test('resolve isolates packages when the combined set conflicts and returns filt
   assert.ok(bad.blockers.some(line => /vendor\/bad\[1\.0\.0\] requires magento\/framework/.test(line)));
   assert.doesNotMatch(result.stdout, /ghp_|secret=/);
   assert.equal(output.data.packages.find(p => p.name === 'vendor/ext').status, 'RESOLVED');
+});
+
+test('resolve drops a repository that answers 401 and still resolves packages from the others', () => {
+  const { result, calls } = resolveRun('ok', RESOLVE, {
+    require: { 'vendor/ext': '^1.0', 'private/mod': '^1.0' },
+    repositories: [{ type: 'composer', url: 'https://repo.magento.com/' }, { type: 'composer', url: 'https://packages.private.example/' }] });
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = JSON.parse(result.stdout);
+  assert.deepEqual(data.excludedRepositories, ['packages.private.example']);
+  assert.equal(data.combined, false);
+  assert.equal(data.resolvableSubsetCombined, true);
+  const byName = Object.fromEntries(data.packages.map(p => [p.name, p]));
+  assert.equal(byName['vendor/ext'].status, 'RESOLVED');
+  assert.equal(byName['vendor/ext'].version, '2.0.0');
+  assert.equal(byName['private/mod'].status, 'UNKNOWN');
+  assert.equal(byName['private/mod'].reason, 'repository-unavailable');
+  assert.ok(calls.slice(1).every(c => c.manifest.repositories.every(r => !r.url.includes('private.example'))));
 });
 
 test('resolve rejects unvalidated targets before launching', () => {

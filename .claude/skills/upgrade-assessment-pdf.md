@@ -83,9 +83,11 @@ body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--rep
 6. **4. Adobe Commerce Core Upgrade** — Upgrade Overview (Current Version / Target
    Version), Key Considerations (boundary reason from `hopPlan`, notable core changes).
 7. **5. Third-Party Module Compatibility** — table grouped by functional area:
-   # | Module Name | Installation Method (composer/app-code) | Vendor | Comments
+   5.1 "Target versions resolved by Composer" (`# | Package | Installed | Target (Composer) |
+   Composer | Note`, fixed layout, `Not resolved` badge + numbered footnote for the reason),
+   then 5.2 `# | Module Name | Installation Method (composer/app-code) | Vendor | Comments`
    (compatible version / update needed / unsupported / replaced-by-core). Source:
-   `composer.json`/`composer.lock` + marketplace-extension-analysis results.
+   `composer.json`/`composer.lock`, `upgrade-assessment.json` and marketplace-extension-analysis results.
 8. **6. Custom Modules** — "Custom modules to be removed" table (# | Module | Description
    | Reason | Owner/confirm) and "Custom modules to be upgraded" table grouped by area
    (# | Module | Description | Required changes). Source: `app/code/`,

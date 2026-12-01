@@ -177,11 +177,20 @@ release Composer would actually install alongside the target Commerce version:
    credential-free `composer` repositories) and runs a lock-only `composer update --no-install
    --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
    extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
-   are never touched. If the combined set cannot be installed together, the helper isolates each
-   package and returns, per package, `RESOLVED` + newest resolvable version, `UNRESOLVABLE` +
-   filtered resolver blockers (direct and transitive), or `UNKNOWN` (authentication/network/
-   budget). Packages from private/VCS repositories the helper skips resolve as `UNKNOWN` and go
-   on the client input list.
+   are never touched. Resolve and fetch need Composer 2 (`--no-install`): if the container's
+   `composer --version` is 1.x, pass `--composer-bin composer2` when that binary exists, otherwise
+   report third-party resolution as `Not assessed` with that reason. If a configured repository answers 401/403, the helper drops
+   that repository (`excludedRepositories` in the output, host names only) and retries, so one
+   unauthenticated private repository never blocks packages served by the others. If the combined
+   set cannot be installed together, it isolates each package and returns, per package, `RESOLVED`
+   + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and transitive),
+   or `UNKNOWN` (authentication/network/budget; `reason: repository-unavailable` when the package
+   needs an excluded repository). It then re-resolves all `RESOLVED` packages together with the
+   target product (`resolvableSubsetCombined`), so the reported versions are jointly installable
+   including shared transitive dependencies; `jointBlockers` explains a failure. Packages from
+   private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show the reason in
+   the Target column, and go on the client input list with the instruction to supply Composer
+   credentials (never read by the agent) and re-run.
 2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
    `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
    package (`composer archive`) and extracts it with strict member validation into
@@ -447,7 +456,13 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    validate on non-production first) and the system-requirements and lifecycle-policy links.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
    Target (resolved by Composer) | Composer | Commerce (UCT) | PHP | Evidence | Decision |
-   Effort | Risk`, where Composer, Commerce (UCT) and PHP are the three separate
+   Effort | Risk` — rendered as a compact fixed-layout table (`table-layout: fixed` with a
+   `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
+   line; Target (Composer) = version badge (Composer folded in) or a short `Not resolved`
+   badge with a numbered footnote below the table carrying the reason (never the long reason
+   in the cell); Decision and Effort stacked in one cell; Evidence folded under Risk as a
+   small muted line. Hop reports repeat the Target table with the same footnote pattern.
+   Composer, Commerce (UCT) and PHP are the three separate
    `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT critical and PHP
    finding counts and, for `Unresolvable`, the resolver blocker) and Target is the version
    Composer can install alongside the target Commerce version. Method bullets state that

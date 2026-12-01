@@ -373,7 +373,7 @@ export function applyTargetEvidence(row, evidence) {
     targetVersion: state === 'RESOLVED' ? String(composer.version || '').slice(0, 40) || null : null,
     composerCompat: state === 'RESOLVED' ? 'Resolved' : state === 'UNRESOLVABLE' ? 'Unresolvable' : 'Not assessed',
     composerDetail: state === 'UNRESOLVABLE' ? (composer.blockers || []).slice(0, 5).map((b) => String(b).slice(0, 300))
-      : state === 'UNKNOWN' ? [String(composer.kind || composer.reason || 'resolution unavailable').slice(0, 80)] : [],
+      : state === 'UNKNOWN' ? [[composer.kind, composer.reason].filter(Boolean).map((v) => String(v).slice(0, 80)).join(': ') || 'resolution unavailable'] : [],
     commerceCompat: Number.isInteger(uct?.critical) ? (uct.critical === 0 ? 'Compatible' : 'Issues') : 'Not assessed',
     commerceFindings: Number.isInteger(uct?.critical) ? uct.critical : null,
     phpTargetCompat: Number.isInteger(phpRun?.findings) ? (phpRun.findings === 0 ? 'Compatible' : 'Issues')
@@ -406,7 +406,15 @@ export function applyTargetEvidence(row, evidence) {
 // Accepts `composer_probe.py --op resolve` output (data.packages) and/or a hand-assembled
 // { composer, uct, php } map keyed by package name; UCT/PHP maps come from the per-package scans.
 export function normalizeTargetEvidence(input) {
-  const out = { composer: {}, uct: {}, php: {} }
+  const out = { composer: {}, uct: {}, php: {}, resolution: {} }
+  const data = input?.data
+  if (data && typeof data === 'object') {
+    out.resolution = {
+      excludedRepositories: (Array.isArray(data.excludedRepositories) ? data.excludedRepositories : []).filter((h) => /^[A-Za-z0-9.-]{1,100}$/.test(h)).slice(0, 20),
+      combined: data.combined === true,
+      resolvableSubsetCombined: typeof data.resolvableSubsetCombined === 'boolean' ? data.resolvableSubsetCombined : null
+    }
+  }
   for (const key of ['uct', 'php']) {
     for (const [name, value] of Object.entries(input?.[key] || {})) if (PKG_NAME.test(name) && value && typeof value === 'object') out[key][name] = value
   }
@@ -471,6 +479,7 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null,
   const count = (f) => rows.filter(f).length
   return {
     targetPhp: php,
+    resolution: targetEvidence?.resolution || null,
     summary: {
       total: rows.length,
       composerResolved: count((r) => r.composerCompat === 'Resolved'),

@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tarfile
 
 sys.dont_write_bytecode = True
@@ -50,7 +51,7 @@ FAILURES = (
                                    r"invalid credentials|bad credentials|forbidden|unauthori[sz]ed", re.I)),
     ("network", re.compile(r"could not resolve host|timed out|connection (?:refused|reset)|"
                            r"curl error|network is unreachable|ssl", re.I)),
-    ("not-found", re.compile(r"could not find (?:package|a matching version)|not found|"
+    ("not-found", re.compile(r"could not find (?:package|a matching version)|could not be found|not found|"
                              r"no composer\.json|is not installed", re.I)),
 )
 
@@ -62,6 +63,10 @@ CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|fra
                           r"magento-composer-installer|composer-root-update-plugin|"
                           r"composer-dependency-version-audit-plugin|inventory-composer-installer)")
 STABILITY = ("stable", "RC", "beta", "alpha", "dev")
+AUTH_FAILED_URL = re.compile(r"https?://([A-Za-z0-9.-]+)[^\s\"']*[\"']?[\s\S]{0,120}?(?:\b(?:401|403)\b|required authentication)", re.I)
+AUTH_FAILED_HOST = re.compile(r"(?:authenticate against|credentials for|authentication required for)\s+([A-Za-z0-9.-]+)", re.I)
+MAX_REPO_EXCLUSION_ROUNDS = 6
+SYNC_ATTEMPTS, SYNC_DELAY = 20, 1.0
 RESOLVER_LINE = re.compile(r"^\s*(?:Problem \d+|-\s).{0,300}$")
 MAX_RESOLVE_PACKAGES = 150
 MAX_ISOLATED_RUNS = 40
@@ -183,7 +188,29 @@ def third_party_requirements(manifest):
     return names[:MAX_RESOLVE_PACKAGES]
 
 
-def safe_repositories(manifest):
+def repository_host(url):
+    match = re.match(r"^https://([A-Za-z0-9.-]+)", url) if isinstance(url, str) else None
+    return match.group(1).lower() if match else None
+
+
+def manifest_repository_hosts(manifest):
+    value = manifest.get("repositories")
+    hosts = set()
+    for repo in (list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []):
+        host = repository_host(repo.get("url")) if isinstance(repo, dict) else None
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+def failed_auth_hosts(stderr, manifest):
+    raw = stderr.decode("utf-8", "replace")[:200_000]
+    seen = {match.group(1).lower() for match in AUTH_FAILED_URL.finditer(raw)}
+    seen |= {match.group(1).lower() for match in AUTH_FAILED_HOST.finditer(raw)}
+    return seen & manifest_repository_hosts(manifest)
+
+
+def safe_repositories(manifest, exclude=frozenset()):
     repos, skipped = [], 0
     value = manifest.get("repositories")
     for repo in (list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []):
@@ -191,6 +218,8 @@ def safe_repositories(manifest):
         if (isinstance(repo, dict) and repo.get("type") == "composer" and isinstance(url, str)
                 and re.match(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$", url)
                 and not CREDENTIAL.search(url)):
+            if repository_host(url) in exclude:
+                continue
             repos.append({"type": "composer", "url": url})
         else:
             skipped += 1
@@ -210,8 +239,8 @@ def scratch_dir(root, create=True):
     return path
 
 
-def write_scratch_manifest(root, manifest, requirements, edition, target_version, target_php):
-    repos, skipped = safe_repositories(manifest)
+def write_scratch_manifest(root, manifest, requirements, edition, target_version, target_php, exclude=frozenset()):
+    repos, skipped = safe_repositories(manifest, exclude)
     stability = manifest.get("minimum-stability")
     document = {
         "name": "ccua/resolve", "description": "Throwaway target-version resolution", "type": "project",
@@ -229,8 +258,11 @@ def write_scratch_manifest(root, manifest, requirements, edition, target_version
     return skipped
 
 
+COMPOSER_BIN = "composer"
+
+
 def composer_scratch_argv(verb, extra=()):
-    return ["composer", verb, "--working-dir=" + SCRATCH] + list(extra) + FIXED
+    return [COMPOSER_BIN, verb, "--working-dir=" + SCRATCH] + list(extra) + FIXED
 
 
 def run_composer(prefix, argv, root, environment, timeout):
@@ -251,8 +283,23 @@ def resolver_blockers(stderr):
     return lines
 
 
+def diagnostic_lines(stderr):
+    lines = []
+    for line in stderr.decode("utf-8", "replace").splitlines():
+        if line.strip() and not line.lstrip().startswith(("Loading", "Updating dependencies", "Info from")):
+            try:
+                lines.append(" ".join(text(line, 200).split()))
+            except Withheld:
+                continue
+    return lines[:6]
+
+
 def read_lock(root, requested):
     path = os.path.join(scratch_dir(root, create=False), "composer.lock")
+    for _ in range(SYNC_ATTEMPTS * 2):
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            break
+        time.sleep(SYNC_DELAY)
     if os.path.islink(path) or not os.path.isfile(path) or os.path.getsize(path) > 60_000_000:
         raise ValueError("resolved lock is missing")
     with open(path, "rb") as handle:
@@ -267,9 +314,31 @@ def read_lock(root, requested):
     return found
 
 
-def resolve_once(prefix, root, environment, timeout, manifest, names, args):
+def wait_for_manifest_sync(prefix, root, environment):
+    """Warden/mutagen volumes sync lazily: wait until the container reads the manifest just written."""
+    path = os.path.join(scratch_dir(root, create=False), "composer.json")
+    with open(path, "rb") as handle:
+        expected = handle.read()
+    for attempt in range(SYNC_ATTEMPTS):
+        try:
+            seen = run_composer(prefix, ["cat", SCRATCH + "/composer.json"], root, environment, 20)
+        except subprocess.TimeoutExpired:
+            seen = None
+        if seen is not None and seen.returncode == 0 and seen.stdout == expected:
+            try:
+                stale = run_composer(prefix, ["cat", SCRATCH + "/composer.lock"], root, environment, 20)
+            except subprocess.TimeoutExpired:
+                stale = None
+            if stale is not None and stale.returncode != 0:
+                return True
+        time.sleep(SYNC_DELAY)
+    return False
+
+
+def resolve_once(prefix, root, environment, timeout, manifest, names, args, exclude=frozenset()):
     skipped = write_scratch_manifest(root, manifest, {name: "*" for name in names},
-                                     args.edition, args.target_version, args.target_php)
+                                     args.edition, args.target_version, args.target_php, exclude)
+    wait_for_manifest_sync(prefix, root, environment)
     result = run_composer(prefix, composer_scratch_argv("update", [
         "--no-install", "--no-audit", "--ignore-platform-req=ext-*", "--ignore-platform-req=lib-*"]),
         root, environment, timeout)
@@ -292,8 +361,31 @@ def main_resolve(args, tokens):
         print(escaped({"op": "resolve", "status": "ok", "data": {"product": None, "packages": [], "skippedRepositories": 0}}))
         return 0
     rows, skipped, product = {}, 0, None
+    excluded = set()
+    subset = None
+
+    def attempt(selected):
+        return resolve_once(prefix, root, environment, timeout, manifest, selected, args, excluded)
+
+    def unavailable(kind):
+        return kind in ("authentication", "network") or (excluded and kind == "not-found")
+
+    def emit(extra):
+        print(escaped({"op": "resolve", "status": "ok", "data": dict({
+            "targetPhp": args.target_php, "targetVersion": args.target_version, "edition": args.edition,
+            "skippedRepositories": skipped, "excludedRepositories": sorted(excluded)}, **extra)}))
+
     try:
-        result, skipped = resolve_once(prefix, root, environment, timeout, manifest, names, args)
+        result, skipped = attempt(names)
+        # A repository that answers 401/403 must not block packages served by the others: drop it and retry.
+        for _ in range(MAX_REPO_EXCLUSION_ROUNDS):
+            if result.returncode == 0:
+                break
+            hosts = failed_auth_hosts(result.stderr, manifest) - excluded
+            if not hosts:
+                break
+            excluded |= hosts
+            result, skipped = attempt(names)
         if result.returncode == 0:
             found = read_lock(root, set(names) | {EDITIONS[args.edition]})
             product = found.pop(EDITIONS[args.edition], None)
@@ -301,9 +393,20 @@ def main_resolve(args, tokens):
                 rows[name] = ({"status": "RESOLVED", **found[name]} if name in found else
                               {"status": "UNKNOWN", "name": name, "reason": "absent-from-lock"})
         else:
+            probe, skipped = attempt([])
+            if probe.returncode != 0:
+                raw = (probe.stdout + b"\n" + probe.stderr).decode("utf-8", "replace")[:200_000]
+                kind = classify(raw)
+                emit({"combined": False, "product": {
+                          "status": "UNKNOWN" if kind in ("authentication", "network") else "UNRESOLVABLE",
+                          "kind": kind, "exit": probe.returncode, "blockers": resolver_blockers(probe.stderr),
+                          "diagnostic": diagnostic_lines(probe.stderr)},
+                      "packages": [{"status": "UNKNOWN", "name": name, "reason": "target-product-unresolved"}
+                                   for name in names]})
+                return 0
             # The combined set cannot be installed together; isolate each package to attribute the blocker.
             for name in names[:MAX_ISOLATED_RUNS]:
-                single, skipped = resolve_once(prefix, root, environment, timeout, manifest, [name], args)
+                single, skipped = attempt([name])
                 if single.returncode == 0:
                     found = read_lock(root, {name, EDITIONS[args.edition]})
                     product = product or found.pop(EDITIONS[args.edition], None)
@@ -312,10 +415,29 @@ def main_resolve(args, tokens):
                 else:
                     raw = (single.stdout + b"\n" + single.stderr).decode("utf-8", "replace")[:200_000]
                     kind = classify(raw)
-                    rows[name] = {"status": "UNKNOWN" if kind in ("authentication", "network") else "UNRESOLVABLE",
-                                  "name": name, "kind": kind, "blockers": resolver_blockers(single.stderr)}
+                    rows[name] = {"status": "UNKNOWN" if unavailable(kind) else "UNRESOLVABLE",
+                                  "name": name, "kind": kind, "blockers": resolver_blockers(single.stderr),
+                                  "diagnostic": diagnostic_lines(single.stderr)}
+                    if excluded and kind in ("authentication", "not-found"):
+                        rows[name]["reason"] = "repository-unavailable"
             for name in names[MAX_ISOLATED_RUNS:]:
                 rows[name] = {"status": "UNKNOWN", "name": name, "reason": "isolation-budget-exceeded"}
+            # Each package fits alongside the product on its own; confirm the resolvable ones also fit together
+            # (shared transitive dependencies) and take their versions from that joint lock.
+            resolvable = [name for name in names if rows[name]["status"] == "RESOLVED"]
+            if resolvable:
+                joint, skipped = attempt(resolvable)
+                subset = joint.returncode == 0
+                if subset:
+                    found = read_lock(root, set(resolvable) | {EDITIONS[args.edition]})
+                    product = found.pop(EDITIONS[args.edition], None) or product
+                    for name in resolvable:
+                        if name in found:
+                            rows[name] = {"status": "RESOLVED", **found[name]}
+                else:
+                    rows_joint = resolver_blockers(joint.stderr)
+                    for name in resolvable:
+                        rows[name]["jointBlockers"] = rows_joint
     except subprocess.TimeoutExpired:
         print(escaped({"op": "resolve", "status": "failed", "kind": "timeout", "exit": None}))
         return 1
@@ -324,10 +446,10 @@ def main_resolve(args, tokens):
                        "detail": str(error)[:120] if isinstance(error, ValueError) else None}))
         return 1
     combined = all(row["status"] == "RESOLVED" for row in rows.values())
-    print(escaped({"op": "resolve", "status": "ok", "data": {
-        "targetPhp": args.target_php, "targetVersion": args.target_version, "edition": args.edition,
-        "combined": combined, "product": product, "skippedRepositories": skipped,
-        "packages": [rows[name] for name in names]}}))
+    extra = {"combined": combined, "product": product, "packages": [rows[name] for name in names]}
+    if subset is not None:
+        extra["resolvableSubsetCombined"] = subset
+    emit(extra)
     return 0
 
 
@@ -405,9 +527,12 @@ def main():
     parser.add_argument("--target-php")
     parser.add_argument("--package")
     parser.add_argument("--version")
+    parser.add_argument("--composer-bin", choices=("composer", "composer2"), default="composer")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("prefix", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    global COMPOSER_BIN
+    COMPOSER_BIN = args.composer_bin
     try:
         tokens = args.prefix[1:] if args.prefix[:1] == ["--"] else args.prefix
         if args.op in ("resolve", "fetch"):
