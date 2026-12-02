@@ -70,36 +70,54 @@ Each section writes one object into the assessment data (Section 5). Every table
 - Routine-scope commands, run with the detected `containerPrefix` and typed arguments:
   `vendor/bin/phpcs --standard=PHPCompatibility --runtime-set testVersion <phpVersion> app/code app/design`
   and PHPStan (mandatory; see "PHPStan resolution" below).
-- **PHPStan resolution** (never touches the project's `composer.json`/`composer.lock`).
-  The PHP version is the target PHP of the hop being run, converted to PHPStan's id
-  (`major*10000 + minor*100`, for example PHP 8.5 -> `80500`):
-  1. Project has `vendor/bin/phpstan`: use it with the generated config from step 3.
-  2. Not installed: install it into an isolated tool directory, `.ccua/tools/phpstan/`
-     (gitignored, own `composer.json`), by running `composer require phpstan/phpstan
-     --no-interaction --no-plugins --no-scripts` inside that directory only. This exact
-     command and directory are named in the single Step 0 approval.
-  3. Generate `.ccua/tools/phpstan/phpstan.neon` containing only `parameters:` with
-     `phpVersion: <id>`, `level: 6` and `bootstrapFiles` (the project's `vendor/autoload.php`).
-     Scan paths are passed on the command line, like the PHPCompatibility run, so they resolve
-     from the project root. Run from the project root:
-     `vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --error-format=json --no-progress app/code app/design`
-     (or `.ccua/tools/phpstan/vendor/bin/phpstan` in the isolated case). Always use this
-     generated config so the hop's target `phpVersion` is applied; a project `phpstan.neon`
-     is not used for the assessment unless it already sets that same `phpVersion`.
-  4. Normalize results into `upgrade-findings.json` as a separate PHP section (distinct
-     from UCT). PHPCompatibility findings merge into the same PHP section.
-     Level 6 output is mostly type/missing-class hygiene, not target-PHP breakage. Count
-     only compatibility findings in the PHP section: messages whose text starts with
-     `Deprecated in PHP` / contains `is deprecated in PHP`, or whose identifier is one of
-     `parameter.implicitlyNullable`, `cast.deprecated`, `*.removed`, `function.deprecated`,
-     `method.deprecated`, `class.deprecated`, `constant.deprecated`, `property.deprecated`.
-     Report the remaining messages only as one excluded-total line (for example "6,058
-     level-6 type messages excluded"), never as PHP breakage. Group rows by rule and
-     module, and state that analysis emulates the target `phpVersion` on the container's
-     actual PHP, so it is static evidence, not a runtime test.
-  5. Only if the install or run fails (no network, no Composer, approval declined): record
-     `NOT ASSESSED` with the stated reason, a visible blocker and the exact human-run
-     commands. Never report PHP as clean when it was not analysed.
+- **PHPStan resolution** (baseline method; never touches the project's `composer.json`/`composer.lock`).
+  Two PHP versions are used, each converted to PHPStan's id (`major*10000 + minor*100`, for
+  example PHP 8.3 -> `80300`, PHP 8.5 -> `80500`): the **current** PHP (the project's running
+  PHP, `phpVersion` from the live environment/state) and the **target** PHP of the hop being
+  run. PHPStan is always a standalone install of the latest stable release (never pinned to
+  one exact version), so the latest PHP version is supported even when the project ships an
+  older `vendor/bin/phpstan` (which is never used here).
+  1. Install into the isolated tool directory `.ccua/tools/phpstan/` (gitignored, own
+     `composer.json`; an older leftover constraint there is replaced), by running `composer require --dev phpstan/phpstan:^2.1.32
+     --no-interaction --no-plugins --no-scripts` inside that directory only. `^2.1.32` resolves
+     to the latest stable 2.x; 2.1.32 is only the floor, the minimum release with PHP 8.5
+     support. Run it every time so an outdated copy is updated, then read the installed
+     version with `.ccua/tools/phpstan/vendor/bin/phpstan --version` and record that resolved
+     version in the report; never state a fixed version. This exact command and directory are
+     named in the single Step 0 approval.
+  2. Write `.ccua/tools/phpstan/phpstan.neon` for the **current** PHP: `parameters:` with
+     `phpVersion: <currentId>`, `level: 6` and `tmpDir: tmp` (relative to the neon file).
+  3. Generate the baseline of existing issues from the project root (scan paths and the
+     autoload file resolve from there):
+     `php -d memory_limit=-1 .ccua/tools/phpstan/vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --autoload-file=vendor/autoload.php --no-progress --generate-baseline=.ccua/tools/phpstan/phpstan-baseline.neon app/code app/design`
+     PHPStan cannot put non-ignorable errors in a baseline (it warns "Some errors could not be
+     put into baseline", e.g. `class.notFound` for test classes extending an uninstalled
+     PHPUnit). Also save them for subtraction: write a second config
+     `.ccua/tools/phpstan/phpstan-current.neon` identical to step 2 and run the same command
+     with `-c .ccua/tools/phpstan/phpstan-current.neon --error-format=json` (no
+     `--generate-baseline`), keeping the JSON as the current-PHP result.
+  4. Rewrite `.ccua/tools/phpstan/phpstan.neon` for the **target** PHP: `includes:` with
+     `- phpstan-baseline.neon`, then `parameters:` with `phpVersion: <targetId>`, `level: 6`,
+     `tmpDir: tmp` and `reportUnmatchedIgnoredErrors: false`. Always use this generated config;
+     a project `phpstan.neon` is never used for the assessment.
+  5. Run the analysis again from the project root:
+     `php -d memory_limit=-1 .ccua/tools/phpstan/vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --autoload-file=vendor/autoload.php --error-format=json --no-progress app/code app/design`
+     Exit code 1 with findings is expected, not a failure; only a missing/invalid JSON result
+     or a crash is a failed run. The baseline suppresses every issue that already exists at the
+     current PHP, so the remaining findings are those introduced by the PHP change.
+  6. From the target result, drop every message with `ignorable: false` whose file and message
+     text also appear in the current-PHP JSON from step 3 (pre-existing, not caused by the PHP
+     change). Normalize the remaining findings into `upgrade-findings.json` as a separate PHP
+     section (distinct from UCT). PHPCompatibility findings merge into the same PHP section. Do not
+     otherwise filter by message text; the baseline is the filter. Group rows by rule and module and
+     record the current/target PHP ids and the baseline message count. State that findings
+     are not necessarily critical errors, that analysis emulates the target `phpVersion` on
+     the container's actual PHP, and that a clean result does not replace runtime testing on
+     the target PHP. If current and target PHP are equal, say so (no PHP change to assess).
+  7. Only if the install or either run fails (no network, no Composer, approval declined,
+     unknown current PHP): record `NOT ASSESSED` with the stated reason, a visible blocker
+     and the exact human-run commands. Never report PHP as clean when it was not analysed,
+     and never fall back to an unbaselined run presented as a compatibility result.
 - Output rows: severity, module, file:line, rule id, short escaped message, complexity.
 
 ### 3.2 Adobe Commerce (UCT) compatibility — single scan with current-version issues ignored
@@ -287,10 +305,11 @@ operations.
 ### 3.10 Template conformance (Professional Services template details)
 
 Apply these in addition to 3.1–3.9; they come from the PS assessment template.
-- **PHP (3.1):** use the generated config from 3.1 (`phpVersion` = the hop's target PHP
-  id, for example `80500`, `level: 6`; paths `app/code app/design` on the command line);
-  fall back to a human-run proposal only when the isolated run fails. Classify PHP findings as deprecated (for example
-  `utf8_encode()`, dynamic properties, nullable arguments to internal functions).
+- **PHP (3.1):** use the baseline method from 3.1 (baseline at the current PHP id, then the
+  target PHP id, for example `80500`, `level: 6`; paths `app/code app/design` on the command
+  line); fall back to a human-run proposal only when the isolated run fails. Classify the
+  remaining PHP findings as deprecated (for example `utf8_encode()`, dynamic properties,
+  nullable arguments to internal functions).
 - **UCT (3.2):** use `uct-install` Step 5's safe capture invocation for the live-verified
   executable, with the current and target versions, the ignore-current-version flag (or the
   baseline/target fallback) and `--min-issue-level=critical`. In file
@@ -391,6 +410,12 @@ reporting either document as saved:
 - HTML: `.github/reports/upgrade-assessment-{date}.html`
 - Markdown: `.github/reports/upgrade-assessment-{date}.md`
 
+HTML layout: start from `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` and follow `report-branding`'s
+"Shared HTML layout": full viewport width, one tab per chapter (1-5), and interactive filter
+chips on the larger tables (1.1/1.2 by severity and module/domain, 3 by decision, 4 by
+status, 5 by action) using `data-<key>` attributes on each row. Same look and navigation as
+the PRE-HOP PLAN report. Filters are display-only: every row stays in the DOM and prints.
+
 Apply `report-branding` to both formats: shared title metadata and attribution, the same
 evidence-status banner and a visible plain-language blocker/gap summary before the chapters.
 Keep the existing five-chapter client structure; branding adds no new assessment procedure.
@@ -408,9 +433,15 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    (`# | Severity | Module | File:Line | Effort | Issue`); 1.2 Adobe Commerce target version
    compatibility, UCT critical-only differential (`# | Severity | Module | Domain |
    File:Line | Effort | Issue`) with a short legend of critical codes.
-2. **Cloud Services Upgrade** — `Service | Current Version | Upgrade Version | Comments`,
-   a brief per-service list, the support-ticket note (open 30 days before enforcement,
-   validate on non-production first) and the system-requirements and lifecycle-policy links.
+2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
+   profile) — `Service | Current Version | Upgrade Version | Comments`, a brief per-service
+   list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
+   the support-ticket note (open 30 days before enforcement, validate on non-production
+   first). When the source is not a Cloud template (`hostingProfile: on-premises`), use the
+   Platform title and omit every Cloud-only item: Adobe Support tickets, `ece-tools`,
+   `.magento.app.yaml`/`services.yaml`/`.magento.env.yaml`, the Cloud patches package and
+   Cloud environment names. Treat the `magento-cloud-metapackage` alone as a Cloud signal
+   only when the user confirms a Cloud hosting profile; label it as a package signal.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
    Target | PHP | Commerce | Evidence | Decision | Findings (UCT/PHP) | Effort | Risk`,
    method bullets and the decision legend.
@@ -418,7 +449,14 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Effort | Comments`, a one-line action summary and a short
-   "How to assess patches" list.
+   "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
+   wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
+   `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
+   found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
+
+**Cloud applicability rule (whole report, both Assessment and Pre-Hop Plan):** treat the
+project as Cloud only when the hosting profile is Cloud. If the source is not a Cloud
+template, no section, row, note or link in either report may assume Cloud infrastructure.
 
 Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
 one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,

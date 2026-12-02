@@ -36,7 +36,7 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
    wording" so the instance, version pair, individual commands, ambient mounts, attestation and
    files are all named in that one confirmation): exact project path and
    container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan (including, when the project has none, the isolated `composer require phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
+   (the `next-steps` status helper, PHPCompatibility/PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan:^2.1.32` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
    or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
    lookups for third-party packages, normalization, controlled URL helper, read-only source
    helper) and the metadata files this command will write. The user attests the instance is
@@ -128,6 +128,8 @@ dispatch `commerce-documentation-engineer` with the data file path and the repor
 `upgrade-assessment.md` Section 6 to produce:
 - `.claude/reports/upgrade-assessment-{date}.html`
 - `.claude/reports/upgrade-assessment-{date}.md`
+
+Give the agent the HTML template `.claude/context/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
 
 Include the **Document report persistence handoff** from `write-scope`: if the child lacks
 write tools, the approved parent may persist only the complete reviewed proposals for these
