@@ -74,13 +74,17 @@ Each section writes one object into the assessment data (Section 5). Every table
   Two PHP versions are used, each converted to PHPStan's id (`major*10000 + minor*100`, for
   example PHP 8.3 -> `80300`, PHP 8.5 -> `80500`): the **current** PHP (the project's running
   PHP, `phpVersion` from the live environment/state) and the **target** PHP of the hop being
-  run. PHPStan is always a standalone, pinned install, so the latest PHP version is supported
-  even when the project ships an older `vendor/bin/phpstan` (which is never used here).
+  run. PHPStan is always a standalone install of the latest stable release (never pinned to
+  one exact version), so the latest PHP version is supported even when the project ships an
+  older `vendor/bin/phpstan` (which is never used here).
   1. Install into the isolated tool directory `.ccua/tools/phpstan/` (gitignored, own
-     `composer.json`; an older leftover constraint there is replaced by the pinned one), by running `composer require --dev phpstan/phpstan:2.1.32
-     --no-interaction --no-plugins --no-scripts` inside that directory only. Skip it when
-     `.ccua/tools/phpstan/vendor/bin/phpstan` already reports 2.1.32. This exact command,
-     version and directory are named in the single Step 0 approval.
+     `composer.json`; an older leftover constraint there is replaced), by running `composer require --dev phpstan/phpstan:^2.1.32
+     --no-interaction --no-plugins --no-scripts` inside that directory only. `^2.1.32` resolves
+     to the latest stable 2.x; 2.1.32 is only the floor, the minimum release with PHP 8.5
+     support. Run it every time so an outdated copy is updated, then read the installed
+     version with `.ccua/tools/phpstan/vendor/bin/phpstan --version` and record that resolved
+     version in the report; never state a fixed version. This exact command and directory are
+     named in the single Step 0 approval.
   2. Write `.ccua/tools/phpstan/phpstan.neon` for the **current** PHP: `parameters:` with
      `phpVersion: <currentId>`, `level: 6` and `tmpDir: tmp` (relative to the neon file).
   3. Generate the baseline of existing issues from the project root (scan paths and the

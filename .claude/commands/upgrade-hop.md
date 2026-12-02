@@ -18,7 +18,7 @@ requesting missing inputs. Group available planning facts and missing questions 
 `unknown`/`skip for now`. Before project commands, obtain one user attestation that the instance
 is local/dev non-production, plus live approval of the known instance/hop/routine scope, in a
 single confirmation, worded as `write-scope`'s "Required approval wording" (instance, version pair,
-individual routine commands including the `next-steps` helper and, in analysis mode, the PHPStan baseline and target runs (and its isolated, pinned `.ccua/tools/phpstan/` install), ambient mounts, attestation, files
+individual routine commands including the `next-steps` helper and, in analysis mode, the PHPStan baseline and target runs (and its isolated, latest-stable `.ccua/tools/phpstan/` install), ambient mounts, attestation, files
 to write); do not demand a confirmed hop plan before proposing one. Name any ambient
 developer mounts the environment reports (Composer home, SSH volume/agent socket) in that
 confirmation. They are expected local-stack defaults, are never read, and are not a blocker;
@@ -574,8 +574,10 @@ Keep unresolved quarantine findings blocking even though the scan ran.
 
 Run in the same approved routine scope as Step 2 (name the commands below in the single
 Step 0 confirmation). Apply `upgrade-assessment` §3.1 "PHPStan resolution" (baseline method)
-for this hop: install PHPStan standalone and pinned (`composer require --dev
-phpstan/phpstan:2.1.32 --no-interaction --no-plugins --no-scripts`, run only inside the
+for this hop: install PHPStan standalone at the latest stable release (`composer require --dev
+phpstan/phpstan:^2.1.32 --no-interaction --no-plugins --no-scripts`; the floor is the minimum
+with PHP 8.5 support, the latest 2.x is installed, and the resolved version is read back and
+reported), run only inside the
 isolated `.ccua/tools/phpstan/` directory, never against the project's `composer.json`/
 `composer.lock`; the project's own `vendor/bin/phpstan` is not used). Generate the baseline of
 existing issues at the current PHP id (`--generate-baseline`), then switch the generated
