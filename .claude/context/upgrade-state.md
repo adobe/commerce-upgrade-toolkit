@@ -137,13 +137,6 @@ roadmapReportPath: ~
 hopVersionReports: {}
 <!-- keyed by targetVersion, e.g. { "2.4.7": { pre: ".claude/reports/hop-1-...-plan.html", post: ".claude/reports/hop-1-...-result.html" } } -->
 
-## CodeGraph usage
-<!-- Factual call-count signal only — no dollar cost or token-spend figures are tracked. -->
-
-Disabled pending independent review. Preserve historical counts; increment only for actual
-verified future approved calls, never direct source reads/searches.
-codegraphCallCount: 0
-
 ## MCP cache
 <!-- WebSearch query results are cached in context/upgrade-mcp-cache.json, keyed by "{fromVersion}-{toVersion}". -->
 <!-- Planning Mode Query 2 and Analysis Mode's breaking-change query read/write this cache to avoid re-querying the same version pair. -->

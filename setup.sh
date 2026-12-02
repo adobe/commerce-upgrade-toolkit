@@ -95,7 +95,7 @@ show_summary() {
 main() {
   PROJECT_PATH=""
   SETUP_AGENT="claude-code"
-  local enable_codegraph=0 skip_codegraph=0 project_seen=0
+  local project_seen=0
   local args=()
 
   while [[ $# -gt 0 ]]; do
@@ -110,21 +110,16 @@ main() {
         [[ "$1" == "--agent" || "$1" == "-a" ]] && SETUP_AGENT="$2"
         case "$1" in -a) args+=(--agent "$2");; *) args+=("$1" "$2");; esac
         shift ;;
-      --enable-codegraph) enable_codegraph=1; args+=("$1") ;;
-      --skip-codegraph) skip_codegraph=1; args+=("$1") ;;
       -h|--help)
         printf "Usage:\n"
         printf "  %s\n" "$0"
-        printf "  %s --project PATH [--agent claude-code|github-copilot] [--skip-codegraph]\n" "$0"
-        printf "CodeGraph is disabled by default. --enable-codegraph is blocked pending independent review.\n"
+        printf "  %s --project PATH [--agent claude-code|github-copilot]\n" "$0"
         exit 0
         ;;
       *) die "Unknown flag or argument: $1" ;;
     esac
     shift
   done
-  [[ $enable_codegraph -eq 1 && $skip_codegraph -eq 1 ]] && die "--enable-codegraph and --skip-codegraph conflict"
-  [[ $enable_codegraph -eq 1 ]] && die "CodeGraph activation blocked: no independently reviewed approved profile exists. Use direct project read/search; see docs/security-migration.md for pending requirements."
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
   show_banner

@@ -372,7 +372,7 @@ async function generateSettingsNotes () {
     'Grant only reviewed routine command/path permissions for the active session. No allow-all,\n' +
     'assisted auto-approval or broad shell grants. Path read/write denies do not constrain shell commands;\n' +
     'secret exclusion requires host filesystem isolation. Review execution-capable MCP servers.\n\n' +
-    'No default CodeGraph registration or grants; activation is blocked pending review.\n' +
+    'No MCP server is registered or granted by default.\n' +
     'No automatic command hooks are shipped. Older installed hooks/settings and root\n' +
     'instructions are preserved: compare and merge the reviewed templates manually.\n' +
     'An asset update alone does not change host permissions. See `docs/security-migration.md`.\n'

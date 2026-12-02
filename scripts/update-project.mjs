@@ -38,7 +38,7 @@ import {
   managedContextBasenames,
   formatDrift,
 } from './lib/integrity.mjs';
-import { parseSetupArgs, reconcileLegacyCodegraph } from './lib/codegraph-policy.mjs';
+import { parseSetupArgs } from './lib/setup-args.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -197,7 +197,6 @@ async function run() {
     );
   }
   await warnPreservedPermissionProfile(toolRoot, projectRoot, agent);
-  reconcileLegacyCodegraph(projectRoot, options);
 
   const { version: latestVersion } = await fs.readJson(path.join(toolRoot, 'package.json'));
 

@@ -34,7 +34,7 @@ function fixture(run) {
     const home = join(dir, 'home')
     for (const path of [project, bin, home]) mkdirSync(path)
     const calls = join(dir, 'calls')
-    for (const command of ['npm', 'npx', 'codegraph', 'claude', 'git']) {
+    for (const command of ['npm', 'npx', 'claude', 'git']) {
       const body = command === 'npm'
         ? `if [ "$1" = view ] && [ "$2" = "${packageName}" ] && [ "$3" = version ]; then printf "${version}\\n"; exit 0; fi`
         : command === 'claude' || command === 'git'
@@ -419,7 +419,7 @@ test('npm distribution includes every runtime dependency file and workflow asset
   })
   assert.equal(result.status, 0, result.stderr)
   const files = new Set(JSON.parse(result.stdout)[0].files.map(({ path }) => path))
-  for (const path of ['scripts/lib/codegraph-policy.mjs', 'scripts/setup-project.mjs',
+  for (const path of ['scripts/lib/setup-args.mjs', 'scripts/setup-project.mjs',
     'scripts/update-project.mjs', 'src/commands/ccua/setup.js', 'src/commands/ccua/agent/select.js',
     'src/commands/ccua/update.js', 'docs/security-migration.md', 'CLAUDE.md']) {
     assert.ok(files.has(path), `Missing packaged runtime file: ${path}`)

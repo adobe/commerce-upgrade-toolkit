@@ -12,7 +12,7 @@ hop's pre-hop HTML plan report (`-plan.html`, from `/upgrade-hop`). It is NOT ge
 table of contents, numbered sections, running header, page numbers).
 
 The PDF is generated for **every hop's pre-hop plan**, from the same data as the HTML report. Never use emoji (headless Chromium renders them as blank boxes). Never
-include cost/dollar figures, internal tool names (CodeGraph, UCA internals beyond "Upgrade
+include cost/dollar figures, internal tool names (UCA internals beyond "Upgrade
 Compatibility Tool"), session notes, or secrets.
 
 **Output paths** (same stem as the HTML report):

@@ -337,7 +337,7 @@ Adobe's own troubleshooting guidance — a low memory limit can otherwise cause 
 silently produce empty output rather than a clear error.
 
 Do not assume every tool version emits the documented schema. All modes must pass
-`upgrade-uca-scan`'s deterministic normalization before TOON or CodeGraph. Unsupported
+`upgrade-uca-scan`'s deterministic normalization before TOON. Unsupported
 schemas/codes remain counted audit-quarantine blockers for human review, never a passed scan.
 
 If the selected executable becomes unavailable, return to the shared prerequisite and

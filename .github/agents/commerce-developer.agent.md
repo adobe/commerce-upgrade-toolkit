@@ -9,7 +9,7 @@ Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md
 Read @.github/instructions/secure-code-generation.instructions.md
 Apply only the live-approved exact diff; execute authorized routines and separately approved outside-scope commands
-in the standing local/dev non-production host. No web research or CodeGraph grants.
+in the standing local/dev non-production host. No web research grants.
 
 Read @.github/skills/plugin-patterns/SKILL.md
 Read @.github/skills/di-xml-patterns/SKILL.md
