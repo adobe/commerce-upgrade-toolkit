@@ -241,7 +241,7 @@ test('both agent flavors gate scan reports without adding UCT to roadmap plannin
       ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`
     const skill = prefix === '.claude' ? '.claude/skills/uct-install.md'
       : '.github/skills/uct-install/SKILL.md'
-    const assess = read(command('upgrade-assess'))
+    const assess = read(command('upgrade-assessment'))
     assert.ok(assess.indexOf('### Step 0a: UCT prerequisite') < assess.indexOf('## Step 2: Collect evidence'))
     assert.match(assess, /Never install dependencies in this command except/)
     assert.match(assess, /quarantineCount: null/)

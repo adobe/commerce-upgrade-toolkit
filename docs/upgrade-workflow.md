@@ -79,7 +79,7 @@ report **UCT: Not attempted**, not failed or blocked by a scanner.
    items resolved or signed off. Readiness checks must pass before the deployment runbook
    is produced. Deployment itself remains human-operated.
 
-**Optional assessment:** `/upgrade-assess <version>` produces a separate read-only
+**Optional assessment:** `/upgrade-assessment <version>` produces a separate read-only
 HTML/Markdown assessment using baseline and target UCT scans. It can run before or after
 planning, but is not a required extra step and does not replace `/upgrade-hop <version>`
 analysis or its execution gates. The diagram follows the README's planning-first path.
@@ -98,7 +98,7 @@ flowchart TD
     Discover --> Roadmap["Write upgrade state and roadmap<br/>Planning only - no compatibility scan"]
     Roadmap --> Target["Review roadmap<br/>Confirm the next planned target"]
     Target --> Analyse["/upgrade-hop version<br/>Approve scope and validate target against plan"]
-    Target -.->|"Optional read-only assessment"| Assess["/upgrade-assess version<br/>Shared UCT gate; baseline and target scans"]
+    Target -.->|"Optional read-only assessment"| Assess["/upgrade-assessment version<br/>Shared UCT gate; baseline and target scans"]
     Assess -.-> AssessReport["HTML + Markdown assessment<br/>Complete evidence or explicitly incomplete<br/>Not execution approval"]
     AssessReport -.->|"Return to hop workflow"| Target
     Analyse --> UCT["Shared UCT gate shown below<br/>Verify executable, capture and normalize"]
@@ -133,7 +133,7 @@ flowchart TD
 
 ## Shared UCT gate
 
-Both `/upgrade-hop <version>` and `/upgrade-assess <version>` use this gate; the no-version
+Both `/upgrade-hop <version>` and `/upgrade-assessment <version>` use this gate; the no-version
 roadmap does not. An installed UCT or a successful version probe is not a completed scan.
 
 ```mermaid
@@ -179,7 +179,7 @@ See the [setup and troubleshooting guide](setup-guide.md).
 
 The documentation agent composes reports. If it cannot write, the approved parent may
 persist only its exact reviewed proposal; read-back verification is required before reporting
-a saved file. Assessment PDF/DOCX conversion is human-operated. Report generation never
+a saved file. Report generation never
 clears scan, quarantine, validation or deployment approval gates.
 
 ## Using the diagrams
@@ -230,6 +230,6 @@ Allowed web sources and all caches remain untrusted, never authorization.
 |---|---|
 | `/upgrade-hop` | Default entry point: detect versions, design the hop path, write `upgrade-state.md` and the roadmap |
 | `/upgrade-hop <version>` | Analysis mode: UCT scan, categorise findings, pre-hop report |
-| `/upgrade-assess <version>` | Optional read-only assessment (HTML + Markdown); baseline/target UCT evidence and complexity High/Medium/Small, no effort numbers |
+| `/upgrade-assessment <version>` | Optional read-only assessment (HTML); baseline/target UCT evidence and complexity High/Medium/Small, no effort numbers |
 | `/upgrade-hop-execute <version>` | Execute one hop; resumable via `--chunk=N` |
 | `/upgrade-deploy-prep` | Readiness checks and the post-upgrade deploy runbook (manual execution, no auto-deploy) |

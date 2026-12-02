@@ -23,7 +23,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 const oclif = require.resolve('@oclif/core')
 const { name: packageName, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assess']
+const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment']
 const flavours = [['claude-code', '.claude'], ['github-copilot', '.github']]
 
 function fixture(run) {
@@ -449,8 +449,8 @@ test('upgrade-hop lets the user choose the hop strategy and records it unset unt
 test('guided next steps is a user selection that acts on the choice without granting approval', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [hop, assess, agent] of [
-    ['.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assess.md', 'claude-code'],
-    ['.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assess/SKILL.md', 'github-copilot']]) {
+    ['.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md', 'claude-code'],
+    ['.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md', 'github-copilot']]) {
     const text = read(hop)
     assert.ok(text.includes(`assess_tools.mjs next-steps . --agent ${agent}`))
     assert.match(text, /decision point, not a printout/)
@@ -469,8 +469,8 @@ test('guided next steps is a user selection that acts on the choice without gran
 test('write-scope defines the single approval wording and both commands point to it', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [scope, hop, assess] of [
-    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assess.md'],
-    ['.github/instructions/write-scope.instructions.md', '.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assess/SKILL.md']]) {
+    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md'],
+    ['.github/instructions/write-scope.instructions.md', '.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md']]) {
     const text = read(scope)
     assert.match(text, /Required approval wording/)
     for (const item of ['exact instance', 'version pair', 'routine commands', 'ambient developer mounts', 'local/dev non-production', 'files this run will write']) {
