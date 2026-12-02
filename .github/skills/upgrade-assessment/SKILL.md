@@ -483,7 +483,7 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
-   Dry-run validation (environment) | Recommendation | Effort | Comments`, a one-line summary
+   Applies to <target> | Action | Effort | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
    per recommendation and validation outcome, the validation environment and limitations, and
    a short "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
    wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
