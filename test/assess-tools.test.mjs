@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, uctPrerequisite, nextSteps } from '../.claude/scripts/assess_tools.mjs'
+import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -337,7 +337,7 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(first.next.id, 'cleanup')
     const status = Object.fromEntries(first.steps.map((s) => [s.id, s.status]))
     assert.equal(status.plan, 'todo')
-    assert.equal(status['hop-strategy'], 'todo')
+    assert.equal(status['hop-strategy'], undefined)
     assert.equal(status.uct, 'todo')
     assert.match(first.steps.find((s) => s.id === 'uct').action, /Step 3b/)
     const byId = Object.fromEntries(first.options.map((o) => [o.id, o]))
@@ -346,7 +346,7 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.ok(byId.cleanup.humanCommands.some((c) => /^rm -rf \.github\/context\/\.uct-capture-a{32}$/.test(c)))
     assert.equal(byId.plan.mode, 'agent')
     assert.equal(byId.plan.invoke, 'planning-mode')
-    assert.equal(byId['hop-strategy'].mode, 'decision')
+    assert.equal(byId['hop-strategy'], undefined)
     assert.equal(byId.uct.invoke, 'uct-prerequisite-probe')
     assert.ok(!first.options.some((o) => o.mode === 'agent' && o.id === 'cleanup'), 'cleanup is never agent-run')
 
@@ -373,4 +373,38 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(nextSteps(project).steps.find((s) => s.id === 'cleanup').status, 'done')
     assert.throws(() => nextSteps(join(root, 'missing')), /flavour/)
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('third-party rows keep Composer, Commerce (UCT) and PHP compatibility separate', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-'))
+  try {
+    const names = ['a/ok', 'a/issues', 'a/blocked', 'a/unscanned', 'a/major']
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: Object.fromEntries(names.map((n) => [n, '*'])) }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: names.map((name) => ({ name, version: '1.0.0' })) }))
+    const targetEvidence = normalizeTargetEvidence({
+      data: { packages: [
+        { name: 'a/ok', status: 'RESOLVED', version: '1.2.0' }, { name: 'a/issues', status: 'RESOLVED', version: '1.0.0' },
+        { name: 'a/blocked', status: 'UNRESOLVABLE', blockers: ['Problem 1'] }, { name: 'a/unscanned', status: 'RESOLVED', version: '1.1.0' },
+        { name: 'a/major', status: 'RESOLVED', version: '2.0.0' }] },
+      uct: { 'a/ok': { critical: 0 }, 'a/issues': { critical: 2 }, 'a/major': { critical: 0 } },
+      php: { 'a/ok': { findings: 0 }, 'a/issues': { findings: 0 }, 'a/major': { status: 'NOT_NEEDED' } } })
+    const rows = Object.fromEntries(thirdPartyEvidence(dir, { targetEvidence }).rows.map((r) => [r.package, r]))
+    assert.deepEqual([rows['a/ok'].decision, rows['a/ok'].targetVersion, rows['a/ok'].composerCompat, rows['a/ok'].commerceCompat], ['UPGRADE_MINOR', '1.2.0', 'Resolved', 'Compatible'])
+    assert.deepEqual([rows['a/issues'].decision, rows['a/issues'].complexity, rows['a/issues'].commerceCompat], ['REVIEW', 'High', 'Issues'])
+    assert.deepEqual([rows['a/blocked'].decision, rows['a/blocked'].composerCompat], ['BLOCKED', 'Unresolvable'])
+    assert.equal(rows['a/unscanned'].decision, 'REVIEW')
+    assert.equal(rows['a/unscanned'].commerceCompat, 'Not assessed', 'resolution alone is never a pass')
+    assert.deepEqual([rows['a/major'].decision, rows['a/major'].phpTargetCompat], ['UPGRADE_MAJOR', 'Same PHP'])
+    const plain = thirdPartyEvidence(dir).rows[0]
+    assert.deepEqual([plain.composerCompat, plain.commerceCompat, plain.targetVersion], ['Not assessed', 'Not assessed', null])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('validate rejects a pass decision that rests on Composer resolution alone', () => {
+  const data = { schemaVersion: 1, sections: { thirdParty: { rows: [
+    { package: 'a/x', decision: 'KEEP', complexity: 'Small', reason: 'r', composerCompat: 'Resolved', commerceCompat: 'Not assessed' },
+    { package: 'a/y', decision: 'KEEP', complexity: 'Small', reason: 'r', composerCompat: 'Unresolvable', commerceCompat: 'Compatible' }] } } }
+  const errors = validate(data).join('\n')
+  assert.match(errors, /rows\[0\] decision KEEP needs Composer resolution and UCT analysis/)
+  assert.match(errors, /rows\[1\] is Unresolvable by Composer but decision is KEEP/)
 })

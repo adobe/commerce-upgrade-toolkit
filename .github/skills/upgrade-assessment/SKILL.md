@@ -36,19 +36,23 @@ Usage: `/upgrade-assessment <targetVersion>` — the target must match
 
 ## Step 0: Approval and environment
 
-1. Obtain the single live approval described in `write-scope.md` (use its "Required approval
-   wording" so the instance, version pair, individual commands, ambient mounts, attestation and
-   files are all named in that one confirmation): exact project path and
-   container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan:^2.1.32` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
-   or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
-   lookups for third-party packages, normalization, controlled URL helper, read-only source
-   helper) and the metadata files this command will write. The user attests the instance is
-   local/dev non-production with no production credentials. List the ambient developer mounts
-   the environment reports (e.g. Warden's `~/.composer` and SSH volume) in that same approval;
-   they are expected, are never read, and never block or pause execution (`write-scope`,
-   Ambient developer credentials). Do not offer an option to remove them.
-   If declined or unknown, do not execute: return a human-run runbook for each blocked step.
+1. **Two-input intake** (the only questions this command asks): Commerce edition
+   (Community / Enterprise / Cloud; pre-selected from composer detection, detected value wins on
+   mismatch) and target version (from `$ARGUMENTS` or `context/upgrade-state.md` `toVersion` if
+   present, otherwise a dropdown of newer releases). Reuse `editionType`/`toVersion` saved by
+   `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
+   Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
+   instance, version pair, individual routine commands (the `next-steps` status helper,
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan:^2.1.32` inside `.ccua/tools/phpstan/` only), one UCT
+   scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
+   read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
+   developer mounts (expected, never read, never a blocker), the standing local/dev non-production
+   profile and files written. Run routines automatically. If a production signal withdraws the
+   standing profile, return a human-run runbook for each blocked step.
+   Third-party target-release resolution (`composer_probe.py --op resolve|fetch` in the scratch
+   directory `.ccua/tools/resolve`, see the specification below, 3.5) is not routine: list it in
+   the notice as a separate exact-action step and run it only after that approval; if declined,
+   third-party Composer/UCT/PHP columns stay `Not assessed` with the reason.
 2. Apply `environment-detection` for `dockerType`, `containerPrefix`, PHP and service
    versions, and detect the hosting profile (Cloud vs. on-premises) per
    the specification below, Section 2.
@@ -76,10 +80,9 @@ the report; empty differential rows are not proof that no incompatibilities exis
 
 ## Step 1: Context intake
 
-Ask the user (one form) for: customer/project name, audience (names/roles), objective,
-whether the extension use/business-owner comments can be provided, and the location of a
-pristine target-version tree for patch dry runs if one exists. Anything not provided is
-recorded as `not provided` and appears under open items.
+Do not ask. Record customer/project name, audience, objective, extension comments and
+pristine target tree as `not provided` unless already in state or supplied in chat; they appear
+under open items. Never infer the project name from the directory.
 
 ## Step 2: Collect evidence (read-only)
 
@@ -148,11 +151,9 @@ with the one-line "not proof of production readiness" statement.
 
 ## Step 6: Hand-off
 
-Finish by applying `upgrade-hop`'s **Guided next steps**: run
-`node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot` (Copilot uses
-`.github/scripts/` and `--agent github-copilot`), ask the structured "What would you like to do
-now?" question with its `options`, and act on the selection under the same rules (a selection is
-not approval, human items stay human-run). Do the same when this command stops early.
+Finish by running `node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot --text`
+(Copilot uses `.github/scripts/` and `--agent github-copilot`) and print the checklist as text;
+ask no question. Human items stay human-run. Do the same when this command stops early.
 Print the path of the HTML report. No PDF, DOCX or Markdown export is produced.
 Also print the list of client inputs and sign-offs still required. This command always
 produces its report through the documentation agent, so it does not ask the Output Policy
@@ -345,7 +346,55 @@ the target PHP, declared Commerce/framework constraints, Commerce `conflict` ent
 report's Domain, Purpose, PHP and Evidence columns; an open-ended constraint such as `>=7.3`
 only shows the installed release does not exclude the target PHP, not that the vendor tested
 it. Packages that cannot be evaluated stay `REVIEW`/`UNKNOWN` and are listed for client
-or vendor confirmation (never "Not assessed" without a stated reason). Then apply
+or vendor confirmation (never "Not assessed" without a stated reason). **Target-version resolution and analysis (required; target releases, not installed ones).**
+Installed-release evidence above is only the starting point. Compatibility is judged on the
+release Composer would actually install alongside the target Commerce version:
+
+1. **Composer resolution.** Run `composer_probe.py --op resolve --edition <community|enterprise>
+   --target-version <target> --target-php <targetPhp>` (the exact command, scratch directory
+   `.ccua/tools/resolve`, container and effects go into one separate exact-action approval; it
+   is not routine scope). It generates a throwaway composer.json (target product, the
+   project's third-party requirements as `*`, `config.platform.php` = target PHP, only
+   credential-free `composer` repositories) and runs a lock-only `composer update --no-install
+   --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
+   extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
+   are never touched. Resolve and fetch need Composer 2 (`--no-install`): if the container's
+   `composer --version` is 1.x, pass `--composer-bin composer2` when that binary exists, otherwise
+   report third-party resolution as `Not assessed` with that reason. If a configured repository answers 401/403, the helper drops
+   that repository (`excludedRepositories` in the output, host names only) and retries, so one
+   unauthenticated private repository never blocks packages served by the others. If the combined
+   set cannot be installed together, it isolates each package and returns, per package, `RESOLVED`
+   + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and transitive),
+   or `UNKNOWN` (authentication/network/budget; `reason: repository-unavailable` when the package
+   needs an excluded repository). It then re-resolves all `RESOLVED` packages together with the
+   target product (`resolvableSubsetCombined`), so the reported versions are jointly installable
+   including shared transitive dependencies; `jointBlockers` explains a failure. Packages from
+   private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show the reason in
+   the Target column, and go on the client input list with the instruction to supply Composer
+   credentials (never read by the agent) and re-run.
+2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
+   `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
+   package (`composer archive`) and extracts it with strict member validation into
+   `.ccua/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
+   Then, through the existing routine procedures, run UCT for the hop's version pair
+   against that directory (`uct-install`/`upgrade-uca-scan`; critical-only differential) and
+   PHPStan plus PHPCompatibility with the generated target-`phpVersion` config
+   (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
+   `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
+   cannot run stays `Not assessed` with its reason; it is never reported as clean.
+3. **Combine.** Save the resolve output plus the per-package maps (`uct`, `php`) to
+   `context/upgrade-findings-third-party.json` and run
+   `node .github/scripts/assess_tools.mjs third-party <projectDir> --php <targetPhp>
+   --assessment <file> --resolution context/upgrade-findings-third-party.json`. Each row
+   then carries `targetVersion` and three separate dimensions: `composerCompat`
+   (`Resolved`/`Unresolvable`/`Not assessed`), `commerceCompat` (UCT: `Compatible`/`Issues`/
+   `Not assessed`) and `phpTargetCompat` (`Compatible`/`Issues`/`Same PHP`/`Not assessed`).
+   The decision is derived from all three: `UNRESOLVABLE` -> `BLOCKED`; resolvable with UCT/PHP
+   findings -> `REVIEW`; resolvable but not analysed -> `REVIEW`/`UNKNOWN`; `KEEP`,
+   `UPGRADE_MINOR` and `UPGRADE_MAJOR` require a clean UCT/PHP analysis of the target release.
+   `validate` rejects a pass decision that rests on resolution alone.
+
+Then apply
 `marketplace-extension-analysis` for release-level compatibility evidence (its Step 1b runs
 `composer_probe.py` inside the verified container to find newer releases, using the container's
 ambient Composer keys without reading them; a failed probe leaves the package `UNKNOWN`), and assign exactly
@@ -598,8 +647,20 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    Cloud environment names. Treat the `magento-cloud-metapackage` alone as a Cloud signal
    only when the user confirms a Cloud hosting profile; label it as a package signal.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
-   Target | PHP | Commerce | Evidence | Decision | Findings (UCT/PHP) | Effort | Risk`,
-   method bullets and the decision legend.
+   Target (resolved by Composer) | Composer | Commerce (UCT) | PHP | Evidence | Decision |
+   Effort | Risk` — rendered as a compact fixed-layout table (`table-layout: fixed` with a
+   `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
+   line; Target (Composer) = version badge (Composer folded in) or a short `Not resolved`
+   badge with a numbered footnote below the table carrying the reason (never the long reason
+   in the cell); Decision and Effort stacked in one cell; Evidence folded under Risk as a
+   small muted line. Hop reports repeat the Target table with the same footnote pattern.
+   Composer, Commerce (UCT) and PHP are the three separate
+   `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT critical and PHP
+   finding counts and, for `Unresolvable`, the resolver blocker) and Target is the version
+   Composer can install alongside the target Commerce version. Method bullets state that
+   target releases were resolved with the target PHP platform override and analysed
+   (UCT, PHPStan), and the decision legend. Never present a resolved version as compatible
+   unless its UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
@@ -616,6 +677,13 @@ template, no section, row, note or link in either report may assume Cloud infras
 Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
 one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,
 days or costs.
+
+**Table layout.** Every table spans the full available page width: the report container
+is fluid (no fixed or centred max-width, side padding only), tables use `width:100%` inside an
+`overflow-x:auto` wrapper, and short columns (`#`, versions, Effort, Composer/Commerce/PHP
+values) use `white-space:nowrap` so long Package, Purpose, Evidence and Risk text takes the
+remaining width instead of wrapping letter by letter. Print/PDF keeps the fixed layout from
+`upgrade-assessment-pdf`.
 
 **Do not render in the client report** (they stay in `upgrade-assessment.json` for the
 team): Introduction with purpose/audience/context/objective, core-upgrade narrative,

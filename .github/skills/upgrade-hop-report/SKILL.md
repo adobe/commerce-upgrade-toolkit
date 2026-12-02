@@ -105,7 +105,14 @@ Tab 3 — Infrastructure
   Highlight rows where action is required (background: light yellow)
 
 Tab 4 — Marketplace Extensions
-  One row per third-party composer package assessed by the `marketplace-extension-analysis` skill:
+  First a "Third-party target versions (resolved by Composer for {toVersion})" table, one row
+  per third-party requirement, from `context/upgrade-assessment.json` `sections.thirdParty`
+  (or the saved `composer_probe.py --op resolve` output): `# | Package | Installed |
+  Target (Composer) | Composer | Note`. Use a fixed-layout table (`table-layout: fixed`,
+  `colgroup`, wrapping cells). Unresolved packages show a short `Not resolved` badge with a
+  numbered footnote below the table holding the reason; never put the long reason in the
+  cell. A resolved version means installable alongside {toVersion}, not code-compatible.
+  Then a "Packages with UCT findings" heading and the table below:
 
   | # | Package | Current Version | Compatible with {toVersion}? | Status | Marketplace Alternatives (supported thru {toVersion}) | Notes |
   |---|---------|-----------------|-------------------------------|--------|--------------------------------------------------------|-------|

@@ -155,6 +155,16 @@ proof that setup completed successfully.
 The agent runs on the host, so it sees the installed files immediately. Restart or reload
 the agent session after setup.
 
+## Reducing editor "Allow" prompts (optional)
+
+`/upgrade-hop` and `/upgrade-assessment` ask only for edition and target version. Any remaining
+"Allow Once" prompt for a terminal command comes from your editor, not the toolkit. To cut them,
+add an exact-command allow-list in your editor/CLI settings (for example VS Code
+`chat.tools.terminal.autoApprove`) for the routine read-only commands only:
+`node .claude/scripts/assess_tools.mjs next-steps`, `bin/magento --version`, `php -v`
+(prefixed with your `containerPrefix`, such as `warden shell -c`). Do not enable a blanket
+allow-all; Composer, database, cache, deploy and git commands must keep prompting.
+
 ## Updating
 
 Update the CLI plugin first, in the same place you ran setup (host or container). Plugin

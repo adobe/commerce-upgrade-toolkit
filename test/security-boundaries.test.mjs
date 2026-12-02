@@ -744,18 +744,18 @@ test('all workflow callers enforce normalization, approval, allowlist and no pro
 test('automatic routine profile separates scoped consent from sensitive action approval', () => {
   const scope = read('.claude/guardrails/write-scope.md');
   assert.match(scope, /Terminal visibility is not permission/);
-  assert.match(scope, /automatically execute only the authorized routine steps/);
+  assert.match(scope, /automatically execute only the listed routine steps/);
   assert.match(scope, /Each needs its own exact-action\/environment approval/);
   assert.match(scope, /Every application\/config\/test\s+diff retains live/);
   assert.match(scope, /local\/dev non-production/);
-  assert.match(scope, /one user attestation/);
-  assert.match(scope, /no production credentials or production access/);
+  assert.match(scope, /Never ask the user\s+to attest or confirm this/);
+  assert.match(scope, /no production\s+credentials or production access/);
   assert.match(scope, /Clear remembered approvals before\/after a run/);
   assert.match(scope, /fall back to the read-only/);
   assert.match(scope, /No agent ever reads or writes secrets/);
   const hop = read('.claude/commands/upgrade-hop.md');
   assert.match(hop, /Visible terminal tools alone do not block planning/);
-  assert.match(hop, /metadata-bootstrap exact-diff approval/);
+  assert.match(hop, /standing metadata scope/);
   assert.ok(hop.indexOf('guardrails/write-scope.md') < hop.indexOf('## PLANNING MODE'));
 });
 
@@ -766,16 +766,16 @@ test('unanswered planning intake returns provisional evidence without granting e
     const scope = read(prefix === '.claude' ? `${prefix}/guardrails/write-scope.md`
       : `${prefix}/instructions/write-scope.instructions.md`);
     const planning = hop.split('## PLANNING MODE')[1].split('## ANALYSIS MODE')[0];
-    assert.match(hop, /If unanswered or declined, produce a \*\*Provisional roadmap/);
+    assert.match(hop, /\*\*Provisional roadmap - execution not authorized\*\*/);
     assert.match(scope, /Do not execute\s+project commands, read project source without/);
     assert.match(scope, /Missing version pairs permit\s+only an unversioned planning checklist/);
-    assert.match(planning, /If unanswered or skipped, keep `implementationType: ~`/);
+    assert.match(planning, /keep `implementationType: ~`/);
     assert.match(planning, /Never assume headless or skip a chunk\/test/);
     assert.match(planning, /continue Step 2 with a provisional\s+roadmap/);
     assert.match(planning, /keep the provisional roadmap in chat and skip Steps 5 and 7/);
     assert.ok(planning.indexOf('### Step 4: Per-Hop Analysis') <
-      planning.indexOf('### Combined planning review'));
-    assert.ok(planning.indexOf('### Combined planning review') <
+      planning.indexOf('### Planning summary'));
+    assert.ok(planning.indexOf('### Planning summary') <
       planning.indexOf('### Step 5: Write State'));
     assert.doesNotMatch(planning, /ask the user before doing anything else|Wait for the response/);
     assert.doesNotMatch(planning, /simulate a fresh install|bin\/magento setup:install|sampledata:deploy/);

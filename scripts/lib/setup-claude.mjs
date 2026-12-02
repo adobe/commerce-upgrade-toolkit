@@ -14,7 +14,6 @@ SPDX-License-Identifier: Apache-2.0
 import fs from 'fs-extra';
 import { buildManifest, writeManifest } from './integrity.mjs';
 import path from 'path';
-import { reconcileLegacyCodegraph, validateCodegraphOptions } from './codegraph-policy.mjs';
 import {
   copyIfExists,
   copyDirFull,
@@ -39,12 +38,10 @@ function applyEnvironmentState(content, installType, environment) {
   return updated;
 }
 
-export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, environment, ...options }) {
-  validateCodegraphOptions(options);
+export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, environment }) {
   await assertToolkitComplete(toolRoot, 'claude-code');
   await preflightVersionMarker(projectRoot, 'claude-code');
   await warnPreservedPermissionProfile(toolRoot, projectRoot, 'claude-code');
-  reconcileLegacyCodegraph(projectRoot, options);
   const clauDir = path.join(projectRoot, '.claude');
   await fs.ensureDir(clauDir);
 

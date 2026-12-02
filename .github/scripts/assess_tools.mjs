@@ -23,7 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z>
 //   node assess_tools.mjs custom-modules <projectDir>
-//   node assess_tools.mjs third-party <projectDir> [--php 8.5.0] [--assessment <upgrade-assessment.json>]
+//   node assess_tools.mjs third-party <projectDir> [--php 8.5.0] [--assessment <upgrade-assessment.json>] [--resolution <file>]
 //
 // Exit codes: 0 = ok, 1 = validation errors or unreadable input, 2 = bad usage.
 
@@ -245,6 +245,21 @@ export function validate(data) {
       }
     })
   }
+  for (const [i, row] of (data.sections?.thirdParty?.rows || []).entries()) {
+    const at = `sections.thirdParty.rows[${i}]`
+    const enums = { composerCompat: ['Resolved', 'Unresolvable', 'Not assessed'],
+      commerceCompat: ['Compatible', 'Issues', 'Not assessed'], phpTargetCompat: ['Compatible', 'Issues', 'Same PHP', 'Not assessed'] }
+    for (const [field, allowed] of Object.entries(enums)) {
+      if (row[field] !== undefined && !allowed.includes(row[field])) errors.push(`${at}.${field} must be one of ${allowed.join('/')}`)
+    }
+    if (row.composerCompat === 'Unresolvable' && !['BLOCKED', 'REPLACE', 'REMOVE'].includes(row.decision)) {
+      errors.push(`${at} is Unresolvable by Composer but decision is ${row.decision}`)
+    }
+    if (['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR'].includes(row.decision) &&
+        (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed')) {
+      errors.push(`${at} decision ${row.decision} needs Composer resolution and UCT analysis of the target release, not resolution alone`)
+    }
+  }
   const roll = rollup(data)
   for (const key of Object.keys(roll.counts)) {
     if (data.complexity && typeof data.complexity[key] === 'number' && data.complexity[key] !== roll.counts[key]) {
@@ -343,7 +358,76 @@ function readVendorManifest(projectDir, name) {
   return JSON.parse(readFileSync(real, 'utf8'))
 }
 
-export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null } = {}) {
+const COMPOSER_STATES = ['RESOLVED', 'UNRESOLVABLE', 'UNKNOWN']
+const major = (version) => { const m = /^v?(\d+)\./.exec(String(version || '')); return m ? Number(m[1]) : null }
+
+// Target-version evidence is supplied separately (composer_probe.py resolve/fetch plus UCT/PHPStan runs on the
+// fetched sources); this reducer only combines it. Composer resolution, Commerce (UCT) code compatibility and
+// target-PHP compatibility stay three independent dimensions: a resolvable package is not a compatible one.
+export function applyTargetEvidence(row, evidence) {
+  const composer = evidence?.composer?.[row.package] || null
+  const uct = evidence?.uct?.[row.package] || null
+  const phpRun = evidence?.php?.[row.package] || null
+  const state = COMPOSER_STATES.includes(composer?.status) ? composer.status : null
+  Object.assign(row, {
+    targetVersion: state === 'RESOLVED' ? String(composer.version || '').slice(0, 40) || null : null,
+    composerCompat: state === 'RESOLVED' ? 'Resolved' : state === 'UNRESOLVABLE' ? 'Unresolvable' : 'Not assessed',
+    composerDetail: state === 'UNRESOLVABLE' ? (composer.blockers || []).slice(0, 5).map((b) => String(b).slice(0, 300))
+      : state === 'UNKNOWN' ? [[composer.kind, composer.reason].filter(Boolean).map((v) => String(v).slice(0, 80)).join(': ') || 'resolution unavailable'] : [],
+    commerceCompat: Number.isInteger(uct?.critical) ? (uct.critical === 0 ? 'Compatible' : 'Issues') : 'Not assessed',
+    commerceFindings: Number.isInteger(uct?.critical) ? uct.critical : null,
+    phpTargetCompat: Number.isInteger(phpRun?.findings) ? (phpRun.findings === 0 ? 'Compatible' : 'Issues')
+      : phpRun?.status === 'NOT_NEEDED' ? 'Same PHP' : 'Not assessed',
+    phpTargetFindings: Number.isInteger(phpRun?.findings) ? phpRun.findings : null
+  })
+  if (state === 'UNRESOLVABLE') {
+    Object.assign(row, { decision: 'BLOCKED', complexity: 'High',
+      reason: 'Composer cannot resolve any release of this package alongside the target Commerce version and PHP; vendor release or replacement required.' })
+  } else if (state === 'RESOLVED') {
+    const code = [row.commerceCompat, row.phpTargetCompat]
+    const scanned = row.commerceCompat !== 'Not assessed' && ['Compatible', 'Issues', 'Same PHP'].includes(row.phpTargetCompat)
+    if (code.includes('Issues')) {
+      Object.assign(row, { decision: 'REVIEW', complexity: row.commerceFindings > 0 ? 'High' : 'Medium',
+        reason: `Composer resolves ${row.targetVersion}, but its source has target-version findings (UCT critical: ${row.commerceFindings ?? 'not assessed'}; PHP: ${row.phpTargetFindings ?? 'not assessed'}); vendor fix or patch needed.` })
+    } else if (!scanned) {
+      Object.assign(row, { decision: 'REVIEW', complexity: 'UNKNOWN',
+        reason: `Composer resolves ${row.targetVersion}; code compatibility (UCT/PHP) was not analysed, so resolution alone is not a pass.` })
+    } else {
+      const same = row.targetVersion === row.version
+      const jump = major(row.targetVersion) !== null && major(row.version) !== null && major(row.targetVersion) > major(row.version)
+      Object.assign(row, same ? { decision: 'KEEP', complexity: 'Small', reason: 'Installed release resolves and passes UCT/PHP analysis for the target.' }
+        : jump ? { decision: 'UPGRADE_MAJOR', complexity: 'Medium', reason: `Resolved target ${row.targetVersion} is a new major release and passes UCT/PHP analysis; migration testing needed.` }
+          : { decision: 'UPGRADE_MINOR', complexity: 'Small', reason: `Resolved target ${row.targetVersion} passes UCT/PHP analysis.` })
+    }
+  }
+  return row
+}
+
+// Accepts `composer_probe.py --op resolve` output (data.packages) and/or a hand-assembled
+// { composer, uct, php } map keyed by package name; UCT/PHP maps come from the per-package scans.
+export function normalizeTargetEvidence(input) {
+  const out = { composer: {}, uct: {}, php: {}, resolution: {} }
+  const data = input?.data
+  if (data && typeof data === 'object') {
+    out.resolution = {
+      excludedRepositories: (Array.isArray(data.excludedRepositories) ? data.excludedRepositories : []).filter((h) => /^[A-Za-z0-9.-]{1,100}$/.test(h)).slice(0, 20),
+      combined: data.combined === true,
+      resolvableSubsetCombined: typeof data.resolvableSubsetCombined === 'boolean' ? data.resolvableSubsetCombined : null
+    }
+  }
+  for (const key of ['uct', 'php']) {
+    for (const [name, value] of Object.entries(input?.[key] || {})) if (PKG_NAME.test(name) && value && typeof value === 'object') out[key][name] = value
+  }
+  const rows = Array.isArray(input?.data?.packages) ? input.data.packages : []
+  for (const row of rows) {
+    if (!PKG_NAME.test(row?.name || '')) continue
+    out.composer[row.name] = { status: row.status, version: row.version, blockers: row.blockers, kind: row.kind, reason: row.reason }
+  }
+  for (const [name, value] of Object.entries(input?.composer || {})) if (PKG_NAME.test(name) && value && typeof value === 'object') out.composer[name] = value
+  return out
+}
+
+export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null, targetEvidence = null } = {}) {
   const lock = readJson(join(projectDir, 'composer.lock'))
   const locked = new Map([...(lock.packages || []), ...(lock['packages-dev'] || [])].map((p) => [p.name, p]))
   let names = packages
@@ -390,13 +474,17 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null 
       Object.assign(row, { decision: 'REVIEW', complexity: 'UNKNOWN',
         reason: 'No evaluable PHP constraint in the installed release; vendor confirmation required.' })
     }
-    return row
+    return applyTargetEvidence(row, targetEvidence)
   })
   const count = (f) => rows.filter(f).length
   return {
     targetPhp: php,
+    resolution: targetEvidence?.resolution || null,
     summary: {
       total: rows.length,
+      composerResolved: count((r) => r.composerCompat === 'Resolved'),
+      composerUnresolvable: count((r) => r.composerCompat === 'Unresolvable'),
+      targetAnalysed: count((r) => r.commerceCompat !== 'Not assessed'),
       phpIncluded: count((r) => r.phpCompatible === 'Yes'),
       phpExcluded: count((r) => r.phpCompatible === 'No'),
       phpUnknown: count((r) => r.phpCompatible !== 'Yes' && r.phpCompatible !== 'No'),
@@ -692,24 +780,14 @@ export function nextSteps(projectDir, { agent } = {}) {
       { mode: 'human', invoke: 'show-cleanup-commands', label: 'Show me the cleanup commands (I run them)', humanCommands: commands })
   } else add('cleanup', 'done', 'No stale state or unfinished captures found', null)
 
-  const missing = ['fromVersion', 'toVersion', 'implementationType'].filter((n) => !stateField(stateText, n))
   const planned = stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new'
   if (!stateText) add('state', 'blocked', 'Project state file is missing',
     `Run the update command so ${base}/context/upgrade-state.md is created from the template.`,
     { mode: 'human', invoke: 'show-update-command', label: 'Show me how to restore the state file' })
   else if (!planned) add('plan', 'todo', 'Plan the upgrade path',
-    'Run /upgrade-hop with no argument. Answer the intake, attest the instance is local/dev non-production, and review the hop plan.',
+    'Run /upgrade-hop with no argument. Answer the two questions (edition, target version); the rest is detected or defaulted.',
     { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
   else add('plan', 'done', 'Upgrade path planned', null)
-  if (stateText && missing.length) add('facts', 'todo', 'Project facts are unset: ' + missing.join(', '),
-    'They are asked once in /upgrade-hop intake; unknown is accepted.',
-    { mode: 'decision', invoke: 'intake', label: 'Fill in the missing project facts' })
-
-  const strategy = stateField(stateText, 'hopStrategy')
-  add('hop-strategy', strategy ? 'done' : 'todo',
-    strategy ? `Hop strategy: ${strategy}` : 'Choose the hop strategy',
-    strategy ? null : 'Chosen by you in the /upgrade-hop planning review: risk-based (recommended), single-hop or every-minor. Until then the plan is provisional.',
-    strategy ? {} : { mode: 'decision', invoke: 'strategy-question', label: 'Choose the hop strategy' })
 
   const prereq = safeFile(join(root, '.ccua', 'review', 'uct-prerequisite.json'), 4096)
   let uct = null
@@ -748,7 +826,7 @@ function renderSteps(result) {
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
     result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding.',
-    ...(choices.length ? ['\nChoose what to do now:', ...choices, '  0. Nothing now, just show status'] : [])].join('\n')
+    ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
 }
 
 function main(argv) {
@@ -784,9 +862,11 @@ function main(argv) {
       if (!/^\d+\.\d+\.\d+$/.test(phpOpt)) throw new Error('bad php version')
       const assessmentPath = opt('--assessment')
       const packages = assessmentPath ? readJson(assessmentPath).sections.thirdParty.rows.map((r) => r.package) : null
-      console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages })))
+      const resolutionPath = opt('--resolution')
+      const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
+      console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z | custom-modules <projectDir> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z | custom-modules <projectDir> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0
