@@ -39,7 +39,7 @@ Usage: `/upgrade-assess <targetVersion>` — the target must match
    `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
    Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
    instance, version pair, individual routine commands (the `next-steps` status helper,
-   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated pinned `composer require --dev phpstan/phpstan:2.1.32` inside `.ccua/tools/phpstan/` only), one UCT
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan:^2.1.32` inside `.ccua/tools/phpstan/` only), one UCT
    scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
    read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
    developer mounts (expected, never read, never a blocker), the standing local/dev non-production

@@ -23,7 +23,7 @@ place this command asks the user anything**: Commerce edition and target version
 an attestation, approval, hop strategy, project facts or a "what next" selection. Before the
 first project command print the non-blocking run notice worded as `write-scope`'s "Required
 run-notice wording" (instance, version pair, individual routine commands including the
-`next-steps` helper and, in analysis mode, the PHPStan baseline and target runs (and its isolated, pinned `.ccua/tools/phpstan/` install), ambient mounts, standing local/dev profile, files to write);
+`next-steps` helper and, in analysis mode, the PHPStan baseline and target runs (and its isolated, latest-stable `.ccua/tools/phpstan/` install), ambient mounts, standing local/dev profile, files to write);
 do not demand a confirmed hop plan before proposing one. Name any ambient
 developer mounts the environment reports (Composer home, SSH volume/agent socket) in that
 notice. They are expected local-stack defaults, are never read, and are not a blocker;
@@ -586,8 +586,10 @@ Keep unresolved quarantine findings blocking even though the scan ran.
 
 Run in the same approved routine scope as Step 2 (name the commands below in the single
 Step 0 run notice). Apply `upgrade-assessment` §3.1 "PHPStan resolution" (baseline method)
-for this hop: install PHPStan standalone and pinned (`composer require --dev
-phpstan/phpstan:2.1.32 --no-interaction --no-plugins --no-scripts`, run only inside the
+for this hop: install PHPStan standalone at the latest stable release (`composer require --dev
+phpstan/phpstan:^2.1.32 --no-interaction --no-plugins --no-scripts`; the floor is the minimum
+with PHP 8.5 support, the latest 2.x is installed, and the resolved version is read back and
+reported), run only inside the
 isolated `.ccua/tools/phpstan/` directory, never against the project's `composer.json`/
 `composer.lock`; the project's own `vendor/bin/phpstan` is not used). Generate the baseline of
 existing issues at the current PHP id (`--generate-baseline`), then switch the generated
