@@ -194,5 +194,5 @@ from updating the project's installed workflows; rerun setup for those.
 | A preserved installation cannot be updated | Back up project-owned files and follow the [existing-install guidance](security-migration.md). |
 
 Full compatibility assessment requires successful captures and supported normalization,
-including baseline and target UCT evidence for `/upgrade-assess`. Unknown schemas and
+including baseline and target UCT evidence for `/upgrade-assessment`. Unknown schemas and
 quarantined records remain blockers. See the [workflow guide](upgrade-workflow.md).

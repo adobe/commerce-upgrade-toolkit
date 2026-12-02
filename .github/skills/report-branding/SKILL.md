@@ -105,8 +105,8 @@ and behave the same:
   findings; module, effort, decision, action or status where the table has that column.
   Filters never remove evidence: print and the Markdown twin show every row.
 - **Same tokens, typography and badge colors** from the token block above.
-- Start the Assessment HTML from `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html`
-  (Claude: `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html`); it already carries the shell,
+- Start the Assessment HTML from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html`
+  (Claude: `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html`); it already carries the shell,
   tab bar, generic filter script and print rules. Replace its placeholders; do not restyle it.
 
 ## Print and persistence checks

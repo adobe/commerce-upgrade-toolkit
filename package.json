@@ -12,7 +12,6 @@
     "update:project:self": "node scripts/update-project.mjs --project .",
     "verify:integrity": "node scripts/verify-integrity.mjs",
     "generate:github": "node scripts/generate-github-assets.mjs",
-    "export:assessment": "node scripts/export-assessment.mjs",
     "check:encryption": "node .claude/scripts/check-encryption-changes.mjs",
     "check:secret-safety": "node scripts/check-secret-safety.mjs",
     "test": "node --test"
