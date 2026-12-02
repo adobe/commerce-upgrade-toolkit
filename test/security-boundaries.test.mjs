@@ -631,9 +631,8 @@ test('all report flows permit approved parent persistence without granting child
   for (const file of [
     'agents/commerce-documentation-engineer.md',
     'commands/upgrade-hop.md', 'commands/upgrade-hop-execute.md',
-    'commands/upgrade-deploy-prep.md', 'commands/upgrade-assess.md',
+    'commands/upgrade-deploy-prep.md', 'commands/upgrade-assessment.md',
     'skills/upgrade-hop-report.md', 'skills/upgrade-assessment-pdf.md',
-    'skills/upgrade-assessment.md',
   ]) {
     assert.match(read(`.claude/${file}`), /Document report persistence handoff/, file);
   }

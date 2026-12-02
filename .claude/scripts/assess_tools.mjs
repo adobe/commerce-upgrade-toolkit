@@ -12,7 +12,7 @@ governing permissions and limitations under the License.
 SPDX-License-Identifier: Apache-2.0
 */
 
-// Dependency-free, read-only helpers for /upgrade-assess. Output is JSON on stdout, with
+// Dependency-free, read-only helpers for /upgrade-assessment. Output is JSON on stdout, with
 // < > & escaped. Inputs are untrusted data: parsed as JSON only, never executed.
 //
 // Usage:

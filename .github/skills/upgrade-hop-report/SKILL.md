@@ -73,7 +73,7 @@ Boundary reason     — one line: why this hop stops here (from hopPlan.reason)
 
 [Layout] Use report-branding's "Shared HTML layout": full viewport width (no max-width),
 the same header, banner, tab bar and filter-chip styling as the Upgrade Assessment HTML (its CSS/JS
-in `.github/skills/upgrade-assess/assets/upgrade-assessment-template.html` is the reference). Filter keys here: `data-sev` and `data-dom`.
+in `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html` is the reference). Filter keys here: `data-sev` and `data-dom`.
 
 [Tabs]
   Tab 1: Planned Tasks         (default active)
@@ -270,11 +270,11 @@ Tab 7 — Notes
 
 ---
 
-## ASSESSMENT REPORT (`/upgrade-assess`)
+## ASSESSMENT REPORT (`/upgrade-assessment`)
 
 Source: `context/upgrade-assessment.json` (must have passed `assess_tools.mjs validate`).
-Outputs (same HTML requirements below, plus a Markdown twin with identical chapters):
-`.github/reports/upgrade-assessment-{date}.html` and `.md`. One tab per chapter:
+Output (same HTML requirements below; HTML only, no Markdown or PDF twin):
+`.github/reports/upgrade-assessment-{date}.html`. One tab per chapter:
 1 Introduction · 2 Code compatibility · 3 Platform services (Cloud services only for a Cloud profile) · 4 Core upgrade ·
 5 Third-party modules · 6 Custom modules · 7 Patches · 8 Composer and dependencies ·
 9 Complexity and delivery outline (includes risks and branching strategy) ·
@@ -282,7 +282,7 @@ Outputs (same HTML requirements below, plus a Markdown twin with identical chapt
 the recorded reason, a summary line under each table, the data-source retrieval table and
 the `gaps` list. Never render effort points, hours, durations or costs.
 
-**Print CSS (required for PDF export):** do not set `break-inside: avoid` on whole chapters
+**Print CSS (for browser printing):** do not set `break-inside: avoid` on whole chapters
 (long chapters then jump to a new page and leave blank pages). Use
 `section.chapter { border:none; box-shadow:none; }`,
 `h2, h3 { break-after: avoid; }`, `table tr, .card, pre { break-inside: avoid; }`,

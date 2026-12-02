@@ -57,7 +57,7 @@ Ask ONE structured form with exactly two fields, skipping any field already know
    and be newer than `installedVersion`; an unconfirmed release is labelled unverified.
 
 Save both answers to `context/upgrade-state.md` (`editionType`, `toVersion`) under the standing
-metadata scope so `/upgrade-assess` reuses them. Everything else is detected or defaulted:
+metadata scope so `/upgrade-assessment` reuses them. Everything else is detected or defaulted:
 
 | Fact | Source / default |
 |---|---|

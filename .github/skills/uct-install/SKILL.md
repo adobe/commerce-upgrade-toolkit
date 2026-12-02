@@ -1,12 +1,12 @@
 ---
 name: uct-install
-description: "Checks and invokes an already-installed Upgrade Compatibility Tool (UCT), and provides an approved, project-local installation procedure when it is unavailable. `/upgrade-assess` and `/upgrade-hop <version>` apply the prerequisite below ..."
+description: "Checks and invokes an already-installed Upgrade Compatibility Tool (UCT), and provides an approved, project-local installation procedure when it is unavailable. `/upgrade-assessment` and `/upgrade-hop <version>` apply the prerequisite be..."
 ---
 
 # Skill: uct-install
 
 Checks and invokes an already-installed Upgrade Compatibility Tool (UCT), and provides
-an approved, project-local installation procedure when it is unavailable. `/upgrade-assess` and
+an approved, project-local installation procedure when it is unavailable. `/upgrade-assessment` and
 `/upgrade-hop <version>` apply the prerequisite below before scan-dependent reporting.
 The no-argument `/upgrade-hop` roadmap does not require UCT.
 
@@ -305,7 +305,7 @@ python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot -
   --min-issue-level=warning --no-interaction
 ```
 
-For `/upgrade-assess`, run the same single capture with `--min-issue-level=critical` per
+For `/upgrade-assessment`, run the same single capture with `--min-issue-level=critical` per
 `upgrade-assessment`. Use file mode only if the selected executable's reviewed help supports
 `--json-output-path`; do not reuse Magento-only flags.
 
