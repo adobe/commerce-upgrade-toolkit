@@ -238,34 +238,69 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 ### 3.7 Patches
 
 Collect the local inventory first with the read-only helper
-`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z>`. It reads
-`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]`.
+It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
-table), `composer.json` `extra.patches`, and the installed
-`vendor/magento/quality-patches` catalogs. Per patch it returns type, target package and
-installed version, purpose, upstream ID, evidence and a verdict. When the catalog limits an
-Adobe patch to Commerce ranges that exclude the target, the verdict is `DROP` (fixed
-upstream per Adobe metadata, to be confirmed in the target release notes). Patches whose
-catalog entry targets another package (for example inventory) or is absent stay `REVIEW`
-with that reason. The installed catalog can be older than the target; say so and never
-treat a missing entry as a pass. Local hotfixes are `REVIEW` with
-"Dry-run required on <target> tree" until the operator supplies one. Inventory every patch
-from the hosting profile's sources (Section 2). Per patch record:
+table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
+catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package
+and installed version, purpose, upstream ID, `qpt` lifecycle metadata, `validation`
+(outcome, environment, detail), `recommendation` with `recommendationBasis`, evidence and a
+verdict. Rows also carry `purposeSource` (`qpt`, `readme`, `patch-header`, `diff-analysis`,
+`composer-description`, `package`) and, for local patches, `purposeEvidence` (header comment,
+touched files and symbols, added/removed line counts, README reason).
+
+**QPT metadata (`patches-info.json`)** is the data source of the official Quality Patches
+page. Use it for: description/purpose, categories and components, the `releases` the patch is
+listed for (`qpt.listedForTarget`, `qpt.latestListedRelease`), `deprecated`, `replacedWith`
+(superseding patch), `require` (prerequisite patches) and `requirements` (manual steps). A
+patch listed only for releases older than the target is "potentially obsolete or superseded",
+never auto-removed. The installed catalog can be older than the target; IDs it does not know
+are `UNKNOWN`, never a pass. Refresh with the target's quality-patches package where possible
+(`--qpt-info`).
+
+**Purpose.** Every row needs a meaningful purpose written for the reader: the issue fixed,
+the functionality affected and the intended behaviour change. Prefer the QPT description. For
+local patches, write an AI summary from `purposeEvidence` and the diff (read-only); state
+only what the evidence supports and mark inferred wording as inferred. `validate` rejects
+generic "Changes N file(s) in ..." purposes.
+
+**Dry-run validation.** Pass `--tree` to dry-run every local patch with `git apply --check`
+(read-only; never writes to the tree) against, in order of preference: (1) an isolated,
+upgraded copy of the project (`upgraded-project`), (2) a vanilla install of the target
+(`vanilla`). If no tree is supplied, run `assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>` (works for any
+target version; prints exact commands, runs nothing) and propose building that throwaway vanilla
+tree under `var/ccua/`. Creating it needs dependency installation, which is never automatic and
+needs exact-action approval, which `/upgrade-assess` collects once, inside its single Step 0 approval (no second prompt); then run `patches` with the returned `thenRun` arguments and
+remove the tree afterwards. A declined or failed build leaves `UNABLE_TO_VALIDATE`. Running the helper with `--tree`
+executes `git` and is part of that approved scope. Outcomes per patch:
+`APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `POSSIBLY_OBSOLETE`
+(already present in the tree per reverse dry-run, or QPT lists it only for older
+releases / deprecated / replaced) and `UNABLE_TO_VALIDATE` (no tree, no local patch file,
+or tool unavailable). Always state the environment used: a clean apply on a vanilla install
+does not guarantee applicability to the customized project. Without `--tree`, record
+`UNABLE_TO_VALIDATE` and put the exact human-run dry-run command in the runbook. QPT-delivered
+patches without a local file are validated with `vendor/bin/magento-patches` on the target.
+
+Inventory every patch from the hosting profile's sources (Section 2). Per patch record:
 identifier/name, type (`adobe-quality`, `adobe-security`, `cloud-patch`, `composer-core`,
 `composer-extension`, `local-hotfix`), target package and version, purpose, owner/ticket if
 known, `fixedInTarget` (`Yes`/`No`/`Unknown`, from release notes or the Adobe patch
-description, verified, never assumed), `appliesToTarget` (`Yes`/`Yes (offset)`/`No`/`n/a`/
-`NOT ASSESSED`), action and complexity.
+description, verified, never assumed), `appliesToTarget`, `validationOutcome`,
+`validationEnvironment`, `recommendation`, `recommendationBasis`, action and complexity.
 
-Actions: `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK` (reimplement as
-plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `UPGRADE_PACKAGE`
-(delivered by a package that updates with the upgrade).
+**Recommendation** (one per patch, always with its supporting evidence; missing evidence is
+`MANUAL_REVIEW`, never a guess): `RETAIN` (clean dry-run or QPT lists it for the target;
+Cloud patches package), `REMOVE` (QPT range excludes the target, deprecated, or already in
+the tree), `REPLACE` (QPT `replacedWith`, or the target vendor release contains the fix),
+`ADAPT` (still needed but conflicts or needs rebase/rework), `MANUAL_REVIEW`.
 
-- `appliesToTarget` requires a dry run (`git apply --check` / `patch --dry-run`) against a
-  pristine target tree. Producing that tree requires dependency installation, which is never
-  automatic: if the operator has not supplied a pristine target tree, record
-  `NOT ASSESSED` and add the exact human-run dry-run commands to the runbook.
-- Add a one-line summary below the table (count per action).
+Actions: `KEEP`, `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK` (reimplement
+as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WITH_NEWER_PATCH`,
+`UPGRADE_PACKAGE` (delivered by a package that updates with the upgrade), `REVIEW`.
+
+- Add a one-line summary below the table (count per recommendation and per validation
+  outcome) and list the helper's `limitations` (missing tree, vanilla-only validation, QPT
+  catalog age) as visible gaps.
 - For patches that stay against core, recommend opening an Adobe ticket for an official fix;
   for feature customizations, recommend moving them out of core patches.
 
@@ -443,8 +478,9 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
-   Applies to <target> | Action | Effort | Comments`, a one-line action summary and a short
-   "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
+   Dry-run validation (environment) | Recommendation | Effort | Comments`, a one-line summary
+   per recommendation and validation outcome, the validation environment and limitations, and
+   a short "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
    wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
    `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
    found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).

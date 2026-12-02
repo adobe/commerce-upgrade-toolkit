@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, uctPrerequisite, nextSteps } from '../.claude/scripts/assess_tools.mjs'
+import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -373,4 +373,107 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(nextSteps(project).steps.find((s) => s.id === 'cleanup').status, 'done')
     assert.throws(() => nextSteps(join(root, 'missing')), /flavour/)
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+function patchFixture() {
+  const root = mkdtempSync(join(tmpdir(), 'pt2-'))
+  const project = join(root, 'project')
+  const tree = join(root, 'tree')
+  mkdirSync(join(project, 'm2-hotfixes'), { recursive: true })
+  mkdirSync(join(project, 'vendor/magento/quality-patches'), { recursive: true })
+  mkdirSync(join(tree, 'vendor/acme/mod'), { recursive: true })
+  writeFileSync(join(tree, 'vendor/acme/mod/A.php'), '<?php\nclass A\n{\n    public function run()\n    {\n        return 1;\n    }\n}\n')
+  writeFileSync(join(tree, 'vendor/acme/mod/B.php'), '<?php\nclass B\n{\n    public function run()\n    {\n        return 2;\n    }\n}\n')
+  const diff = (f, from, to) => `--- a/vendor/acme/mod/${f}\n+++ b/vendor/acme/mod/${f}\n@@ -4,4 +4,4 @@ class ${f[0]}\n     public function run()\n     {\n-        return ${from};\n+        return ${to};\n     }\n`
+  writeFileSync(join(project, 'm2-hotfixes/OK.patch'), diff('A.php', 1, 5))
+  writeFileSync(join(project, 'm2-hotfixes/CONFLICT.patch'), diff('B.php', 9, 5))
+  writeFileSync(join(project, 'm2-hotfixes/DONE.patch'), diff('A.php', 0, 1))
+  writeFileSync(join(project, 'vendor/magento/quality-patches/patches-info.json'), JSON.stringify({ version: '9.9.9', patches: [
+    { id: 'ACSD-10', description: 'Fixes crash on checkout.', releases: ['2.4.7', '2.4.8'], categories: ['Checkout'], components: ['magento/module-checkout'] },
+    { id: 'ACSD-11', description: 'Old fix.', deprecated: true, replacedWith: 'ACSD-11-V2', releases: ['2.4.9'] }
+  ] }))
+  writeFileSync(join(project, '.magento.env.yaml'), 'stage:\n  build:\n    QUALITY_PATCHES:\n      - ACSD-10\n      - ACSD-11\n')
+  return { project, tree }
+}
+
+test('dryRunPatch distinguishes clean apply, conflict and already-applied patches', () => {
+  const { project, tree } = patchFixture()
+  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/OK.patch')).outcome, 'APPLICABLE')
+  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/CONFLICT.patch')).outcome, 'CONFLICT')
+  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/DONE.patch')).outcome, 'POSSIBLY_OBSOLETE')
+})
+
+test('patchEvidence with a tree reports outcome, environment, recommendation and never writes to the tree', () => {
+  const { project, tree } = patchFixture()
+  const before = readFileSync(join(tree, 'vendor/acme/mod/A.php'), 'utf8')
+  const out = patchEvidence(project, { target: '2.4.9', tree, treeKind: 'vanilla' })
+  const row = (n) => out.rows.find((r) => r.patch === n)
+  assert.equal(row('OK.patch').validationOutcome, 'APPLICABLE')
+  assert.equal(row('OK.patch').recommendation, 'RETAIN')
+  assert.match(row('OK.patch').validationEnvironment, /vanilla/)
+  assert.equal(row('CONFLICT.patch').recommendation, 'ADAPT')
+  assert.equal(row('DONE.patch').recommendation, 'REMOVE')
+  assert.doesNotMatch(row('OK.patch').purpose, /^Changes \d+ file/)
+  assert.match(row('OK.patch').purpose, /A|run/)
+  assert.ok(out.limitations.some((l) => /vanilla/.test(l)))
+  assert.equal(readFileSync(join(tree, 'vendor/acme/mod/A.php'), 'utf8'), before)
+})
+
+test('QPT metadata drives purpose, lifecycle and recommendation for quality patches', () => {
+  const { project } = patchFixture()
+  const out = patchEvidence(project, { target: '2.4.9' })
+  const old = out.rows.find((r) => r.patch === 'ACSD-10')
+  assert.equal(old.purpose, 'Fixes crash on checkout.')
+  assert.equal(old.purposeSource, 'qpt')
+  assert.equal(old.validationOutcome, 'POSSIBLY_OBSOLETE')
+  assert.match(old.recommendationBasis, /2\.4\.8/)
+  assert.equal(old.recommendation, 'MANUAL_REVIEW')
+  const rep = out.rows.find((r) => r.patch === 'ACSD-11')
+  assert.equal(rep.recommendation, 'REPLACE')
+  assert.match(rep.recommendationBasis, /ACSD-11-V2/)
+  assert.equal(out.qptCatalogVersion, '9.9.9')
+  const local = patchEvidence(project, { target: '2.4.9' }).rows.find((r) => r.patch === 'OK.patch')
+  assert.equal(local.validationOutcome, 'UNABLE_TO_VALIDATE')
+  assert.match(local.appliesToTarget, /Dry-run required/)
+  assert.equal(local.recommendation, 'MANUAL_REVIEW')
+})
+
+test('recommendPatch and validate reject unsupported or generic patch claims', () => {
+  assert.equal(recommendPatch({ verdict: 'REVIEW' }).action, 'REVIEW')
+  const d = { sections: Object.fromEntries(['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
+    'customModules', 'patches', 'composer', 'delivery'].map((k) => [k, {}])), gaps: [] }
+  d.sections.patches.rows = [{ complexity: 'Small', reason: 'x', action: 'KEEP', purpose: 'Changes 5 file(s) in magento/module-x',
+    recommendation: 'RETAIN', validationOutcome: 'APPLICABLE' }]
+  const errors = validate(d)
+  assert.ok(errors.some((e) => /generic file-count/.test(e)))
+  assert.ok(errors.some((e) => /validationEnvironment/.test(e)))
+  assert.ok(errors.some((e) => /recommendationBasis/.test(e)))
+})
+
+test('treePlan builds a version-agnostic, non-executing plan and rejects bad targets', async () => {
+  const { treePlan } = await import('../.claude/scripts/assess_tools.mjs')
+  const plan = treePlan(mkdtempSync(join(tmpdir(), 'tp-')), { target: '2.4.7-p3' })
+  assert.equal(plan.requiresExactActionApproval, true)
+  assert.ok(plan.commands[0].includes('2.4.7-p3'))
+  assert.ok(plan.thenRun.includes('--tree'))
+  assert.throws(() => treePlan('.', { target: '2.4.9;rm' }))
+})
+
+test('dryRunPatch resolves a relative patch path against the caller, not the tree', async () => {
+  const { dryRunPatch } = await import('../.claude/scripts/assess_tools.mjs')
+  const base = mkdtempSync(join(tmpdir(), 'rel-'))
+  const tree = join(base, 'tree'); mkdirSync(tree)
+  writeFileSync(join(tree, 'a.txt'), 'one\n')
+  writeFileSync(join(base, 'p.patch'), '--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two\n')
+  const prev = process.cwd(); process.chdir(base)
+  try { assert.equal(dryRunPatch(tree, 'p.patch').outcome, 'APPLICABLE') } finally { process.chdir(prev) }
+})
+
+test('dryRunPatch reports missing target files as UNABLE_TO_VALIDATE, not CONFLICT', async () => {
+  const { dryRunPatch } = await import('../.claude/scripts/assess_tools.mjs')
+  const base = mkdtempSync(join(tmpdir(), 'miss-'))
+  const tree = join(base, 'tree'); mkdirSync(tree)
+  const patch = join(base, 'p.patch')
+  writeFileSync(patch, '--- a/none.txt\n+++ b/none.txt\n@@ -1 +1 @@\n-one\n+two\n')
+  assert.equal(dryRunPatch(tree, patch).outcome, 'UNABLE_TO_VALIDATE')
 })
