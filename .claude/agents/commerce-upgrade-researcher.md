@@ -28,7 +28,6 @@ OOTB source path, provenance/hash, affected symbol and proposed exact remediatio
 For sources use `read_source.py` evidence and a reviewed secret-free snapshot with effective
 host credential exclusions. Directly read/search only contained normalized paths and strict
 symbols; never read secret files or interpolate raw diagnostics into queries.
-CodeGraph remains disabled pending independent review.
 
 Return escaped proposals and evidence gaps. Do not claim a file was saved, a scan executed
 or a finding fixed. Only the primary orchestrator can confirm actual persisted/executed results.

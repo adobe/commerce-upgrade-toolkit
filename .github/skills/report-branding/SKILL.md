@@ -89,6 +89,26 @@ Status/severity text and background pairs:
   never turn planning or a scan result into execution approval or production readiness.
 - Keep this limitation visible: **This report is not proof of production readiness.**
 
+## Shared HTML layout (Assessment and Pre-Hop Plan)
+
+The interactive HTML of the Upgrade Assessment and the PRE-HOP PLAN uses one shell so they look
+and behave the same:
+- **Full width:** the content uses the whole viewport width. No `max-width` cap, no empty side
+  column and no fixed sidebar on these two reports; tables wrap long paths.
+- **Header:** white surface, red top border, title with the version-pair pill, then a meta line
+  (project, date, toolkit version) and the report type/status. The evidence-status and
+  blocker banner follows directly, outside the tabs, so it is always visible.
+- **Tabs:** one tab per major section (`.tabs` / `.tab-btn` / `.tab-content`, first tab active).
+  Assessment tabs are its five chapters; the pre-hop tabs are defined in `upgrade-hop-report`.
+- **Filters:** tables with more than a handful of rows get filter chips (`.filters` /
+  `.filter-btn`) driven by `data-<key>` attributes on each `<tr>`: severity and domain for
+  findings; module, effort, decision, action or status where the table has that column.
+  Filters never remove evidence: print and the Markdown twin show every row.
+- **Same tokens, typography and badge colors** from the token block above.
+- Start the Assessment HTML from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html`
+  (Claude: `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html`); it already carries the shell,
+  tab bar, generic filter script and print rules. Replace its placeholders; do not restyle it.
+
 ## Print and persistence checks
 
 - Print all report content, not just the active tab or current filtered rows. Hide navigation,

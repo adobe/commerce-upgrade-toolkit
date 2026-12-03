@@ -12,7 +12,7 @@ hop's pre-hop HTML plan report (`-plan.html`, from `/upgrade-hop`). It is NOT ge
 table of contents, numbered sections, running header, page numbers).
 
 The PDF is generated for **every hop's pre-hop plan**, from the same data as the HTML report. Never use emoji (headless Chromium renders them as blank boxes). Never
-include cost/dollar figures, internal tool names (CodeGraph, UCA internals beyond "Upgrade
+include cost/dollar figures, internal tool names (UCA internals beyond "Upgrade
 Compatibility Tool"), session notes, or secrets.
 
 **Output paths** (same stem as the HTML report):
@@ -78,9 +78,10 @@ body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--rep
    Low) × count × example, from `upgrade-findings.json`/`.md`. 2.1 comes from the PHP
    section (PHPStan, plus PHPCompatibility if run); 2.2 from UCT. If PHPStan was not run,
    keep 2.1 with `NOT ASSESSED`, the reason and the human-run commands; never drop it or show
-   it as clean. 2.1 lists only target-PHP compatibility findings (per `upgrade-assessment`
-   §3.1 filter) with one excluded-total line for level-6 type noise, and notes it is static
-   analysis, not a runtime test. State that raw UCT errors/warnings (`rawErrorCount`/`rawWarningCount`) were
+   it as clean. 2.1 lists only the findings that remain after the PHPStan baseline
+   (issues already present at the current PHP are suppressed, per `upgrade-assessment` §3.1),
+   notes they are not necessarily critical errors, and that it is static analysis, not a
+   runtime test. State that raw UCT errors/warnings (`rawErrorCount`/`rawWarningCount`) were
    classified into these buckets.
 5. **3. Cloud Services Upgrade** — table: Service | Current | Required for {to} | Action
    (PHP, MySQL/MariaDB, OpenSearch, Redis/Valkey, RabbitMQ, Composer, Varnish/Fastly) from
@@ -88,9 +89,11 @@ body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--rep
 6. **4. Adobe Commerce Core Upgrade** — Upgrade Overview (Current Version / Target
    Version), Key Considerations (boundary reason from `hopPlan`, notable core changes).
 7. **5. Third-Party Module Compatibility** — table grouped by functional area:
-   # | Module Name | Installation Method (composer/app-code) | Vendor | Comments
+   5.1 "Target versions resolved by Composer" (`# | Package | Installed | Target (Composer) |
+   Composer | Note`, fixed layout, `Not resolved` badge + numbered footnote for the reason),
+   then 5.2 `# | Module Name | Installation Method (composer/app-code) | Vendor | Comments`
    (compatible version / update needed / unsupported / replaced-by-core). Source:
-   `composer.json`/`composer.lock` + marketplace-extension-analysis results.
+   `composer.json`/`composer.lock`, `upgrade-assessment.json` and marketplace-extension-analysis results.
 8. **6. Custom Modules** — "Custom modules to be removed" table (# | Module | Description
    | Reason | Owner/confirm) and "Custom modules to be upgraded" table grouped by area
    (# | Module | Description | Required changes). Source: `app/code/`,

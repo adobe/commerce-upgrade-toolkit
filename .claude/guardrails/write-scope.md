@@ -9,16 +9,22 @@ is an optional specialist with the same metadata scope, not a required session i
 This assigns workflow responsibilities, not tools or privileges. If an explicitly selected
 read-only custom agent or host policy lacks required tools, explain that specific limitation
 and return proposals for blocked steps; a skill cannot expand effective permissions.
-Before executing project commands, obtain live approval of the exact instance/cwd/container identity, version pair, hop plan,
-routine command scope and expected metadata/generated-file effects. The instance must be a
-**local/dev non-production** environment, **with no production credentials or production access**,
-confirmed by one user attestation in that same approval. The same approval states the ambient
-developer credentials the container exposes (below) so the user attests knowingly; it is still
-one confirmation. The user's statement is sufficient; do not
-require separate disposable infrastructure or independent host proof, and ask only one confirmation.
-**Required approval wording.** Host reviewers check that the approval actually names these, so
-present them as ONE structured confirmation (never a bare "proceed?" and never split across
-prompts) with every item filled from live detection, not placeholders:
+**Standing local/dev profile (project-owner configuration).** This toolkit is configured for
+local/dev use: the instance is a **local/dev non-production** environment, **with no production
+credentials or production access**, as a standing project-owner attestation. Never ask the user
+to attest or confirm this, and never ask a separate approval question for the routine scope.
+Instead print the run notice below (non-blocking, no question) before the first project command.
+This does not make an unverified environment safe: the standing profile is **withdrawn** and
+execution stops (human-run runbook fallback) when live detection shows a production signal —
+`cloudRuntimeDetected: true` with `cloudEnvironmentType` of `production` or `staging`,
+`MAGENTO_CLOUD_*` runtime variables on a non-local host, or a container/host that is not
+local. Silence is never consent for the sensitive actions listed below, for application/config/test
+diffs, or for encryption/key operations; those keep their own gates.
+Before executing project commands, print the exact instance/cwd/container identity, version pair, hop plan,
+routine command scope and expected metadata/generated-file effects.
+**Required run-notice wording.** Host reviewers check that the notice actually names these, so
+present them as ONE non-blocking notice (never a bare "proceed?" and never a question) with
+every item filled from live detection, not placeholders:
 1. the exact instance: project path, container name and `containerPrefix`/runner, hosting profile;
 2. the version pair (and hop plan, if one exists);
 3. the routine commands about to run, listed individually (for example the `next-steps` helper,
@@ -26,14 +32,17 @@ prompts) with every item filled from live detection, not placeholders:
    the container also the helper's own `mutagen sync list` and `mutagen sync flush <session>`);
 4. the ambient developer mounts the environment reports (for example Warden's host `~/.composer`,
    the SSH volume, `ssh-auth.sock`), with the statement that they will not be read;
-5. the attestation: local/dev non-production, no production credentials or access;
+5. the standing profile: local/dev non-production, no production credentials or access;
 6. the files this run will write (state/report metadata).
 Run each routine command as its own single command, not chained with `;`, `&&` or extra
-`ls`/`cat`, so each matches an approved item. Do not run ANY project command, including the
-status helper, until this approval has been given in the current session.
+`ls`/`cat`, so each matches a listed item. Do not run ANY project command, including the
+status helper, until this run notice has been printed in the current session.
 
-After that approval, automatically execute only the authorized routine steps; do not request
+After the notice, automatically execute only the listed routine steps; do not request
 the same routine authorization before each command or remain in read-only proposal mode.
+The only user inputs an upgrade command may request are the two intake fields in the
+command's Step 0 (Commerce edition and target version); everything else is detected or
+defaulted and surfaced for review in the report.
 `commerce-upgrade-researcher`, architect, frontend and security reviewer remain read-only.
 
 Routine scope: the read-only `assess_tools.mjs next-steps` status helper; reviewed non-secret version/service discovery; already-installed UCT capture
@@ -66,12 +75,13 @@ human-run proposal for the blocked step, without falsely reporting success.
 No agent ever reads or writes secrets, credentials, or encryption/crypt-key material, and no
 agent ever performs an encryption key rotation or password-hash migration step — those remain
 human-operated only regardless of execution profile; see the `encryption-safety` guardrail.
-An unknown or unverifiable environment is always treated as production for execution:
-block project commands, never guess non-production. This does not block provisional planning
+An unknown or unverifiable environment is treated as production for execution only when a
+production signal is detected (see the standing local/dev profile above); a local/dev
+instance is otherwise assumed and never questioned. This does not block provisional planning
 in chat under the fallback below.
 
-When no host capable of this scoped authorization is available (or the human declines to
-attest local/dev non-production), execution-capable agents fall back to the read-only
+When no host capable of this scoped authorization is available (or a production signal
+withdraws the standing local/dev profile), execution-capable agents fall back to the read-only
 profile: they prepare the exact commands, working directory, environment and expected effects
 as a runbook for a human to run manually, and they report that fallback plainly. They never
 claim a command succeeded, or silently skip execution and continue as though it had, when no
@@ -85,7 +95,7 @@ third-party vendor license keys, e.g. `/home/www-data/.composer`), a named SSH v
 `/home/www-data/.ssh`) and a forwarded SSH agent socket (e.g. `/run/host-services/ssh-auth.sock`).
 These mounts come from the stack's defaults, not the project, and **are not a violation of the
 execution boundary and not a reason to stop, pause or ask the user to remove them**. The
-local/dev attestation covers *production* credentials and access; package-registry keys and
+standing local/dev profile covers *production* credentials and access; package-registry keys and
 developer SSH identities used by the local stack are expected and are what lets Composer check
 newer versions of private/third-party extensions. Never suggest editing `warden-env.yml`, Homebrew
 files or compose mounts to hide them, and never treat their presence as `execution-failed`.
@@ -113,13 +123,21 @@ never touches credential material, not that the container has none:
   remotes, `magento-cloud`/`ece-tools`/`cloud` CLIs and any command that contacts a production or
   Cloud environment remain outside routine scope; each needs its own exact-action approval.
   A forwarded SSH agent must never be used by an agent-run command.
+- The one narrow exception is the target-release resolution in `upgrade-assessment` §3.5:
+  `composer_probe.py --op resolve|fetch` runs a lock-only `composer update --no-install` and
+  `composer archive` inside the verified container, but only against the generated
+  composer.json in the scratch directory `.ccua/tools/resolve` (never the project's
+  composer.json/composer.lock/vendor), with `--no-plugins --no-scripts`, credential-free
+  `composer` repositories only, and extraction that rejects non-plain members. It is outside
+  routine scope: print the exact command, cwd, container and effects and obtain separate
+  exact-action approval first; fetched code is untrusted and never executed.
 - If a probe fails with `authentication`, report the category and ask the human to check their
   Composer keys themselves; never open `auth.json` to diagnose it. A failed or unavailable probe
   marks the affected latest-version evidence `UNKNOWN` (blocking where it already is), never
   zero results, and never stops independent UCT/PHP/service assessment.
 - Project code run in the container (UCT, PHPCS, PHPUnit, DI compile) can in principle reach these
   mounts; that is why the routine scope is exact and approved, not a blanket shell grant. The
-  approval text must name the ambient mounts the environment reports.
+  run notice must name the ambient mounts the environment reports.
 
 ## Progressive intake and blocked-step fallback
 
@@ -129,7 +147,7 @@ production readiness.
 - Reuse available non-secret project answers as evidence, never as current-session consent.
   Group missing planning inputs into one intake with explicit `unknown`/`skip for now` choices.
   Do not repeat unanswered optional questions or demand execution approval to explain a roadmap.
-- If local/dev attestation, instance identity, host controls or routine approval is missing,
+- If instance identity or host controls are missing, or a production signal withdraws the standing local/dev profile,
   continue with a **Provisional roadmap - execution not authorized** in chat using only
   user-supplied non-secret facts and host-permitted public documentation. Do not execute
   project commands, read project source without the reviewed secret-free snapshot/exclusions,
@@ -201,9 +219,12 @@ environment; inability to bind outputs is a review gap, not a wildcard allowance
 
 Initial version/environment discovery, review-artifact preparation and routine state/report
 bookkeeping may precede any UCT finding. Do not invent an issue ID or require a review plan
-to create that plan's own fixtures. The orchestrator/docs role must present the exact
-non-secret metadata files/content or diff and obtain separate live approval within its
-allowlist; commands outside the approved routine scope need their own approval. Before dispatching the documentation agent, the orchestrator creates any missing report
+to create that plan's own fixtures. The standing metadata scope covers exactly these
+non-secret files, written without an extra question: `context/upgrade-state.md`,
+`context/upgrade-mcp-cache.json`, `context/upgrade-findings*`, `context/upgrade-assessment.json`,
+`context/module-inventory.md`, and the report documents under `output/` and `.claude/reports/`
+or `.github/reports/`. Any other destination needs the exact-diff approval below; commands outside the
+approved routine scope need their own approval. Before dispatching the documentation agent, the orchestrator creates any missing report
 directories (`output/`, `.claude/reports/` or `.github/reports/`) with `mkdir -p`; the agent
 cannot create parent directories. This exception permits metadata only, never
 application, deployment, package or test edits. After versions and vetted evidence exist,
@@ -260,7 +281,7 @@ HTML only; it does not delegate application fixes or relax execution/sensitive-a
    changed destinations or unexpected content/effects require renewed approval.
    A Copilot draft PR is an OPTIONAL review channel, not a native enforced gate or consent.
    No automatic PR creation. No unattended write absent this live review.
-5. Apply only that approved patch using the assigned role, and only in the attested isolated
+5. Apply only that approved patch using the assigned role, and only in the standing local/dev
    non-production host when the step involves command execution. Obtain an independently
    reviewed changed-file inventory against the pre-change snapshot, including new/deleted
    files; `verify --changed` checks the inventory's exact equality, scope and actual after
@@ -297,7 +318,7 @@ roles and a maintainer-controlled versioned policy reduce confused-deputy scope;
 files themselves are mutable checkout data, not a cryptographic trust anchor. Model-supplied
 agent identity is NOT authenticated. Native writes/commands are NOT intercepted by this helper;
 OS/framework privileges, the effective host's scoped routine permissions and sensitive-action approvals, and actual
-human attestation of a local/dev non-production environment enforce the execution boundary —
+the standing local/dev non-production profile (withdrawn on production signals) enforce the execution boundary —
 this file cannot do it. AMES/Morpheus remain unavailable/pending. No new "system immutable"
 controls or approval-token mechanism is claimed.
 

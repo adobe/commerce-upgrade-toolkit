@@ -66,6 +66,10 @@ Boundary reason     — one line: why this hop stops here (from hopPlan.reason)
   and quarantined findings remain human-review blockers rather than classified safe findings.
   Project commands require approved routine scope in the local/dev non-production host."
 
+[Layout] Use report-branding's "Shared HTML layout": full viewport width (no max-width),
+the same header, banner, tab bar and filter-chip styling as the Upgrade Assessment HTML (its CSS/JS
+in `.claude/context/upgrade-assessment-template.html` is the reference). Filter keys here: `data-sev` and `data-dom`.
+
 [Tabs]
   Tab 1: Planned Tasks         (default active)
   Tab 2: Findings Detail
@@ -96,7 +100,14 @@ Tab 3 — Infrastructure
   Highlight rows where action is required (background: light yellow)
 
 Tab 4 — Marketplace Extensions
-  One row per third-party composer package assessed by the `marketplace-extension-analysis` skill:
+  First a "Third-party target versions (resolved by Composer for {toVersion})" table, one row
+  per third-party requirement, from `context/upgrade-assessment.json` `sections.thirdParty`
+  (or the saved `composer_probe.py --op resolve` output): `# | Package | Installed |
+  Target (Composer) | Composer | Note`. Use a fixed-layout table (`table-layout: fixed`,
+  `colgroup`, wrapping cells). Unresolved packages show a short `Not resolved` badge with a
+  numbered footnote below the table holding the reason; never put the long reason in the
+  cell. A resolved version means installable alongside {toVersion}, not code-compatible.
+  Then a "Packages with UCT findings" heading and the table below:
 
   | # | Package | Current Version | Compatible with {toVersion}? | Status | Marketplace Alternatives (supported thru {toVersion}) | Notes |
   |---|---------|-----------------|-------------------------------|--------|--------------------------------------------------------|-------|
@@ -254,19 +265,19 @@ Tab 7 — Notes
 
 ---
 
-## ASSESSMENT REPORT (`/upgrade-assess`)
+## ASSESSMENT REPORT (`/upgrade-assessment`)
 
 Source: `context/upgrade-assessment.json` (must have passed `assess_tools.mjs validate`).
-Outputs (same HTML requirements below, plus a Markdown twin with identical chapters):
-`.claude/reports/upgrade-assessment-{date}.html` and `.md`. One tab per chapter:
-1 Introduction · 2 Code compatibility · 3 Platform and cloud services · 4 Core upgrade ·
+Output (same HTML requirements below; HTML only, no Markdown or PDF twin):
+`.claude/reports/upgrade-assessment-{date}.html`. One tab per chapter:
+1 Introduction · 2 Code compatibility · 3 Platform services (Cloud services only for a Cloud profile) · 4 Core upgrade ·
 5 Third-party modules · 6 Custom modules · 7 Patches · 8 Composer and dependencies ·
 9 Complexity and delivery outline (includes risks and branching strategy) ·
 10 Open items and client inputs. Show complexity as High/Medium/Small/UNKNOWN badges with
 the recorded reason, a summary line under each table, the data-source retrieval table and
 the `gaps` list. Never render effort points, hours, durations or costs.
 
-**Print CSS (required for PDF export):** do not set `break-inside: avoid` on whole chapters
+**Print CSS (for browser printing):** do not set `break-inside: avoid` on whole chapters
 (long chapters then jump to a new page and leave blank pages). Use
 `section.chapter { border:none; box-shadow:none; }`,
 `h2, h3 { break-after: avoid; }`, `table tr, .card, pre { break-inside: avoid; }`,

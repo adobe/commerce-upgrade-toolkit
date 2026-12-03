@@ -1,7 +1,7 @@
 # Skill: uct-install
 
 Checks and invokes an already-installed Upgrade Compatibility Tool (UCT), and provides
-an approved, project-local installation procedure when it is unavailable. `/upgrade-assess` and
+an approved, project-local installation procedure when it is unavailable. `/upgrade-assessment` and
 `/upgrade-hop <version>` apply the prerequisite below before scan-dependent reporting.
 The no-argument `/upgrade-hop` roadmap does not require UCT.
 
@@ -300,7 +300,7 @@ python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mo
   --min-issue-level=warning --no-interaction
 ```
 
-For `/upgrade-assess`, run the same single capture with `--min-issue-level=critical` per
+For `/upgrade-assessment`, run the same single capture with `--min-issue-level=critical` per
 `upgrade-assessment`. Use file mode only if the selected executable's reviewed help supports
 `--json-output-path`; do not reuse Magento-only flags.
 
@@ -337,7 +337,7 @@ Adobe's own troubleshooting guidance — a low memory limit can otherwise cause 
 silently produce empty output rather than a clear error.
 
 Do not assume every tool version emits the documented schema. All modes must pass
-`upgrade-uca-scan`'s deterministic normalization before TOON or CodeGraph. Unsupported
+`upgrade-uca-scan`'s deterministic normalization before TOON. Unsupported
 schemas/codes remain counted audit-quarantine blockers for human review, never a passed scan.
 
 If the selected executable becomes unavailable, return to the shared prerequisite and

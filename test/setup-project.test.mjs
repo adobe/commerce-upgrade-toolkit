@@ -68,7 +68,7 @@ for (const [agent, base, guardrail] of [
 function runSetup(projectDir, extraArgs = []) {
   const bin = join(projectDir, '.sentinel-bin');
   mkdirSync(bin, { recursive: true });
-  for (const command of ['codegraph', 'npm', 'npx']) {
+  for (const command of ['npm', 'npx']) {
     writeFileSync(join(bin, command), '#!/bin/sh\nprintf "unexpected\\n" >> "$CCUA_SENTINEL"\nexit 97\n', { mode: 0o755 });
   }
   const sentinel = join(projectDir, '.unexpected-execution');
@@ -77,7 +77,7 @@ function runSetup(projectDir, extraArgs = []) {
     timeout: 60000,
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CCUA_SENTINEL: sentinel },
   });
-  assert.equal(existsSync(sentinel), false, 'setup must not execute CodeGraph or a package manager');
+  assert.equal(existsSync(sentinel), false, 'setup must not execute a package manager');
   return result;
 }
 
@@ -100,7 +100,6 @@ test('base setup installs assets without MCP provisioning', () => {
     assert.ok(existsSync(join(projectDir, '.claude', 'scripts', 'normalize_uct.py')));
     assert.ok(existsSync(join(projectDir, '.claude', 'scripts', 'research_url.py')));
 
-    assert.match(result.stdout, /CodeGraph disabled/);
     assert.ok(!existsSync(join(projectDir, '.mcp.json')));
     assert.ok(!existsSync(join(projectDir, '.vscode', 'mcp.json')));
 
@@ -135,7 +134,6 @@ test('--agent github-copilot installs assets without workspace MCP registration'
     assert.ok(existsSync(join(projectDir, '.github', 'scripts', 'normalize_uct.py')));
     assert.ok(existsSync(join(projectDir, '.github', 'scripts', 'research_url.py')));
 
-    assert.match(result.stdout, /CodeGraph disabled/);
     assert.ok(!existsSync(join(projectDir, '.mcp.json')));
     assert.ok(!existsSync(join(projectDir, '.vscode', 'mcp.json')));
 

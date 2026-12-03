@@ -17,7 +17,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { runClaudeCodeSetup } from './lib/setup-claude.mjs';
 import { runGithubCopilotSetup } from './lib/setup-github.mjs';
-import { parseSetupArgs } from './lib/codegraph-policy.mjs';
+import { parseSetupArgs } from './lib/setup-args.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,8 +42,7 @@ async function run() {
   }
 
   const setupFn = agent === 'github-copilot' ? runGithubCopilotSetup : runClaudeCodeSetup;
-  await setupFn({ toolRoot, projectRoot, installType, environment,
-    enableCodegraph: options.enableCodegraph, skipCodegraph: options.skipCodegraph });
+  await setupFn({ toolRoot, projectRoot, installType, environment });
 
   await fs.ensureDir(path.join(projectRoot, 'docs'));
   await fs.copy(

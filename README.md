@@ -160,7 +160,7 @@ for different tasks, not a script to paste as a mandatory sequence.
 | Command | Purpose |
 | --- | --- |
 | `/upgrade-hop` | Discover the environment and plan the multi-hop roadmap; no UCT scan required. |
-| `/upgrade-assess <version>` | Produce a read-only compatibility assessment with HTML/Markdown reports. |
+| `/upgrade-assessment <version>` | Produce a read-only compatibility assessment with an HTML report. |
 | `/upgrade-hop <version>` | Analyze compatibility and blockers for the next approved hop. |
 | `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
 | `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
@@ -172,7 +172,7 @@ scans and normalization; the documentation agent composes reports. See the
 ## UCT assessment requirement
 
 **A complete compatibility assessment requires working UCT, successful required captures,
-and supported normalization.** `/upgrade-assess` requires both baseline and target scans.
+and supported normalization.** `/upgrade-assessment` requires both baseline and target scans.
 A successful installation or version probe alone does not complete an assessment.
 
 The shared prerequisite checks Magento, Composer and reviewed standalone executables before
@@ -194,8 +194,7 @@ blockers; a roadmap or incomplete report never authorizes remediation.
 - Production deployment, infrastructure changes and encryption-key operations remain human-controlled.
 - Reports and successful scans are not proof of compatibility or production readiness.
 
-Reports are self-contained local files in your Commerce project. Assessment PDF/DOCX
-conversion is human-operated. Read the [security guidance](docs/security-migration.md)
+Reports are self-contained local files in your Commerce project. Read the [security guidance](docs/security-migration.md)
 before using the toolkit or resuming a preserved installation.
 
 ## Documentation and support
