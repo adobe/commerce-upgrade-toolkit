@@ -21,19 +21,27 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json>
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
-//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z>
+//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
+//   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
 //   node assess_tools.mjs third-party <projectDir> [--php 8.5.0] [--assessment <upgrade-assessment.json>] [--resolution <file>]
 //
 // Exit codes: 0 = ok, 1 = validation errors or unreadable input, 2 = bad usage.
 
 import { readFileSync, statSync, lstatSync, realpathSync, readdirSync, existsSync } from 'node:fs'
-import { join, sep, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { join, sep, resolve, isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const MAX_BYTES = 64 * 1024 * 1024
 export const LEVELS = ['Small', 'Medium', 'High', 'UNKNOWN']
-const PATCH_ACTIONS = ['REVIEW', 'DROP', 'KEEP_AND_REBASE', 'REWORK', 'REPLACE_WITH_VENDOR_RELEASE', 'UPGRADE_PACKAGE']
+const PATCH_ACTIONS = ['REVIEW', 'DROP', 'KEEP', 'KEEP_AND_REBASE', 'REWORK', 'REPLACE_WITH_VENDOR_RELEASE',
+  'REPLACE_WITH_NEWER_PATCH', 'UPGRADE_PACKAGE']
+export const PATCH_RECOMMENDATIONS = ['RETAIN', 'REMOVE', 'REPLACE', 'ADAPT', 'MANUAL_REVIEW']
+export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
+const ACTION_TO_RECOMMENDATION = { KEEP: 'RETAIN', KEEP_AND_REBASE: 'ADAPT', REWORK: 'ADAPT', DROP: 'REMOVE',
+  REPLACE_WITH_VENDOR_RELEASE: 'REPLACE', REPLACE_WITH_NEWER_PATCH: 'REPLACE', UPGRADE_PACKAGE: 'RETAIN', REVIEW: 'MANUAL_REVIEW' }
+const GENERIC_PURPOSE = /^Changes \d+ file\(s\) in\b/i
 const MODULE_DECISIONS = ['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR', 'REPLACE', 'REMOVE', 'BLOCKED', 'REVIEW']
 const SCAN_MODES = ['ignore-current-flag', 'baseline-target-diff']
 const SECTIONS = ['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
@@ -240,6 +248,21 @@ export function validate(data) {
       if (!LEVELS.includes(row.complexity)) errors.push(`${at}.complexity must be one of ${LEVELS.join('/')}`)
       if (!row.reason) errors.push(`${at}.reason is required`)
       if (field && !allowed.includes(row[field])) errors.push(`${at}.${field} must be one of ${allowed.join('/')}`)
+      if (section === 'patches') {
+        if (typeof row.purpose === 'string' && GENERIC_PURPOSE.test(row.purpose.trim())) {
+          errors.push(`${at}.purpose is a generic file-count placeholder; write the issue fixed, the functionality affected and the behaviour change`)
+        }
+        if (row.recommendation !== undefined && !PATCH_RECOMMENDATIONS.includes(row.recommendation)) {
+          errors.push(`${at}.recommendation must be one of ${PATCH_RECOMMENDATIONS.join('/')}`)
+        }
+        if (row.validationOutcome !== undefined) {
+          if (!VALIDATION_OUTCOMES.includes(row.validationOutcome)) errors.push(`${at}.validationOutcome must be one of ${VALIDATION_OUTCOMES.join('/')}`)
+          if (typeof row.validationEnvironment !== 'string' || !row.validationEnvironment.trim()) errors.push(`${at}.validationEnvironment is required with validationOutcome`)
+        }
+        if (row.recommendation !== undefined && !(typeof row.recommendationBasis === 'string' && row.recommendationBasis.trim())) {
+          errors.push(`${at}.recommendationBasis (the supporting evidence) is required with recommendation`)
+        }
+      }
       if (row.complexity === 'UNKNOWN' && Array.isArray(data.gaps) && data.gaps.length === 0) {
         errors.push(`${at} is UNKNOWN but gaps is empty`)
       }
@@ -596,8 +619,145 @@ function catalogApplicability(entry, target) {
   return { known: true, applies: results.some(Boolean), ranges }
 }
 
-export function patchEvidence(projectDir, { target }) {
+
+// ---- QPT (Quality Patches Tool) metadata: patches-info.json is the data source of the official patches page ----
+function relKey(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?$/.exec(String(v).trim())
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4] || 0)] : null
+}
+function relCmp(a, b) {
+  for (let i = 0; i < 4; i++) { const d = a[i] - b[i]; if (d) return d }
+  return 0
+}
+
+export function loadQptInfo(projectDir, explicitPath = null) {
+  let data = null
+  try {
+    data = explicitPath ? readJson(explicitPath)
+      : JSON.parse(readSmall(join(projectDir, 'vendor', 'magento', 'quality-patches', 'patches-info.json'), 16 * 1024 * 1024))
+  } catch { /* not installed or unreadable: reported as an evidence gap */ }
+  if (!data || !Array.isArray(data.patches)) return { version: null, byId: new Map() }
+  const byId = new Map()
+  for (const p of data.patches) if (p && typeof p.id === 'string') byId.set(p.id.toUpperCase(), p)
+  return { version: typeof data.version === 'string' ? data.version : null, byId }
+}
+
+// Lifecycle facts from QPT metadata for one patch ID. Absence is "unknown", never a pass.
+export function qptLookup(qpt, id, target) {
+  const entry = id ? qpt.byId.get(String(id).toUpperCase()) : null
+  if (!entry) return { found: false, catalogVersion: qpt.version }
+  const releases = Array.isArray(entry.releases) ? entry.releases.filter((r) => typeof r === 'string') : []
+  const keys = releases.map(relKey).filter(Boolean)
+  const tk = relKey(target) || relKey(`${target}.0`)
+  const latest = keys.length ? keys.reduce((a, b) => (relCmp(a, b) >= 0 ? a : b)) : null
+  const latestListed = latest ? `${latest[0]}.${latest[1]}.${latest[2]}${latest[3] ? `-p${latest[3]}` : ''}` : null
+  const listedForTarget = releases.includes(target) ? true : (tk && latest ? false : null)
+  return {
+    found: true, catalogVersion: qpt.version, description: typeof entry.description === 'string' ? entry.description : null,
+    categories: entry.categories || [], components: entry.components || [], origin: entry.origin || null,
+    deprecated: entry.deprecated === true, replacedWith: typeof entry.replacedWith === 'string' ? entry.replacedWith : null,
+    requires: entry.require ? Object.keys(entry.require) : [], requirements: typeof entry.requirements === 'string' ? entry.requirements : null,
+    latestListedRelease: latestListed, listedForTarget
+  }
+}
+
+function safePatchFile(projectDir, rel) {
+  try {
+    const full = realpathSync(join(projectDir, rel))
+    const root = realpathSync(projectDir)
+    return full.startsWith(root + sep) && lstatSync(full).isFile() ? full : null
+  } catch { return null }
+}
+
+// ---- Dry-run against an operator-supplied tree (read-only: git apply --check never writes) ----
+export const TREE_KINDS = {
+  'upgraded-project': 'isolated upgraded copy of the project',
+  vanilla: 'vanilla target installation (a clean apply does not guarantee applicability to a customized project)'
+}
+
+function gitCheck(tree, file, strip, reverse) {
+  const args = ['apply', '--check', `-p${strip}`, ...(reverse ? ['--reverse'] : []), '--', resolve(file)]
+  try {
+    execFileSync('git', args, { cwd: tree, stdio: ['ignore', 'ignore', 'pipe'], timeout: 60000,
+      env: { PATH: process.env.PATH || '/usr/bin:/bin', LC_ALL: 'C', GIT_CEILING_DIRECTORIES: resolve(tree, '..'),
+        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } })
+    return { ok: true }
+  } catch (e) {
+    if (e.code === 'ENOENT') return { ok: false, unavailable: true }
+    const msg = String(e.stderr || e.message || '').replace(/[^\x20-\x7e\n]/g, '?').split('\n')
+      .filter((l) => /^(error|fatal)/.test(l)).slice(0, 3).join(' | ').slice(0, 300)
+    return { ok: false, detail: msg || 'git apply --check failed' }
+  }
+}
+
+export function dryRunPatch(tree, patchFile) {
+  let text = ''
+  try { text = readFileSync(patchFile, 'utf8') } catch { return { outcome: 'UNABLE_TO_VALIDATE', detail: 'patch file unreadable' } }
+  const strip = /^--- a\//m.test(text) || /^diff --git a\//m.test(text) ? 1 : (/^Index: /m.test(text) ? 0 : 1)
+  const fwd = gitCheck(tree, patchFile, strip, false)
+  if (fwd.unavailable) return { outcome: 'UNABLE_TO_VALIDATE', detail: 'git is not available to run the dry-run' }
+  if (fwd.ok) return { outcome: 'APPLICABLE', detail: 'git apply --check succeeded' }
+  const rev = gitCheck(tree, patchFile, strip, true)
+  if (rev.ok) return { outcome: 'POSSIBLY_OBSOLETE', detail: 'patch is already present in the tree (reverse apply succeeds); likely incorporated into the target or applied earlier' }
+  if (fwd.detail && /No such file or directory/.test(fwd.detail) && !/patch failed/.test(fwd.detail)) {
+    return { outcome: 'UNABLE_TO_VALIDATE', detail: 'target file not present in the validation tree (third-party package or file outside the vanilla install); use an upgraded-project tree' }
+  }
+  return { outcome: 'CONFLICT', detail: fwd.detail }
+}
+
+function safeTree(dir) {
+  const st = lstatSync(dir)
+  if (!st.isDirectory() || st.isSymbolicLink()) throw new Error('tree must be a real directory')
+  return realpathSync(dir)
+}
+
+// Deterministic evidence bundle for the AI-written purpose summary (no free text is executed).
+function purposeEvidence(text, files) {
+  const header = text.match(/^#\s*(.+)$/m)?.[1] || null
+  const symbols = new Set()
+  for (const m of text.matchAll(/^@@[^@]*@@\s*(.+)$/gm)) {
+    const sig = m[1].trim().replace(/\s+/g, ' ')
+    const name = /(?:function|class|interface|trait)\s+(\w+)/.exec(sig)?.[1]
+    if (name) symbols.add(name)
+  }
+  const added = (text.match(/^\+(?!\+\+)/gm) || []).length
+  const removed = (text.match(/^-(?!--)/gm) || []).length
+  return { headerComment: header && header.slice(0, 200), files: files.slice(0, 8), touchedSymbols: [...symbols].slice(0, 8), addedLines: added, removedLines: removed }
+}
+
+function fallbackPurpose(ev, pkgLabel) {
+  const base = (f) => f.split('/').pop().replace(/\.[a-z]+$/i, '')
+  const what = ev.touchedSymbols.length ? ev.touchedSymbols.join(', ') : [...new Set(ev.files.map(base))].slice(0, 4).join(', ')
+  return `Modifies ${what || 'unidentified code'} in ${pkgLabel} (+${ev.addedLines}/-${ev.removedLines} lines); no issue description supplied - AI summary required`.slice(0, 220)
+}
+
+// Evidence-based retain/remove/replace/adapt/manual-review. Missing evidence yields MANUAL_REVIEW.
+export function recommendPatch(row) {
+  const o = row.validation?.outcome
+  const q = row.qpt?.found ? row.qpt : null
+  const env = row.validation?.environment || 'no validation tree'
+  if (row.verdict === 'UPGRADE_PACKAGE') return { action: 'UPGRADE_PACKAGE', basis: 'Delivered by the upgraded Cloud patches package' }
+  if (row.verdict === 'DROP') return { action: 'DROP', basis: row.evidence }
+  if (q?.replacedWith) return { action: 'REPLACE_WITH_NEWER_PATCH', basis: `QPT metadata: replaced by ${q.replacedWith}` }
+  if (q?.deprecated) return { action: 'DROP', basis: 'QPT metadata marks this patch deprecated' }
+  if (o === 'POSSIBLY_OBSOLETE' && row.validation.detail?.startsWith('patch is already present')) {
+    return { action: 'DROP', basis: `Reverse dry-run succeeds on ${env}: already in the tree` }
+  }
+  if (o === 'CONFLICT') {
+    if (q?.listedForTarget === false) return { action: 'DROP', basis: `Dry-run conflicts on ${env}; QPT lists it only up to ${q.latestListedRelease}, so the fix is likely upstream` }
+    return { action: 'REWORK', basis: `Dry-run conflicts on ${env}${row.validation.detail ? `: ${row.validation.detail}` : ''}` }
+  }
+  if (o === 'APPLICABLE') return { action: 'KEEP', basis: `Dry-run applies cleanly on ${env}${q ? '; QPT metadata found' : ''}` }
+  if (row.verdict === 'KEEP') return { action: 'KEEP', basis: row.evidence }
+  if (q?.listedForTarget === false) return { action: 'REVIEW', basis: `QPT lists this patch only up to ${q.latestListedRelease}; potentially obsolete or superseded - confirm in the target release notes` }
+  return { action: 'REVIEW', basis: row.validation?.detail || 'No dry-run or lifecycle evidence available' }
+}
+
+export function patchEvidence(projectDir, { target, tree = null, treeKind = null, qptInfoPath = null } = {}) {
   const rows = []
+  if (tree && !TREE_KINDS[treeKind]) throw new Error('--tree-kind must be upgraded-project or vanilla')
+  const treeDir = tree ? safeTree(tree) : null
+  const qptCatalog = loadQptInfo(projectDir, qptInfoPath)
   let lock = { packages: [] }
   try { lock = readJson(join(projectDir, 'composer.lock')) } catch { /* no lock */ }
   const locked = new Map((lock.packages || []).map((p) => [p.name, p.version]))
@@ -650,7 +810,7 @@ export function patchEvidence(projectDir, { target }) {
   // 2. Cloud patches package delivered with the metapackage
   if (cloudVersion) {
     rows.push({ patch: `magento/magento-cloud-patches ${cloudVersion}`, type: 'cloud-patch', source: 'composer.lock',
-      targetPackage: 'magento/magento-cloud-patches', purpose: 'Adobe Commerce Cloud patches package', fixedInTarget: 'n/a - package',
+      targetPackage: 'magento/magento-cloud-patches', purpose: 'Adobe Commerce Cloud patches package', purposeSource: 'package', fixedInTarget: 'n/a - package',
       appliesToTarget: 'Updated with the target metapackage', evidence: `composer.lock ${cloudVersion}`, verdict: 'UPGRADE_PACKAGE' })
   }
 
@@ -678,6 +838,7 @@ export function patchEvidence(projectDir, { target }) {
       const pkgs = [...new Set(files.map(pkgOf))]
       const targetPackage = pkgs.length ? pkgs.slice(0, 2).join(', ') + (pkgs.length > 2 ? ` (+${pkgs.length - 2})` : '') : 'not detected'
       const documented = reasons.get(e.name)
+      const pe = purposeEvidence(text, files)
       const idMatch = UPSTREAM_ID.exec(e.name)
       const hint = /(\d\.\d\.\d+(?:-p\d+)?)/.exec(e.name)?.[1] || /(\d\.\d\.\d)x/.exec(e.name)?.[1] || null
       const isCustom = /^(CUSTOM|FIX|META|MP|RICHPANEL|MAGEPLAZA|MAGEFAN|DDG)/i.test(e.name) || !!documented
@@ -690,7 +851,10 @@ export function patchEvidence(projectDir, { target }) {
       rows.push({
         patch: e.name, type: 'local-hotfix', source: `${dirName}/`, upstreamId: idMatch ? idMatch[1] : null,
         targetPackage: instVer ? `${pkgs[0]} ${instVer}` : targetPackage,
-        purpose: documented ? `${documented.reason}`.slice(0, 220) : (text.match(/^#\s*(.+)$/m)?.[1] || `Changes ${files.length} file(s) in ${targetPackage}`).slice(0, 220),
+        purpose: documented ? `${documented.reason}`.slice(0, 220) : (pe.headerComment || fallbackPurpose(pe, targetPackage)).slice(0, 220),
+        purposeSource: documented ? 'readme' : (pe.headerComment ? 'patch-header' : 'diff-analysis'),
+        purposeEvidence: { ...pe, readmeReason: documented ? documented.reason.slice(0, 220) : null },
+        _file: join(dir, e.name),
         fixedInTarget: idMatch && !isCustom ? `Unknown - verify ${idMatch[1]} in ${target} release notes`
           : (core ? 'Unknown - verify against target release notes / Adobe Support' : 'Unknown - check vendor release notes for the target package version'),
         appliesToTarget: `Dry-run required on ${target} tree (git apply --check)${hintOld ? `; written for ${hint}` : ''}`,
@@ -716,14 +880,66 @@ export function patchEvidence(projectDir, { target }) {
         rows.push({ patch: String(file).split('/').pop(), type: PKG_NAME.test(pkg) && /^magento\//.test(pkg) ? 'composer-core' : 'composer-extension',
           source: 'composer.json extra.patches', targetPackage: `${pkg} ${locked.get(pkg) || ''}`.trim(), purpose: String(desc).slice(0, 220),
           fixedInTarget: `Unknown - check ${pkg} release notes for ${target}`, appliesToTarget: `Dry-run required on ${target} tree`,
-          evidence: 'composer.json extra.patches', verdict: 'REVIEW' })
+          evidence: 'composer.json extra.patches', verdict: 'REVIEW', purposeSource: 'composer-description',
+          _file: (typeof file === 'string' && !/^[a-z]+:\/\//i.test(file) && !isAbsolute(file) ? safePatchFile(projectDir, file) : null) })
       }
     }
   } catch { /* no composer.json */ }
 
+  // 4. QPT metadata, dry-run validation and evidence-based recommendation for every row
+  const envLabel = treeDir ? TREE_KINDS[treeKind] : 'none - no target tree supplied, dry-run not performed'
+  for (const row of rows) {
+    const file = row._file
+    delete row._file
+    const id = row.upstreamId && /^(ACSD|MDVA|MC|AC|B2B)-/i.test(row.upstreamId) ? row.upstreamId.toUpperCase() : null
+    const q = row.type === 'cloud-patch' ? null : qptLookup(qptCatalog, id, target)
+    if (q) {
+      row.qpt = q
+      if (q.found && q.description) { row.purpose = q.description.slice(0, 300); row.purposeSource = 'qpt' }
+    }
+    if (row.type === 'cloud-patch') {
+      row.validation = { outcome: 'UNABLE_TO_VALIDATE', environment: 'n/a', detail: 'package is replaced by the upgrade; nothing to dry-run' }
+    } else if (file && treeDir) {
+      row.validation = { ...dryRunPatch(treeDir, file), environment: envLabel, treeKind }
+    } else {
+      row.validation = { outcome: 'UNABLE_TO_VALIDATE', environment: envLabel,
+        detail: file ? 'no target tree supplied for the dry-run' : 'no patch file available locally (delivered by quality-patches); validate with vendor/bin/magento-patches on the target' }
+    }
+    if (row.validation.outcome === 'UNABLE_TO_VALIDATE' && q?.found && (q.listedForTarget === false || q.deprecated || q.replacedWith)) {
+      row.validation.outcome = 'POSSIBLY_OBSOLETE'
+      row.validation.detail = q.replacedWith ? `QPT: replaced by ${q.replacedWith}` : q.deprecated ? 'QPT: deprecated'
+        : `QPT lists this patch only up to ${q.latestListedRelease}`
+    }
+    const o = row.validation.outcome
+    if (file && treeDir) {
+      if (o === 'APPLICABLE') row.appliesToTarget = `Yes - dry-run clean on ${envLabel}`
+      else if (o === 'CONFLICT') row.appliesToTarget = `No - dry-run conflict on ${envLabel}`
+      else if (o === 'POSSIBLY_OBSOLETE') row.appliesToTarget = 'Possibly already included in the target (reverse dry-run applies)'
+    }
+    const rec = recommendPatch(row)
+    row.verdict = rec.action
+    row.recommendation = ACTION_TO_RECOMMENDATION[rec.action]
+    row.recommendationBasis = rec.basis
+    row.validationOutcome = o
+    row.validationEnvironment = row.validation.environment
+  }
+
   const tally = {}
-  for (const r of rows) tally[r.verdict] = (tally[r.verdict] || 0) + 1
-  return { target, cloudPatchesVersion: cloudVersion, summary: { total: rows.length, byVerdict: tally }, rows }
+  const byOutcome = {}
+  const byRecommendation = {}
+  for (const r of rows) {
+    tally[r.verdict] = (tally[r.verdict] || 0) + 1
+    byOutcome[r.validationOutcome] = (byOutcome[r.validationOutcome] || 0) + 1
+    byRecommendation[r.recommendation] = (byRecommendation[r.recommendation] || 0) + 1
+  }
+  const limitations = []
+  if (!treeDir) limitations.push('No target tree supplied: local patches were NOT dry-run. Supply --tree <upgraded copy> --tree-kind upgraded-project (preferred) or --tree <vanilla install> --tree-kind vanilla.')
+  else if (treeKind === 'vanilla') limitations.push('Validated against a vanilla target install only: a clean apply does not guarantee applicability to the customized project.')
+  if (!qptCatalog.byId.size) limitations.push('QPT patches-info.json not found: lifecycle (deprecated/replaced/release listing) is UNKNOWN.')
+  else limitations.push(`QPT metadata is from quality-patches ${qptCatalog.version || 'unknown version'}; IDs newer than that catalog are UNKNOWN, never a pass.`)
+  return { target, cloudPatchesVersion: cloudVersion, qptCatalogVersion: qptCatalog.version,
+    validationEnvironment: { kind: treeDir ? treeKind : 'none', label: envLabel }, limitations,
+    summary: { total: rows.length, byVerdict: tally, byValidationOutcome: byOutcome, byRecommendation }, rows }
 }
 
 const FLAVOURS = { 'claude-code': '.claude', 'github-copilot': '.github' }
@@ -829,6 +1045,27 @@ function renderSteps(result) {
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
 }
 
+// Non-executing plan for building the throwaway target-version tree used for patch dry-runs.
+// Returns exact argv arrays for a human/approved exact-action run; never runs anything.
+export function treePlan(projectDir, { target }) {
+  if (!/^\d+\.\d+\.\d+(-p\d+)?$/.test(target || '')) throw new Error('bad target')
+  const root = resolve(projectDir)
+  const enterprise = existsSync(join(root, 'vendor', 'magento', 'module-staging')) ||
+    existsSync(join(root, 'vendor', 'magento', 'product-enterprise-edition'))
+  const pkg = enterprise ? 'magento/project-enterprise-edition' : 'magento/project-community-edition'
+  const dir = join(root, 'var', 'ccua', `target-tree-${target}`)
+  return {
+    target, edition: enterprise ? 'adobe-commerce' : 'open-source', treeKind: 'vanilla', dir,
+    requiresExactActionApproval: true,
+    note: 'Dependency installation is never automatic. Run these only after separate exact-action approval (uses Composer keys implicitly, never read). Remove the directory afterwards.',
+    commands: [
+      ['composer', 'create-project', '--repository-url=https://repo.magento.com/', pkg, dir, target, '--no-install', '--no-interaction', '--no-plugins', '--no-scripts'],
+      ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--no-interaction', '--no-plugins', '--no-scripts']
+    ],
+    thenRun: ['node', '.github/scripts/assess_tools.mjs', 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
+  }
+}
+
 function main(argv) {
   const [cmd, ...args] = argv
   try {
@@ -853,7 +1090,11 @@ function main(argv) {
       const i = args.indexOf('--target')
       const target = i > 0 ? args[i + 1] : undefined
       if (!target || !/^\d+\.\d+\.\d+(-p\d+)?$/.test(target)) throw new Error('--target X.Y.Z required')
-      console.log(escaped(patchEvidence(args[0], { target })))
+      const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
+      console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null })))
+    } else if (cmd === 'tree-plan' && args.length >= 1) {
+      const j = args.indexOf('--target')
+      console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined })))
     } else if (cmd === 'custom-modules' && args.length === 1) {
       console.log(escaped(customModuleEvidence(args[0])))
     } else if (cmd === 'third-party' && args.length >= 1) {
@@ -866,7 +1107,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z | custom-modules <projectDir> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0
