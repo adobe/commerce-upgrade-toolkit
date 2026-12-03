@@ -38,7 +38,7 @@ Usage: `/upgrade-assessment <targetVersion>` — the target must match
    `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
    Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
    instance, version pair, individual routine commands (the `next-steps` status helper,
-   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan:^2.1.32` inside `.ccua/tools/phpstan/` only; PHPCompatibility likewise via `composer require --dev squizlabs/php_codesniffer phpcompatibility/php-compatibility` inside `.ccua/tools/phpcs/` only, installed automatically when the project has no usable `vendor/bin/phpcs`, with no extra question), one UCT
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside `.ccua/tools/phpstan/` only; PHPCompatibility likewise via `composer require --dev squizlabs/php_codesniffer phpcompatibility/php-compatibility` inside `.ccua/tools/phpcs/` only, installed automatically when the project has no usable `vendor/bin/phpcs`, with no extra question), one UCT
    scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
    read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
    developer mounts (expected, never read, never a blocker), the standing local/dev non-production
@@ -252,12 +252,14 @@ Each section writes one object into the assessment data (Section 5). Every table
   one exact version), so the latest PHP version is supported even when the project ships an
   older `vendor/bin/phpstan` (which is never used here).
   1. Install into the isolated tool directory `.ccua/tools/phpstan/` (gitignored, own
-     `composer.json`; an older leftover constraint there is replaced), by running `composer require --dev phpstan/phpstan:^2.1.32
-     --no-interaction --no-plugins --no-scripts` inside that directory only. `^2.1.32` resolves
-     to the latest stable 2.x; 2.1.32 is only the floor, the minimum release with PHP 8.5
-     support. Run it every time so an outdated copy is updated, then read the installed
-     version with `.ccua/tools/phpstan/vendor/bin/phpstan --version` and record that resolved
-     version in the report; never state a fixed version. This exact command and directory are
+     `composer.json`; an older leftover constraint there is replaced), by running `composer require --dev phpstan/phpstan
+     --no-interaction --no-plugins --no-scripts` inside that directory only. No version
+     constraint: Composer picks the latest stable release the container's PHP supports (an old
+     project PHP gets a compatible older PHPStan). Run it every time so an outdated copy is
+     updated, then read the installed version with `.ccua/tools/phpstan/vendor/bin/phpstan
+     --version` and record that resolved version in the report; never state a fixed version.
+     If the installed release cannot emulate the target PHP (for example target 8.5 needs
+     PHPStan 2.1.32 or newer), record `NOT ASSESSED` with that reason. This exact command and directory are
      named in the single Step 0 approval.
   2. Write `.ccua/tools/phpstan/phpstan.neon` for the **current** PHP: `parameters:` with
      `phpVersion: <currentId>`, `level: 6` and `tmpDir: tmp` (relative to the neon file).
