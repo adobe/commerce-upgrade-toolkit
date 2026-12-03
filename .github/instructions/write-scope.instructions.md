@@ -33,7 +33,8 @@ every item filled from live detection, not placeholders:
 1. the exact instance: project path, container name and `containerPrefix`/runner, hosting profile;
 2. the version pair (and hop plan, if one exists);
 3. the routine commands about to run, listed individually (for example the `next-steps` helper,
-   `bin/magento --version`, the UCT probe/scan, normalization, `composer_probe.py`);
+   `bin/magento --version`, the UCT probe/scan, normalization, `composer_probe.py`; for scans run inside
+   the container also the helper's own `mutagen sync list` and `mutagen sync flush <session>`);
 4. the ambient developer mounts the environment reports (for example Warden's host `~/.composer`,
    the SSH volume, `ssh-auth.sock`), with the statement that they will not be read;
 5. the standing profile: local/dev non-production, no production credentials or access;
