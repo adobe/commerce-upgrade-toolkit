@@ -22,6 +22,7 @@
 import fs from 'fs-extra'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { pruneStaleFiles } from './lib/sync-assets.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, '..')
@@ -201,6 +202,8 @@ async function generateKnowledgeSkills () {
   const srcDir = path.join(claudeDir, 'skills')
   const destRoot = path.join(githubDir, 'skills')
   const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md'))
+  await fs.ensureDir(destRoot)
+  await pruneStaleFiles(destRoot, new Set([...SKILL_COMMANDS, ...files.map(file => file.replace(/\.md$/, ''))]))
   for (const file of files) {
     const name = file.replace(/\.md$/, '')
     const raw = await fs.readFile(path.join(srcDir, file), 'utf8')
@@ -221,6 +224,9 @@ async function generateCommands () {
   const skillsRoot = path.join(githubDir, 'skills')
   await fs.ensureDir(promptsDir)
   const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md'))
+  await pruneStaleFiles(promptsDir, new Set(files
+    .filter(file => !SKILL_COMMANDS.has(file.replace(/\.md$/, '')))
+    .map(file => file.replace(/\.md$/, '.prompt.md'))))
   let promptCount = 0
   let skillCount = 0
   for (const file of files) {
@@ -312,6 +318,7 @@ async function generateScripts () {
   await fs.ensureDir(destDir)
   const files = (await fs.readdir(srcDir, { withFileTypes: true }))
     .filter(entry => entry.isFile()).map(entry => entry.name)
+  await pruneStaleFiles(destDir, new Set(files))
   for (const file of files) {
     await fs.copy(path.join(srcDir, file), path.join(destDir, file), { overwrite: true })
   }

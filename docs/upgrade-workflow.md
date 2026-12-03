@@ -172,7 +172,7 @@ See the [setup and troubleshooting guide](setup-guide.md).
 | Stage | Output | Meaning |
 |---|---|---|
 | Planning | Upgrade state and multi-hop roadmap | Proposed sequence and planning risks; not a compatibility assessment |
-| Optional assessment | Read-only HTML/Markdown assessment | Baseline/target compatibility evidence, limitations and required client input; not execution approval |
+| Optional assessment | Read-only HTML assessment | Baseline/target compatibility evidence, limitations and required client input; not execution approval |
 | Hop analysis | Per-hop pre-report; client print/PDF view where supported | Findings, planned work, decisions and blockers for one target |
 | Hop execution | Per-hop post-report and updated progress | Actual changes, validation results and remaining items; completion requires passing gates |
 | Deploy prep | Readiness verdict and deployment runbook | Human-operated deployment instructions after all prerequisites pass |

@@ -1,9 +1,14 @@
-# Skill: upgrade-assessment-pdf
+---
+name: upgrade-hop-client-pdf
+description: "Applied by the `commerce-documentation-engineer` agent, immediately after it writes a hop's pre-hop HTML plan report (`-plan.html`, from `/upgrade-hop`). It is NOT generated after `/upgrade-hop-execute`. Produces a **client-shareable PDF..."
+---
+
+# Skill: upgrade-hop-client-pdf
 
 Applied by the `commerce-documentation-engineer` agent, immediately after it writes a
 hop's pre-hop HTML plan report (`-plan.html`, from `/upgrade-hop`). It is NOT generated after
 `/upgrade-hop-execute`. Produces a
-**client-shareable PDF** in the "Adobe Commerce Upgrade Assessment" format (cover page,
+**client-shareable PDF** in the "Adobe Commerce Upgrade Analysis Report" format (cover page,
 table of contents, numbered sections, running header, page numbers).
 
 The PDF is generated for **every hop's pre-hop plan**, from the same data as the HTML report. Never use emoji (headless Chromium renders them as blank boxes). Never
@@ -11,13 +16,13 @@ include cost/dollar figures, internal tool names (UCA internals beyond "Upgrade
 Compatibility Tool"), session notes, or secrets.
 
 **Output paths** (same stem as the HTML report):
-- Intermediate print HTML: `.claude/reports/hop-{n}-{from}-{to}-plan-assessment.html`
+- Intermediate print HTML: `.github/reports/hop-{n}-{from}-{to}-plan-client.html`
 - Final PDF: `output/pdf/Adobe Commerce - Upgrade Analysis Report - {projectName} - Hop {n} ({from} to {to}) Plan.pdf`
 
 `{projectName}` / `{clientName}` come from `## Project Information` in
 `context/upgrade-state.md` (Step 0 gate). If absent, ask the user; never use the repo directory name anywhere in the PDF.
 
-Read @.claude/skills/report-branding.md
+Read @.github/skills/report-branding/SKILL.md
 Use the shared text identity, inline tokens, white cover with red top border and status
 colours. Repeat the source report's evidence status and blocker summary on the cover;
 retain reasons, unavailable counts and follow-up in the relevant numbered sections.
@@ -30,7 +35,7 @@ An incomplete source report remains **Incomplete - UCT Not assessed** in print/P
    The parent verifies the saved HTML by read-back before conversion. The documentation
    agent is document-only and never executes the converter.
 2. Orchestrator (current session, routine scope; else return as a human-run runbook):
-   `node .claude/scripts/html-to-pdf.mjs "<print.html>" "<final.pdf>"`
+   `node .github/scripts/html-to-pdf.mjs "<print.html>" "<final.pdf>"`
 3. Confirm the PDF exists. If conversion fails (exit 3 = no browser), keep the HTML and
    report the exact error — do not claim the PDF was produced.
 
@@ -42,7 +47,7 @@ Embed the `report-branding` token block, then include this print CSS:
 
 ```css
 @page { size: A4; margin: 25mm 18mm 22mm 18mm;
-  @top-left   { content: "Adobe Commerce Upgrade Assessment  {date M/D/YYYY}"; font-size: 9pt; color:#555 }
+  @top-left   { content: "Adobe Commerce Upgrade Analysis Report  {date M/D/YYYY}"; font-size: 9pt; color:#555 }
   @top-right  { content: "{clientName}"; font-size: 9pt; color:#555 }
   @bottom-right { content: counter(page); font-size: 9pt; color:#555 } }
 @page :first { margin: 0; @top-left{content:none} @top-right{content:none} @bottom-right{content:none} }
@@ -61,7 +66,7 @@ body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--rep
 
 ## Document structure (mirror the reference report exactly)
 
-1. **Cover page** — "Adobe Commerce / Upgrade Assessment", client name, date, hop label
+1. **Cover page** — "Adobe Commerce / Upgrade Analysis Report", client name, date, hop label
    ("Hop {n}: {from} → {to}").
 2. **Table of contents** — numbered section list with `<a href="#sec-x">` anchors
    (clickable in the PDF).

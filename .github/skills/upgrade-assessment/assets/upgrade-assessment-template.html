@@ -44,9 +44,12 @@ body { font-family: var(--report-font); background: var(--report-background); co
 .tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--report-border); }
 .tab-btn { background: none; border: none; padding: 10px 16px; font-size: 13.5px; font-weight: 600; color: var(--report-muted); cursor: pointer; border-bottom: 3px solid transparent; }
 .tab-btn.active { color: var(--brand-accent); border-bottom: 3px solid var(--brand-accent); }
-.tab-content { display: none; background: var(--report-surface); border: 1px solid var(--report-border); border-top: none; padding: 20px; border-radius: 0 0 8px 8px; }
+.tab-content { overflow-x: auto; display: none; background: var(--report-surface); border: 1px solid var(--report-border); border-top: none; padding: 20px; border-radius: 0 0 8px 8px; }
 .tab-content.active { display: block; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+table.fixed { table-layout: fixed; }
+th.nw, td.nw { white-space: nowrap; }
+td small, th small { color: var(--report-muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--report-border); vertical-align: top; overflow-wrap: anywhere; }
 th { background: #fafafa; font-size: 12px; text-transform: uppercase; letter-spacing: .02em; color: var(--report-muted); }
 .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
@@ -129,7 +132,11 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   <div class="tab-content">
     <h2>3. Third-Party Module Compatibility</h2>
     <div class="filters" data-table="thirdparty-table">{{THIRDPARTY_FILTERS}}</div>
-    <table id="thirdparty-table"><thead><tr><th>#</th><th>Package</th><th>Domain</th><th>Purpose</th><th>Installed</th><th>Target</th><th>PHP</th><th>Commerce</th><th>Evidence</th><th>Decision</th><th>Findings (UCT/PHP)</th><th>Effort</th><th>Risk</th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
+    <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision / Effort</th><th>Risk <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
+    <!-- Row cells: Package = name + small "Purpose · Domain" line; Target = version badge, or a short "Not resolved" badge
+         with a numbered footnote in {{THIRDPARTY_NOTES}} (never the long reason in the cell); Composer/Commerce (UCT)/PHP =
+         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision and Effort stacked;
+         Evidence as a small muted line under Risk. data-decision on each <tr> drives the filter chips. -->
     {{THIRDPARTY_NOTES}}
   </div>
 

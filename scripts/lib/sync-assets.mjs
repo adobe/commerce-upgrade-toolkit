@@ -30,7 +30,6 @@ export async function pruneStaleFiles(destDir, keepBasenames) {
   if (!await fs.pathExists(destDir)) return;
   const entries = await fs.readdir(destDir, { withFileTypes: true });
   for (const entry of entries) {
-    if (!entry.isFile()) continue;
     if (!keepBasenames.has(entry.name)) {
       await fs.remove(path.join(destDir, entry.name));
     }

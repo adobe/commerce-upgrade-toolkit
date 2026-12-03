@@ -698,7 +698,7 @@ Print: "Hop-version report saved to .github/reports/hop-{n}-{fromVersion}-{targe
 
 ### Step 8: Generate Client PDF (Pre-Hop)
 
-Immediately after the HTML report is written and read-back verified, dispatch `commerce-documentation-engineer` (or a follow-up dispatch) to apply the `upgrade-assessment-pdf` skill (pre-hop variant) and prepare ONLY the print HTML for `.github/reports/hop-{n}-{fromVersion}-{targetVersion}-plan-assessment.html`. Include the **Document report persistence handoff** from `write-scope` and verify persistence before conversion. The agent is document-only and never executes commands. Then this session (the orchestrator) converts it, as a routine step within the approved scope (`mkdir -p output/pdf` first; the converter only reads the print HTML and writes the PDF):
+Immediately after the HTML report is written and read-back verified, dispatch `commerce-documentation-engineer` (or a follow-up dispatch) to apply the `upgrade-hop-client-pdf` skill (pre-hop variant) and prepare ONLY the print HTML for `.github/reports/hop-{n}-{fromVersion}-{targetVersion}-plan-client.html`. Include the **Document report persistence handoff** from `write-scope` and verify persistence before conversion. The agent is document-only and never executes commands. Then this session (the orchestrator) converts it, as a routine step within the approved scope (`mkdir -p output/pdf` first; the converter only reads the print HTML and writes the PDF):
 `node .github/scripts/html-to-pdf.mjs "<print.html>" "output/pdf/{pdfFileName}"`
 If no execution approval exists, return that exact command as a human-run runbook instead.
 

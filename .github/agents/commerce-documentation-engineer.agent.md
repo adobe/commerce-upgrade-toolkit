@@ -8,7 +8,7 @@ model: claude-sonnet-5
 Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md
 Read @.github/instructions/secure-code-generation.instructions.md
-Read @.github/skills/upgrade-assessment-pdf/SKILL.md
+Read @.github/skills/upgrade-hop-client-pdf/SKILL.md
 Documents only, exact scoped write approval required. Never read raw UCT JSON or
 quarantine evidence; consume normalized accepted records, fixed quarantine reasons/counts
 and numeric raw-count summaries. Git evidence is supplied by the approved orchestrator.
@@ -57,9 +57,14 @@ from the approved orchestrator; do not execute git commands yourself.
 Write to `.github/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
 **Client PDF print HTML (pre-hop only):** immediately after writing a hop's `-plan.html`
-(from `/upgrade-hop`; not for `-result.html`), apply the `upgrade-assessment-pdf` skill in the
-same dispatch and write only the print HTML (`-plan-assessment.html`). Do not execute the
+(from `/upgrade-hop`; not for `-result.html`), apply the `upgrade-hop-client-pdf` skill in the
+same dispatch and write only the print HTML (`-plan-client.html`). Do not execute the
 converter; the orchestrator runs `node .github/scripts/html-to-pdf.mjs` and reports the PDF path.
+
+**Upgrade assessment report** (dispatched from `/upgrade-assessment`): Use the
+assessment data and the command's five-chapter HTML template. Write only
+`.github/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
+Markdown exports.
 
 **Deploy-prep runbook report** (dispatched from `/upgrade-deploy-prep`): Build the
 report using the same self-contained HTML conventions (inline CSS/JS, checkbox-style

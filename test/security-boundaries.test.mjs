@@ -632,7 +632,7 @@ test('all report flows permit approved parent persistence without granting child
     'agents/commerce-documentation-engineer.md',
     'commands/upgrade-hop.md', 'commands/upgrade-hop-execute.md',
     'commands/upgrade-deploy-prep.md', 'commands/upgrade-assessment.md',
-    'skills/upgrade-hop-report.md', 'skills/upgrade-assessment-pdf.md',
+    'skills/upgrade-hop-report.md', 'skills/upgrade-hop-client-pdf.md',
   ]) {
     assert.match(read(`.claude/${file}`), /Document report persistence handoff/, file);
   }
@@ -825,14 +825,23 @@ function generatedSnapshot(dir = join(root, '.github')) {
 
 test('regenerating GitHub assets is idempotent and preserves canonical parity', () => fixture((dir) => {
   mkdirSync(join(dir, 'scripts'), { recursive: true });
-  for (const file of ['.claude', '.github', 'CLAUDE.md', 'scripts/generate-github-assets.mjs']) {
+  for (const file of ['.claude', '.github', 'CLAUDE.md', 'scripts/lib', 'scripts/generate-github-assets.mjs']) {
     cpSync(join(root, file), join(dir, file), { recursive: true });
   }
   const githubDir = join(dir, '.github');
   const before = generatedSnapshot(githubDir);
+  for (const name of ['upgrade-assess']) {
+    mkdirSync(join(githubDir, 'skills', name, 'assets'), { recursive: true });
+    writeFileSync(join(githubDir, 'skills', name, 'SKILL.md'), 'Retired assessment workflow');
+    writeFileSync(join(githubDir, 'skills', name, 'assets', 'old.html'), 'Retired template');
+    writeFileSync(join(githubDir, 'prompts', `${name}.prompt.md`), 'Retired prompt');
+  }
   const result = spawnSync(process.execPath, ['scripts/generate-github-assets.mjs'], {
     cwd: dir, encoding: 'utf8', timeout: 30000,
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(generatedSnapshot(githubDir), before);
+  for (const name of ['upgrade-assess']) {
+    assert.equal(existsSync(join(githubDir, 'skills', name)), false);
+  }
 }));
