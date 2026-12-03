@@ -582,8 +582,8 @@ Keep unresolved quarantine findings blocking even though the scan ran.
 Run in the same approved routine scope as Step 2 (name the commands below in the single
 Step 0 run notice). Apply `upgrade-assessment` §3.1 "PHPStan resolution" (baseline method)
 for this hop: install PHPStan standalone at the latest stable release (`composer require --dev
-phpstan/phpstan:^2.1.32 --no-interaction --no-plugins --no-scripts`; the floor is the minimum
-with PHP 8.5 support, the latest 2.x is installed, and the resolved version is read back and
+phpstan/phpstan --no-interaction --no-plugins --no-scripts`; no version constraint, the latest
+release the container's PHP supports is installed, and the resolved version is read back and
 reported), run only inside the
 isolated `.ccua/tools/phpstan/` directory, never against the project's `composer.json`/
 `composer.lock`; the project's own `vendor/bin/phpstan` is not used). Generate the baseline of
