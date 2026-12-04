@@ -2,8 +2,6 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
-## [Unreleased]
-
 ## [1.0.13]
 
 - Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
