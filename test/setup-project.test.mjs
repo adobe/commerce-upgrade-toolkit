@@ -291,3 +291,64 @@ test('integrity: clean pre-manifest install gains a manifest; older package neve
     assert.equal(readFileSync(marker, 'utf8').trim(), '99.0.0');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.github']]) {
+  for (const action of ['setup', 'update']) {
+    test(`${action} removes retired assessment assets and preserves project data (${agent})`, () => {
+      const project = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+      try {
+        assert.equal(runSetup(project, ['--agent', agent]).status, 0);
+        const retired = base === '.claude'
+          ? ['commands/upgrade-assess.md', 'skills/upgrade-assessment.md',
+            'skills/upgrade-assessment-pdf.md',
+            'skills/upgrade-hop-client-pdf.md', 'scripts/html-to-pdf.mjs']
+          : ['skills/upgrade-assess/SKILL.md', 'skills/upgrade-assess/assets/old.html',
+            'skills/upgrade-assessment-pdf/SKILL.md', 'skills/upgrade-hop-client-pdf/SKILL.md',
+            'scripts/html-to-pdf.mjs', 'prompts/upgrade-assess.prompt.md'];
+        for (const rel of retired) {
+          const file = join(project, base, rel);
+          mkdirSync(join(file, '..'), { recursive: true });
+          writeFileSync(file, 'Retired assessment asset\n');
+        }
+        const state = join(project, base, 'context/upgrade-state.md');
+        const report = join(project, base, 'reports/existing.html');
+        const customer = join(project, '.github/workflows/customer.yml');
+        mkdirSync(join(customer, '..'), { recursive: true });
+        writeFileSync(state, 'Customer upgrade state\n');
+        writeFileSync(report, 'Existing report\n');
+        writeFileSync(customer, 'Customer workflow\n');
+        const result = action === 'setup'
+          ? runSetup(project, ['--agent', agent])
+          : spawnSync(process.execPath, [join(repoRoot, 'scripts/update-project.mjs'),
+            '--project', project, '--agent', agent], { encoding: 'utf8', timeout: 60000 });
+        assert.equal(result.status, 0, result.stderr);
+        for (const rel of retired) assert.equal(existsSync(join(project, base, rel)), false, rel);
+        if (base === '.github') {
+          for (const name of ['upgrade-assess', 'upgrade-assessment-pdf', 'upgrade-hop-client-pdf']) {
+            assert.equal(existsSync(join(project, base, 'skills', name)), false);
+          }
+        }
+        const command = base === '.claude'
+          ? 'commands/upgrade-assessment.md' : 'skills/upgrade-assessment/SKILL.md';
+        assert.equal(readFileSync(join(project, base, command), 'utf8'),
+          readFileSync(join(repoRoot, base, command), 'utf8'));
+        const hop = readFileSync(join(project, base, base === '.claude'
+          ? 'commands/upgrade-hop.md' : 'skills/upgrade-hop/SKILL.md'), 'utf8');
+        const assessment = readFileSync(join(project, base, command), 'utf8');
+        const writer = readFileSync(join(project, base, 'agents', base === '.claude'
+          ? 'commerce-documentation-engineer.md' : 'commerce-documentation-engineer.agent.md'), 'utf8');
+        for (const content of [hop, assessment, writer]) {
+          assert.doesNotMatch(content, /upgrade-assess\b|html-to-pdf|client-pdf|output\/pdf/);
+        }
+        assert.equal(readFileSync(state, 'utf8'), 'Customer upgrade state\n');
+        assert.equal(readFileSync(report, 'utf8'), 'Existing report\n');
+        assert.equal(readFileSync(customer, 'utf8'), 'Customer workflow\n');
+        const verify = spawnSync(process.execPath, [join(repoRoot, 'scripts/verify-integrity.mjs'),
+          '--project', project, '--agent', agent], { encoding: 'utf8', timeout: 60000 });
+        assert.equal(verify.status, 0, verify.stderr);
+      } finally {
+        rmSync(project, { recursive: true, force: true });
+      }
+    });
+  }
+}

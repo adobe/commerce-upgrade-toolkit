@@ -160,7 +160,7 @@ for different tasks, not a script to paste as a mandatory sequence.
 | Command | Purpose |
 | --- | --- |
 | `/upgrade-hop` | Discover the environment and plan the multi-hop roadmap; no UCT scan required. |
-| `/upgrade-assessment <version>` | Produce a read-only compatibility assessment with an HTML report. |
+| `/upgrade-assessment <version>` | Produce a read-only compatibility assessment. HTML is the only report format (no PDF, DOCX or Markdown). |
 | `/upgrade-hop <version>` | Analyze compatibility and blockers for the next approved hop. |
 | `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
 | `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
@@ -172,8 +172,16 @@ scans and normalization; the documentation agent composes reports. See the
 ## UCT assessment requirement
 
 **A complete compatibility assessment requires working UCT, successful required captures,
-and supported normalization.** `/upgrade-assessment` requires both baseline and target scans.
+and supported normalization.** `/upgrade-assessment` runs one UCT scan with
+`--ignore-current-version-compatibility-issues` (or a baseline and target pair when the
+installed UCT lacks that flag).
 A successful installation or version probe alone does not complete an assessment.
+
+Third-party extensions are assessed against the release Composer can install alongside the
+target Adobe Commerce version (resolved with the target PHP platform override, which needs a
+separate exact-action approval). The report shows Composer resolution, Adobe Commerce (UCT)
+compatibility and PHP (PHPStan) compatibility as three separate columns. Reports use the full
+page width.
 
 The shared prerequisite checks Magento, Composer and reviewed standalone executables before
 offering setup. If UCT is missing, the agent can install it into the project (`var/ccua/uct-standalone`)

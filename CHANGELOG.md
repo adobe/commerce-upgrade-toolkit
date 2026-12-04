@@ -4,7 +4,9 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
-- `/upgrade-hop` and `/upgrade-assess` now ask only two questions: Commerce edition and target version. Everything else is detected or defaulted and marked unreviewed.
+- Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
+
+- `/upgrade-hop` and `/upgrade-assessment` now ask only two questions: Commerce edition and target version. Everything else is detected or defaulted and marked unreviewed.
 - Local/dev non-production is a standing profile: no attestation or approval question; a non-blocking run notice is printed instead. A production signal (Cloud production/staging runtime, non-local host) withdraws it and falls back to human-run runbooks.
 - Removed the hop-strategy, project-facts and "what next" multi-select questions; `next-steps` is now a text checklist.
 - Third-party module compatibility now evaluates the release Composer would install alongside the target Commerce version, not the installed one. `composer_probe.py` gains `--op resolve` (generated throwaway manifest in `.ccua/tools/resolve` with `config.platform.php` set to the target PHP, lock-only `composer update --no-install`, per-package isolation with filtered resolver blockers when the set conflicts) and `--op fetch` (`composer archive` of one resolved package, extracted with strict member validation, never executed). Both run only in the scratch directory, never touch the project's `composer.json`/`composer.lock`/`vendor`, and need a separate exact-action approval.

@@ -499,7 +499,7 @@ upgraded copy of the project (`upgraded-project`), (2) a vanilla install of the 
 (`vanilla`). If no tree is supplied, run `assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>` (works for any
 target version; prints exact commands, runs nothing) and propose building that throwaway vanilla
 tree under `var/ccua/`. Creating it needs dependency installation, which is never automatic and
-needs exact-action approval, which `/upgrade-assess` collects once, inside its single Step 0 approval (no second prompt); then run `patches` with the returned `thenRun` arguments and
+needs exact-action approval, which `/upgrade-assessment` collects once, inside its single Step 0 approval (no second prompt); then run `patches` with the returned `thenRun` arguments and
 remove the tree afterwards. A declined or failed build leaves `UNABLE_TO_VALIDATE`. Running the helper with `--tree`
 executes `git` and is part of that approved scope. Outcomes per patch:
 `APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `POSSIBLY_OBSOLETE`
@@ -736,8 +736,8 @@ days or costs.
 is fluid (no fixed or centred max-width, side padding only), tables use `width:100%` inside an
 `overflow-x:auto` wrapper, and short columns (`#`, versions, Effort, Composer/Commerce/PHP
 values) use `white-space:nowrap` so long Package, Purpose, Evidence and Risk text takes the
-remaining width instead of wrapping letter by letter. Print/PDF keeps the fixed layout from
-`upgrade-assessment-pdf`.
+remaining width instead of wrapping letter by letter. Browser printing uses the HTML
+template's existing print rules; no separate print document or PDF is generated.
 
 **Do not render in the client report** (they stay in `upgrade-assessment.json` for the
 team): Introduction with purpose/audience/context/objective, core-upgrade narrative,
