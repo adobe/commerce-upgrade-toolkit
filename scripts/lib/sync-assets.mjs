@@ -36,9 +36,15 @@ export async function pruneStaleFiles(destDir, keepBasenames) {
   }
 }
 
-export async function copyDirFull(sourceDir, destDir, label) {
+// `pruneIfSourceMissing`: for generated dirs that git cannot track when empty
+// (e.g. .github/prompts), an absent source means "nothing shipped", so stale
+// installed files are removed instead of being left behind.
+export async function copyDirFull(sourceDir, destDir, label, { pruneIfSourceMissing = false } = {}) {
   const copied = [];
-  if (!await fs.pathExists(sourceDir)) return copied;
+  if (!await fs.pathExists(sourceDir)) {
+    if (pruneIfSourceMissing) await pruneStaleFiles(destDir, new Set());
+    return copied;
+  }
   if (await fs.pathExists(destDir)) {
     const sourceBasenames = new Set(await fs.readdir(sourceDir));
     await pruneStaleFiles(destDir, sourceBasenames);

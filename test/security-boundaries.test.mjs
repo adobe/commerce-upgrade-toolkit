@@ -830,6 +830,7 @@ test('regenerating GitHub assets is idempotent and preserves canonical parity', 
   }
   const githubDir = join(dir, '.github');
   const before = generatedSnapshot(githubDir);
+  mkdirSync(join(githubDir, 'prompts'), { recursive: true });
   for (const name of ['upgrade-assess', 'upgrade-hop-client-pdf']) {
     mkdirSync(join(githubDir, 'skills', name, 'assets'), { recursive: true });
     writeFileSync(join(githubDir, 'skills', name, 'SKILL.md'), 'Retired assessment workflow');

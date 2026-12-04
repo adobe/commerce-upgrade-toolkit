@@ -59,7 +59,8 @@ export async function runGithubCopilotSetup({ toolRoot, projectRoot, installType
   copied.push(...await copyDirFull(
     path.join(toolRoot, '.github', 'prompts'),
     path.join(githubDir, 'prompts'),
-    '.github/prompts/'
+    '.github/prompts/',
+    { pruneIfSourceMissing: true }
   ));
 
   copied.push(...await copyDirFull(
