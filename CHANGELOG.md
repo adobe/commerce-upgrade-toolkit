@@ -4,7 +4,7 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
-- Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). `/upgrade-hop` pre-hop PDF generation is unchanged. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
+- Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
 
 - `/upgrade-hop` and `/upgrade-assessment` now ask only two questions: Commerce edition and target version. Everything else is detected or defaulted and marked unreviewed.
 - Local/dev non-production is a standing profile: no attestation or approval question; a non-blocking run notice is printed instead. A production signal (Cloud production/staging runtime, non-local host) withdraws it and falls back to human-run runbooks.

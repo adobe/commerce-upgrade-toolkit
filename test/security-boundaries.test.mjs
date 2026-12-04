@@ -632,7 +632,7 @@ test('all report flows permit approved parent persistence without granting child
     'agents/commerce-documentation-engineer.md',
     'commands/upgrade-hop.md', 'commands/upgrade-hop-execute.md',
     'commands/upgrade-deploy-prep.md', 'commands/upgrade-assessment.md',
-    'skills/upgrade-hop-report.md', 'skills/upgrade-hop-client-pdf.md',
+    'skills/upgrade-hop-report.md',
   ]) {
     assert.match(read(`.claude/${file}`), /Document report persistence handoff/, file);
   }
@@ -830,7 +830,7 @@ test('regenerating GitHub assets is idempotent and preserves canonical parity', 
   }
   const githubDir = join(dir, '.github');
   const before = generatedSnapshot(githubDir);
-  for (const name of ['upgrade-assess']) {
+  for (const name of ['upgrade-assess', 'upgrade-hop-client-pdf']) {
     mkdirSync(join(githubDir, 'skills', name, 'assets'), { recursive: true });
     writeFileSync(join(githubDir, 'skills', name, 'SKILL.md'), 'Retired assessment workflow');
     writeFileSync(join(githubDir, 'skills', name, 'assets', 'old.html'), 'Retired template');
@@ -841,7 +841,7 @@ test('regenerating GitHub assets is idempotent and preserves canonical parity', 
   });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(generatedSnapshot(githubDir), before);
-  for (const name of ['upgrade-assess']) {
+  for (const name of ['upgrade-assess', 'upgrade-hop-client-pdf']) {
     assert.equal(existsSync(join(githubDir, 'skills', name)), false);
   }
 }));

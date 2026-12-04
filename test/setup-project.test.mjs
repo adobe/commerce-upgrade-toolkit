@@ -300,9 +300,11 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
         assert.equal(runSetup(project, ['--agent', agent]).status, 0);
         const retired = base === '.claude'
           ? ['commands/upgrade-assess.md', 'skills/upgrade-assessment.md',
-            'skills/upgrade-assessment-pdf.md']
+            'skills/upgrade-assessment-pdf.md',
+            'skills/upgrade-hop-client-pdf.md', 'scripts/html-to-pdf.mjs']
           : ['skills/upgrade-assess/SKILL.md', 'skills/upgrade-assess/assets/old.html',
-            'skills/upgrade-assessment-pdf/SKILL.md', 'prompts/upgrade-assess.prompt.md'];
+            'skills/upgrade-assessment-pdf/SKILL.md', 'skills/upgrade-hop-client-pdf/SKILL.md',
+            'scripts/html-to-pdf.mjs', 'prompts/upgrade-assess.prompt.md'];
         for (const rel of retired) {
           const file = join(project, base, rel);
           mkdirSync(join(file, '..'), { recursive: true });
@@ -321,11 +323,8 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
             '--project', project, '--agent', agent], { encoding: 'utf8', timeout: 60000 });
         assert.equal(result.status, 0, result.stderr);
         for (const rel of retired) assert.equal(existsSync(join(project, base, rel)), false, rel);
-        assert.equal(existsSync(join(project, base, base === '.claude'
-          ? 'skills/upgrade-hop-client-pdf.md' : 'skills/upgrade-hop-client-pdf/SKILL.md')), true);
-        assert.equal(existsSync(join(project, base, 'scripts/html-to-pdf.mjs')), true);
         if (base === '.github') {
-          for (const name of ['upgrade-assess']) {
+          for (const name of ['upgrade-assess', 'upgrade-assessment-pdf', 'upgrade-hop-client-pdf']) {
             assert.equal(existsSync(join(project, base, 'skills', name)), false);
           }
         }
@@ -339,7 +338,7 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
         const writer = readFileSync(join(project, base, 'agents', base === '.claude'
           ? 'commerce-documentation-engineer.md' : 'commerce-documentation-engineer.agent.md'), 'utf8');
         for (const content of [hop, assessment, writer]) {
-          assert.doesNotMatch(content, /upgrade-assess\b/);
+          assert.doesNotMatch(content, /upgrade-assess\b|html-to-pdf|client-pdf|output\/pdf/);
         }
         assert.equal(readFileSync(state, 'utf8'), 'Customer upgrade state\n');
         assert.equal(readFileSync(report, 'utf8'), 'Existing report\n');

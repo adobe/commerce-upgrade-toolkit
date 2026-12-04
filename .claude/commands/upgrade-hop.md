@@ -593,8 +593,8 @@ baseline included, and run the analysis again from the project root with
 `--autoload-file=vendor/autoload.php --error-format=json --no-progress app/code app/design`.
 Non-ignorable messages that also occur at the current PHP (which a baseline cannot hold) are subtracted using a current-PHP JSON run. Only findings introduced by the PHP change remain; they are not necessarily critical errors and
 do not replace runtime testing on the target PHP. Normalize them into
-`context/upgrade-findings.json` as a PHP section separate from UCT; Step 8's
-PDF renders them as 2.1 PHP Compatibility (UCT stays 2.2). If install, approval or run fails,
+`context/upgrade-findings.json` as a PHP section separate from UCT; the hop report
+renders them as 2.1 PHP Compatibility (UCT stays 2.2). If install, approval or run fails,
 record `NOT ASSESSED` with the reason, a visible blocker and the human-run commands; never
 report PHP as clean. A PHPStan failure does not block the independent UCT scan.
 
@@ -690,13 +690,5 @@ Also update this hop's row in the `## Hop progress` table: `Pre-report` = this p
 `Status` = "incomplete — UCT Not assessed" or "analysed" according to the verified branch.
 
 Print: "Hop-version report saved to .claude/reports/hop-{n}-{fromVersion}-{targetVersion}-plan.html"
-
-### Step 8: Generate Client PDF (Pre-Hop)
-
-Immediately after the HTML report is written and read-back verified, dispatch `commerce-documentation-engineer` (or a follow-up dispatch) to apply the `upgrade-hop-client-pdf` skill (pre-hop variant) and prepare ONLY the print HTML for `.claude/reports/hop-{n}-{fromVersion}-{targetVersion}-plan-client.html`. Include the **Document report persistence handoff** from `write-scope` and verify persistence before conversion. The agent is document-only and never executes commands. Then this session (the orchestrator) converts it, as a routine step within the approved scope (`mkdir -p output/pdf` first; the converter only reads the print HTML and writes the PDF):
-`node .claude/scripts/html-to-pdf.mjs "<print.html>" "output/pdf/{pdfFileName}"`
-If no execution approval exists, return that exact command as a human-run runbook instead.
-
-Print: "Client PDF saved to output/pdf/{pdfFileName}" — or, if conversion failed or was not run, the exact error/runbook and the retained print-HTML path. Never report a PDF as produced unless the script succeeded.
 
 Next step: "Run `/upgrade-hop-execute {targetVersion}` to implement changes in dependency-safe chunks."
