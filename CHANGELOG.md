@@ -4,8 +4,9 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
-- Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
+## [1.0.13]
 
+- Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
 - `/upgrade-hop` and `/upgrade-assessment` now ask only two questions: Commerce edition and target version. Everything else is detected or defaulted and marked unreviewed.
 - Local/dev non-production is a standing profile: no attestation or approval question; a non-blocking run notice is printed instead. A production signal (Cloud production/staging runtime, non-local host) withdraws it and falls back to human-run runbooks.
 - Removed the hop-strategy, project-facts and "what next" multi-select questions; `next-steps` is now a text checklist.
@@ -13,9 +14,6 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 - `assess_tools.mjs third-party --resolution <file>` combines resolution with per-package UCT and PHPStan results into three separate row fields (`composerCompat`, `commerceCompat`, `phpTargetCompat`) plus `targetVersion`; `KEEP`/`UPGRADE_*` require a clean UCT/PHP analysis of the target release and `validate` rejects a pass decision based on resolution alone.
 - Assessment tables use the full available width (fluid container, scrollable wrapper, no-wrap short columns); the Third-Party chapter shows Composer, Commerce (UCT) and PHP as separate columns.
 - Unchanged: exact-diff approval for code edits, security review, encryption human gates, quarantine blockers, explicit approval for the UCT install.
-
-## [1.0.13]
-
 - Fix `capture_uct.py` rejecting a valid UCT report when UCT runs inside the project container on a Mutagen-synced project. Mutagen replaces the container-written capture file on the host (new inode, or not yet delivered), so the helper failed in "capture validation" with "capture path changed" or "empty UCT report" although the scan succeeded.
 - Add an opt-in `--mutagen-flush` flag (file mode only): after the scan the helper flushes the single active Mutagen session whose alpha path is the project root (`mutagen sync list` / `mutagen sync flush`), then re-opens the synced capture file no-follow inside its private 0700 folder and validates it as a regular single-link file. When Mutagen is not installed or no session syncs the project, the flag does nothing and the strict descriptor/inode check applies unchanged. Without the flag the strict check is unchanged.
 - The `uct-install` Composer and Standalone fallback commands (the modes that run UCT inside the container) now pass `--mutagen-flush`, so `/upgrade-hop` and `/upgrade-assess` get the fix automatically; stdout and external-runner modes do not need it. The approval's routine command list names the two `mutagen sync` commands the helper runs for container scans.
