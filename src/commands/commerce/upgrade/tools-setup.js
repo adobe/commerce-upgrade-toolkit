@@ -112,7 +112,7 @@ class ToolsSetupCommand extends Command {
       this.log(`${installed ? 'Updating' : 'Installing'} toolkit in ${projectRoot}...`)
       await runCommand(process.execPath, [
         path.join(toolRoot, 'scripts', script), '--project', projectRoot,
-        '--agent', agent, '--skip-codegraph'
+        '--agent', agent
       ], projectRoot)
 
       currentStep = 'installation verification'

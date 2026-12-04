@@ -47,13 +47,10 @@ npm test
 
 Use a fork if you do not have repository write access. See the
 [README](../README.md#local-development--testing-this-plugin) for manual testing.
-Run setup commands only against disposable test projects: setup copies assets and
-reconciles recognizable legacy workspace CodeGraph configs. It does not provision,
-probe, index or launch CodeGraph. `--skip-codegraph` is the default;
-`--enable-codegraph` fails before effects because no approved profile exists.
-Conflicting and unknown flags are errors, including in agent selection and the shell wrapper.
-See [security migration](../docs/security-migration.md) for existing-workspace repair and
-the pending activation requirements; never substitute a latest tag or pin for review.
+Run setup commands only against disposable test projects: setup copies assets and does not
+provision, probe, index or launch any MCP server. Unknown flags are errors, including in agent
+selection and the shell wrapper. See [security migration](../docs/security-migration.md) for
+existing-workspace repair.
 
 ## Canonical and generated assets
 
@@ -130,9 +127,6 @@ Pull requests run CI without publishing. Merging into `release/*` triggers the
 separate standard publishing workflow, which installs dependencies and runs tests
 on Node.js 22 before publishing the exact merged commit. Branch creation, direct pushes,
 and PRs closed without merging do not publish. CI does not run on pushes or schedules.
-These checks are not an audit of an absent CodeGraph
-dependency: transitive audit, provenance, signed catalog and real sandbox gates remain
-pending until an independently reviewed profile/lock and trust anchor exist.
 
 Workflows use read-only permissions by default. Publishing requires narrowly
 scoped repository-write and npm OIDC permissions. Pin third-party actions to

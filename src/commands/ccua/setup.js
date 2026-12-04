@@ -81,8 +81,6 @@ function runScript(scriptPath, args) {
 class SetupCommand extends Command {
   async run() {
     const { flags } = await this.parse(SetupCommand)
-    const { validateCodegraphOptions } = await import('../../../scripts/lib/codegraph-policy.mjs')
-    validateCodegraphOptions({ enableCodegraph: flags['enable-codegraph'], skipCodegraph: flags['skip-codegraph'] })
 
     showBanner()
     checkPrereqs()
@@ -102,8 +100,6 @@ class SetupCommand extends Command {
     if (flags['install-type']) args.push('--install-type', flags['install-type'])
     if (flags.environment) args.push('--environment', flags.environment)
     if (flags.agent) args.push('--agent', flags.agent)
-    if (flags['enable-codegraph']) args.push('--enable-codegraph')
-    if (flags['skip-codegraph']) args.push('--skip-codegraph')
 
     log.step('Installing toolkit into project')
     await runScript(setupScript, args)
@@ -120,9 +116,6 @@ class SetupCommand extends Command {
       log.info('Type: /upgrade-hop  — detect your environment and generate a hop roadmap')
       log.info('Type: /upgrade-hop-execute <version>  — implement fixes for a hop')
     }
-
-    log.step('MCP servers')
-    log.info('CodeGraph is disabled; activation awaits independent review. Use direct project read/search.')
   }
 }
 
@@ -130,8 +123,6 @@ SetupCommand.description = 'Install the Adobe Commerce Upgrade Toolkit into a Co
   'Use --agent to pick the toolkit flavour, or run `ccua:agent:select` for an interactive prompt.'
 
 SetupCommand.flags = {
-  'enable-codegraph': Flags.boolean({ description: 'Request CodeGraph activation (currently blocked: approved profile unavailable)' }),
-  'skip-codegraph': Flags.boolean({ description: 'Keep CodeGraph disabled (the default)' }),
   project: Flags.string({
     description: 'Path to the target Commerce project (defaults to the current directory)',
   }),

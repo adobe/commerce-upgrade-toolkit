@@ -267,63 +267,6 @@ try {
     });
 }
 
-for (const phase of ['config-rename', 'journal-open']) {
-  test(`legacy reconciliation ${phase} remains anchored and never rewrites outside files`,
-    { skip: !anchored }, () => {
-      run(process.execPath, ['--input-type=module', '-e', `
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-const { reconcileLegacyCodegraph } = await import('./scripts/lib/codegraph-policy.mjs');
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-reconciliation-race-'));
-const parent = join(fixture, ${JSON.stringify(phase === 'config-rename' ? '.vscode' : '.ccua')});
-const outside = join(fixture, 'outside');
-fs.mkdirSync(join(fixture, '.vscode'));
-fs.mkdirSync(join(fixture, '.ccua'));
-fs.mkdirSync(outside);
-fs.writeFileSync(join(fixture, '.vscode/mcp.json'),
-  JSON.stringify({ servers: { codegraph: { command: 'codegraph', args: ['serve', '--mcp'] } } }));
-fs.writeFileSync(join(outside, 'mcp.json'), '{"outside":true}\\n');
-fs.writeFileSync(join(outside, 'legacy-reconciliation.json'), '{"outside":true}\\n');
-const originalRename = fs.renameSync, originalOpen = fs.openSync;
-let swapped = false;
-const swap = () => {
-  if (!swapped) {
-    originalRename(parent, parent + '-held');
-    fs.symlinkSync(outside, parent, 'dir');
-    swapped = true;
-  }
-};
-fs.renameSync = (from, to) => {
-  if (${JSON.stringify(phase)} === 'config-rename' && String(from).includes('/.ccua-reconcile-')) swap();
-  return originalRename(from, to);
-};
-fs.openSync = (path, flags, ...args) => {
-  if (${JSON.stringify(phase)} === 'journal-open' &&
-      String(path).endsWith('/legacy-reconciliation.json') && (flags & fs.constants.O_CREAT)) swap();
-  return originalOpen(path, flags, ...args);
-};
-syncBuiltinESMExports();
-try {
-  assert.throws(() => reconcileLegacyCodegraph(fixture),
-    ${JSON.stringify(phase)} === 'config-rename'
-      ? /Config published to held directory/ : /Directory changed during anchored operation/);
-  assert.equal(swapped, true);
-  for (const name of ['mcp.json', 'legacy-reconciliation.json']) {
-    assert.equal(fs.readFileSync(join(outside, name), 'utf8'), '{"outside":true}\\n');
-  }
-  assert.deepEqual(fs.readdirSync(outside).sort(), ['legacy-reconciliation.json', 'mcp.json']);
-} finally {
-  fs.renameSync = originalRename;
-  fs.openSync = originalOpen;
-  syncBuiltinESMExports();
-  fs.rmSync(fixture, { recursive: true, force: true });
-}
-`]);
-    });
-}
 for (const prefix of ['.claude', '.github']) {
   test(`${prefix} normalizer stages both artifacts before publication and refuses missing dir_fd support`, () => {
     run('python3', ['-B', '-c', `
@@ -423,45 +366,6 @@ try {
     });
 }
 
-test('Linux legacy cleanup keeps configuration modes and removes successful recovery metadata',
-  { skip: !anchored }, () => {
-    run(process.execPath, ['--input-type=module', '-e', `
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { reconcileLegacyCodegraph } from './scripts/lib/codegraph-policy.mjs';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-reconcile-positive-'));
-fs.mkdirSync(join(fixture, '.vscode'));
-const target = join(fixture, '.vscode/mcp.json');
-fs.writeFileSync(target, JSON.stringify({ servers: {
-  codegraph: { command: 'codegraph', args: ['serve', '--mcp'] },
-  preserved: { type: 'stdio', command: 'NON_EXECUTED_FIXTURE', args: [] }
-} }), { mode: 0o640 });
-const originalChmod = fs.fchmodSync;
-let inspected = false;
-fs.fchmodSync = (descriptor, mode) => {
-  assert.equal(fs.fstatSync(descriptor).mode & 0o777, 0o600);
-  assert.equal(fs.existsSync(join(fixture, '.ccua/legacy-reconciliation.json')), true);
-  inspected = true;
-  return originalChmod(descriptor, mode);
-};
-syncBuiltinESMExports();
-try {
-  reconcileLegacyCodegraph(fixture);
-  assert.equal(inspected, true);
-  assert.equal(fs.statSync(target).mode & 0o777, 0o640);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(target, 'utf8')).servers), ['preserved']);
-  assert.deepEqual(fs.readdirSync(join(fixture, '.ccua')), []);
-  assert.deepEqual(fs.readdirSync(join(fixture, '.vscode')), ['mcp.json']);
-} finally {
-  fs.fchmodSync = originalChmod;
-  syncBuiltinESMExports();
-  fs.rmSync(fixture, { recursive: true, force: true });
-}
-`]);
-  });
 for (const prefix of ['.claude', '.github']) {
   test(`${prefix} shared reads enforce descriptor bounds and reject links, FIFOs and growth`, () => {
     run('python3', ['-B', '-c', `
@@ -570,89 +474,6 @@ with tempfile.TemporaryDirectory(prefix="ccua-cleanup-error-") as fixture:
 `]);
   });
 }
-
-test('Linux recovery keeps the journal lock anchor alive through borrowed reads',
-  { skip: !anchored }, () => {
-    run(process.execPath, ['--input-type=module', '-e', `
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { createHash } from 'node:crypto';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { recoverLegacyCodegraph } from './scripts/lib/codegraph-policy.mjs';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-borrowed-anchor-'));
-const hash = source => createHash('sha256').update(source).digest('hex');
-fs.mkdirSync(join(fixture, '.vscode'));
-fs.mkdirSync(join(fixture, '.ccua'));
-const before = JSON.stringify({ servers: {
-  codegraph: { command: 'codegraph', args: ['serve', '--mcp'] }
-} });
-const after = JSON.stringify({ servers: {} }, null, 2) + '\\n';
-fs.writeFileSync(join(fixture, '.vscode/mcp.json'), before);
-fs.writeFileSync(join(fixture, '.ccua/legacy-reconciliation.json'), JSON.stringify({
-  schemaVersion: 1,
-  files: ['.mcp.json', '.vscode/mcp.json', '.claude/settings.json', '.claude/settings.local.json'].map(path => ({
-    path,
-    beforeSha256: path === '.vscode/mcp.json' ? hash(before) : null,
-    afterSha256: path === '.vscode/mcp.json' ? hash(after) : null
-  }))
-}));
-try {
-  recoverLegacyCodegraph(fixture);
-  assert.equal(fs.readFileSync(join(fixture, '.vscode/mcp.json'), 'utf8'), after);
-  assert.deepEqual(fs.readdirSync(join(fixture, '.ccua')), []);
-} finally { fs.rmSync(fixture, { recursive: true, force: true }); }
-`]);
-  });
-
-test('Linux reconciliation cleanup errors retain the primary published-state error first',
-  { skip: !anchored }, () => {
-    run(process.execPath, ['--input-type=module', '-e', `
-import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { reconcileLegacyCodegraph } from './scripts/lib/codegraph-policy.mjs';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-primary-error-'));
-const parent = join(fixture, '.vscode');
-const outside = join(fixture, 'outside');
-fs.mkdirSync(parent);
-fs.mkdirSync(outside);
-fs.writeFileSync(join(parent, 'mcp.json'),
-  JSON.stringify({ servers: { codegraph: { command: 'codegraph', args: ['serve', '--mcp'] } } }));
-const originalRename = fs.renameSync, originalUnlink = fs.unlinkSync;
-let swapped = false;
-fs.renameSync = (source, target) => {
-  if (String(source).includes('/.ccua-reconcile-')) {
-    originalRename(parent, parent + '-held');
-    fs.symlinkSync(outside, parent, 'dir');
-    swapped = true;
-  }
-  return originalRename(source, target);
-};
-fs.unlinkSync = path => {
-  if (String(path).includes('/.ccua-reconcile-')) throw new Error('NON_SECRET_FIXTURE_CLEANUP_FAILURE');
-  return originalUnlink(path);
-};
-syncBuiltinESMExports();
-try {
-  assert.throws(() => reconcileLegacyCodegraph(fixture), error => {
-    assert.ok(error instanceof AggregateError);
-    assert.match(error.errors[0].message, /Config published to held directory/);
-    assert.ok(error.errors.some(item => /NON_SECRET_FIXTURE_CLEANUP_FAILURE/.test(item.message)));
-    return true;
-  });
-  assert.equal(swapped, true);
-  assert.deepEqual(fs.readdirSync(outside), []);
-} finally {
-  fs.renameSync = originalRename;
-  fs.unlinkSync = originalUnlink;
-  syncBuiltinESMExports();
-  fs.rmSync(fixture, { recursive: true, force: true });
-}
-`]);
-  });
 
 for (const prefix of ['.claude', '.github']) {
   test(`${prefix} validates captured policy and preserves scoped source checks`, () => {
