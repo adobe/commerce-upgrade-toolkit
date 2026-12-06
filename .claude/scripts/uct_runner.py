@@ -28,7 +28,7 @@ ALLOWED_SWITCHES = {"--ignore-current-version-compatibility-issues", "-i", "--no
 VERSION = re.compile(r"^\d+\.\d+\.\d+(?:-p\d+)?$")
 LEVELS = {"warning", "error", "critical"}
 OUTPUT = re.compile(r"^(?:\.claude|\.github)/context/\.uct-capture-[0-9a-f]{32}/report\.json$")
-DEFAULT_IMAGE = "ccua-uct-runner:php8.4"
+DEFAULT_IMAGE = "commerce-upgrade-uct-runner:php8.4"
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "DOCKER_HOST", "DOCKER_CONTEXT")
 
 
@@ -88,7 +88,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", default=DEFAULT_IMAGE, help="local image with PHP 8.4+ and Node")
     parser.add_argument("--uct-path", help="host directory of the standalone UCT "
-                        "(default: <project root>/var/ccua/uct-standalone)")
+                        "(default: <project root>/var/commerce-upgrade/uct-standalone)")
     parser.add_argument("--project-root", default=".")
     parser.add_argument("--context-dir", choices=CONTEXTS, default=".github/context")
     parser.add_argument("--memory", default="6g")
@@ -101,7 +101,7 @@ def main():
         if not re.match(r"^[1-9]\d{0,3}[mg]$", args.memory):
             reject("memory must look like 6g")
         root = clean_directory(os.path.abspath(args.project_root), "--project-root")
-        default = os.path.join(root, "var", "ccua", "uct-standalone")
+        default = os.path.join(root, "var", "commerce-upgrade", "uct-standalone")
         # Check the credential-directory rule on the path as given, before resolving defaults.
         uct = clean_directory(args.uct_path or default, "--uct-path")
         if not os.path.isfile(os.path.join(uct, "bin", "uct")):

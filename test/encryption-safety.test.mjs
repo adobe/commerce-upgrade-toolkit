@@ -33,7 +33,7 @@ function git(dir, args) {
 }
 
 function makeRepo() {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-enc-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-enc-test-'));
   git(dir, ['init', '-q', '-b', 'main']);
   git(dir, ['config', 'user.email', 'test@example.com']);
   git(dir, ['config', 'user.name', 'Test']);
@@ -881,7 +881,7 @@ test('a conflicted relevant file fails closed before source scanning', () => {
 test('source symlinks fail closed in every scan source without exposing outside contents', () => {
   for (const source of ['untracked', 'worktree', 'staged', 'committed']) {
     const dir = makeRepo();
-    const outside = mkdtempSync(join(tmpdir(), 'ccua-enc-outside-'));
+    const outside = mkdtempSync(join(tmpdir(), 'commerce-upgrade-enc-outside-'));
     try {
       const path = 'app/code/Foo/Model/Linked.php';
       writeFileSync(join(outside, 'target.php'), `<?php echo "${REDACTION_SENTINEL}";\n`);
@@ -927,7 +927,7 @@ test('an ancestor swapped during source opening cannot redirect the read outside
   { skip: !['linux', 'darwin'].includes(process.platform) ? 'Linux procfs or macOS volfs descriptor protections required' : false }, () => {
     for (const script of [checkerScript, mirroredCheckerScript]) {
       const dir = makeRepo();
-      const outside = mkdtempSync(join(tmpdir(), 'ccua-enc-outside-'));
+      const outside = mkdtempSync(join(tmpdir(), 'commerce-upgrade-enc-outside-'));
       try {
         const parent = join(dir, 'app', 'code', 'Foo', 'Model');
         writeFileSync(join(parent, 'Race.php'), '<?php return "safe";\n');
@@ -1018,7 +1018,7 @@ test('invalid --base reference fails closed with a sanitized message, no git std
 });
 
 test('running outside a git repository fails closed with a sanitized message, no git stderr', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-enc-notrepo-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-enc-notrepo-'));
   try {
     const result = spawnSync(process.execPath, [checkerScript], { cwd: dir, encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 2);

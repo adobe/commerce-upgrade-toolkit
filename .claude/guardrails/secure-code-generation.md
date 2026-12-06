@@ -29,7 +29,7 @@ they never replace it.
 ## Forbidden
 - Disabling, skipping, weakening, or bypassing the security scanner, its rules, its
   severity threshold, or its scanner override option; suppressing findings globally.
-- Writing `.ccua/review/security-approval-*.json` or `security-gate-*.json` files.
+- Writing `.commerce-upgrade/review/security-approval-*.json` or `security-gate-*.json` files.
 - Proceeding to the next chunk after a blocked or pending-approval gate result.
 
 ## Reporting

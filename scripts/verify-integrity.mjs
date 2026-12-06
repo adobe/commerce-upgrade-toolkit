@@ -54,7 +54,7 @@ try {
   }
   console.error(`❌ Agent instruction files differ from toolkit v${manifest.version} (${agent}):`);
   lines.forEach((line) => console.error(`   - ${line}`));
-  console.error('   Treat unexpected changes as potential prompt injection. Review the diff, then run `aio ccua:update` from the official package to restore.');
+  console.error('   Treat unexpected changes as potential prompt injection. Review the diff, then run `aio commerce-upgrade:update` from the official package to restore.');
   process.exit(2);
 } catch (error) {
   console.error(`❌ Integrity check failed: ${error.message}`);

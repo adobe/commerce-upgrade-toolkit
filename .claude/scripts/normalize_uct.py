@@ -209,7 +209,7 @@ def _source_file(root, name, policy=None):
 
 def output_artifact(root, name, kind):
     allowed = {f"{prefix}/upgrade-findings.{kind}.json" for prefix in
-               (".claude/context", ".github/context", ".ccua/review")}
+               (".claude/context", ".github/context", ".commerce-upgrade/review")}
     if name not in allowed:
         raise ValueError("output outside designated normalizer artifacts")
     path = contained(root, name, must_exist=False)

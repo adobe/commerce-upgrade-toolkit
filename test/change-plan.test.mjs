@@ -34,11 +34,11 @@ function fixture(run) {
       sources: [{ id: 'BC-reviewed', reference: 'vendor/magento/reference.xml',
         sha256: sha('<reference/>\n') }],
     };
-    json(dir, '.ccua/review/sources.json', ledger);
+    json(dir, '.commerce-upgrade/review/sources.json', ledger);
     const plan = {
       schemaVersion: 1, agent: 'commerce-developer', kind: 'patch', environment: 'local-test',
       fromVersion: '2.4.7', toVersion: '2.4.8', hop: 1, chunk: 3,
-      evidence: '.ccua/review/sources.json',
+      evidence: '.commerce-upgrade/review/sources.json',
       evidenceSha256: sha(JSON.stringify(ledger)), changes: [],
     };
     change(dir, plan);
@@ -60,8 +60,8 @@ print("".join(difflib.unified_diff((v["before"] or "").splitlines(keepends=True)
   assert.equal(diff.status, 0, diff.stderr);
   const entry = {
     path, issue: { kind: 'source', id: 'BC-reviewed' },
-    before: before === null ? null : '.ccua/review/fix.before',
-    after: after === null ? null : '.ccua/review/fix.after',
+    before: before === null ? null : '.commerce-upgrade/review/fix.before',
+    after: after === null ? null : '.commerce-upgrade/review/fix.after',
     beforeSha256: before === null ? null : sha(before),
     afterSha256: after === null ? null : sha(after),
     diffSha256: sha(diff.stdout), sensitive: false,
@@ -73,8 +73,8 @@ print("".join(difflib.unified_diff((v["before"] or "").splitlines(keepends=True)
 
 function run(dir, plan, action = 'review', extra = [], options = {}) {
   const content = JSON.stringify(plan);
-  put(dir, '.ccua/review/plan.json', content);
-  const args = [helper, action, '.ccua/review/plan.json', '--project-root', dir];
+  put(dir, '.commerce-upgrade/review/plan.json', content);
+  const args = [helper, action, '.commerce-upgrade/review/plan.json', '--project-root', dir];
   if (action !== 'review') args.push('--expected-plan-sha256', sha(content));
   const result = spawnSync(python, ['-B', ...args, ...extra], {
     encoding: 'utf8', timeout: 20000, ...options,
@@ -86,7 +86,7 @@ function applied(dir, plan) {
   const item = plan.changes[0];
   if (item.after === null) unlinkSync(join(dir, item.path));
   else put(dir, item.path, readFileSync(join(dir, item.after)));
-  json(dir, '.ccua/review/changed.json', [item.path]);
+  json(dir, '.commerce-upgrade/review/changed.json', [item.path]);
 }
 
 test('ordinary scoped review emits exact escaped diff and cannot apply it or grant consent', () =>
@@ -102,7 +102,7 @@ test('ordinary scoped review emits exact escaped diff and cannot apply it or gra
     assert.match(result.data.changes[0].exactDiff, /-<old\/>\n\+<new\/>/);
     assert.doesNotMatch(result.stdout, /<old|<new/);
     assert.equal(readFileSync(join(dir, target), 'utf8'), '<old/>\n');
-    assert.equal(existsSync(join(dir, '.ccua/audit-log.jsonl')), false);
+    assert.equal(existsSync(join(dir, '.commerce-upgrade/audit-log.jsonl')), false);
   }));
 
 test('QA, DevOps, documentation and orchestrator legitimate scopes remain usable', () =>
@@ -139,7 +139,7 @@ test('conventional Vendor namespaces pass scoped remediation while root vendor s
       change(dir, plan, path);
       assert.equal(run(dir, plan).status, 0);
       applied(dir, plan);
-      const args = ['--changed', '.ccua/review/changed.json'];
+      const args = ['--changed', '.commerce-upgrade/review/changed.json'];
       assert.equal(run(dir, plan, 'verify', args).status, 0);
       assert.equal(run(dir, plan, 'audit', args).status, 0);
     }
@@ -162,7 +162,7 @@ test('required Markdown reports pass document review/verify/audit without granti
           change(dir, plan, `${flavor}/reports/${name}`, '# Before\n', content);
           assert.equal(run(dir, plan).status, 0);
           applied(dir, plan);
-          const args = ['--changed', '.ccua/review/changed.json'];
+          const args = ['--changed', '.commerce-upgrade/review/changed.json'];
           assert.equal(run(dir, plan, 'verify', args).status, 0);
           assert.equal(run(dir, plan, 'audit', args).status, 0);
           assert.equal(readFileSync(join(dir, plan.changes[0].path), 'utf8'), content);
@@ -212,7 +212,7 @@ for name in ["app/etc/env.php", "AUTH.json", ".env.production", "private.key",
     try: m.scope(Path("."), policy, "commerce-developer", "patch", name)
     except ValueError: pass
     else: raise AssertionError(name)
-for name in [".ccua/review/auth.json", ".ccua/review/.env.json"]:
+for name in [".commerce-upgrade/review/auth.json", ".commerce-upgrade/review/.env.json"]:
     try: m.artifact(Path("."), name, policy)
     except ValueError: pass
     else: raise AssertionError(name)
@@ -222,7 +222,7 @@ for name in [".ccua/review/auth.json", ".ccua/review/.env.json"]:
       plan.changes[0].path = path;
       assert.equal(run(dir, plan).status, 1);
     }
-    const log = readFileSync(join(dir, '.ccua/audit-log.jsonl'), 'utf8');
+    const log = readFileSync(join(dir, '.commerce-upgrade/audit-log.jsonl'), 'utf8');
     assert.doesNotMatch(log, /env\.php|auth\.json|private|vendor|old|new/);
   }));
 
@@ -243,8 +243,8 @@ test('traversal, absolute paths, symlink targets/ancestors/artifacts and create 
     change(dir, plan, 'app/code/Example/Module/Linked/new.xml', null, 'new\n');
     assert.equal(run(dir, plan).status, 1);
     change(dir, plan);
-    unlinkSync(join(dir, '.ccua/review/fix.after'));
-    symlinkSync(join(dir, target), join(dir, '.ccua/review/fix.after'));
+    unlinkSync(join(dir, '.commerce-upgrade/review/fix.after'));
+    symlinkSync(join(dir, target), join(dir, '.commerce-upgrade/review/fix.after'));
     assert.equal(run(dir, plan).status, 1);
   }));
 
@@ -267,8 +267,8 @@ test('strict schemas, types, versions and persisted approval claims never widen 
       assert.equal(run(dir, plan).status, 1);
     }
     for (const raw of ['{"agent":"commerce-developer","agent":"orchestrator"}', '{bad', '{"hop":NaN}']) {
-      put(dir, '.ccua/review/plan.json', raw);
-      assert.equal(spawnSync(python, ['-B', helper, 'review', '.ccua/review/plan.json',
+      put(dir, '.commerce-upgrade/review/plan.json', raw);
+      assert.equal(spawnSync(python, ['-B', helper, 'review', '.commerce-upgrade/review/plan.json',
         '--project-root', dir]).status, 1);
     }
   }));
@@ -279,9 +279,9 @@ test('plan, fixture, evidence, source and target hash drift rejects', () =>
     put(dir, target, 'changed externally\n');
     assert.equal(run(dir, plan).status, 1);
     put(dir, target, baseline);
-    put(dir, '.ccua/review/fix.after', 'changed proposed bytes\n');
+    put(dir, '.commerce-upgrade/review/fix.after', 'changed proposed bytes\n');
     assert.equal(run(dir, plan).status, 1);
-    put(dir, '.ccua/review/fix.after', '<new/>\n');
+    put(dir, '.commerce-upgrade/review/fix.after', '<new/>\n');
     plan.changes[0].diffSha256 = '0'.repeat(64);
     assert.equal(run(dir, plan).status, 1);
     change(dir, plan);
@@ -289,11 +289,11 @@ test('plan, fixture, evidence, source and target hash drift rejects', () =>
     assert.equal(run(dir, plan).status, 1);
     put(dir, 'vendor/magento/reference.xml', '<reference/>\n');
     applied(dir, plan);
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json',
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json',
       '--expected-plan-sha256', '0'.repeat(64)]).status, 1);
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json']).status, 0);
-    put(dir, '.ccua/review/sources.json', '{}');
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json']).status, 1);
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json']).status, 0);
+    put(dir, '.commerce-upgrade/review/sources.json', '{}');
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json']).status, 1);
   }));
 
 test('verify exact changed-file inventory includes create/delete and rejects extra/missing files', () =>
@@ -302,14 +302,14 @@ test('verify exact changed-file inventory includes create/delete and rejects ext
       change(dir, plan, 'app/code/Example/Module/Model/New.xml', before, after);
       assert.equal(run(dir, plan).status, 0);
       applied(dir, plan);
-      assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json']).status, 0);
+      assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json']).status, 0);
     }
     change(dir, plan);
     applied(dir, plan);
     for (const inventory of [[], [target, target], [target, 'app/etc/env.php'],
       [target, 'app/code/Example/Module/Model/Extra.xml']]) {
-      json(dir, '.ccua/review/changed.json', inventory);
-      assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json']).status, 1);
+      json(dir, '.commerce-upgrade/review/changed.json', inventory);
+      assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json']).status, 1);
     }
     assert.equal(run(dir, plan, 'verify').status, 1);
   }));
@@ -351,20 +351,20 @@ test('platform effects cannot become direct developer or orchestrator patch perm
 test('hash-only attributed audit cannot record approval or source and audit failures block', () =>
   fixture((dir, plan) => {
     applied(dir, plan);
-    const result = run(dir, plan, 'audit', ['--changed', '.ccua/review/changed.json']);
+    const result = run(dir, plan, 'audit', ['--changed', '.commerce-upgrade/review/changed.json']);
     assert.equal(result.status, 0, result.stderr);
-    const raw = readFileSync(join(dir, '.ccua/audit-log.jsonl'), 'utf8');
+    const raw = readFileSync(join(dir, '.commerce-upgrade/audit-log.jsonl'), 'utf8');
     const entry = JSON.parse(raw.trim());
     assert.equal(entry.claimedAgent, 'commerce-developer');
     assert.equal(entry.hop, 1);
     assert.equal(entry.files[0].issue.id, 'BC-reviewed');
     assert.equal(entry.files[0].afterSha256, sha('<new/>\n'));
     assert.doesNotMatch(raw + result.stdout, /exactDiff|<new|<old|approved|consent.*true/);
-    unlinkSync(join(dir, '.ccua/audit-log.jsonl'));
-    symlinkSync(join(dir, target), join(dir, '.ccua/audit-log.jsonl'));
-    assert.equal(run(dir, plan, 'audit', ['--changed', '.ccua/review/changed.json']).status, 1);
+    unlinkSync(join(dir, '.commerce-upgrade/audit-log.jsonl'));
+    symlinkSync(join(dir, target), join(dir, '.commerce-upgrade/audit-log.jsonl'));
+    assert.equal(run(dir, plan, 'audit', ['--changed', '.commerce-upgrade/review/changed.json']).status, 1);
     assert.equal(readFileSync(join(dir, target), 'utf8'), '<new/>\n');
-    assert.equal(readdirSync(join(dir, '.ccua')).includes('audit-log.jsonl'), true);
+    assert.equal(readdirSync(join(dir, '.commerce-upgrade')).includes('audit-log.jsonl'), true);
   }));
 
 test('both audit helpers refuse external hardlinks on normal and rejected-input paths', () => {
@@ -374,18 +374,18 @@ test('both audit helpers refuse external hardlinks on normal and rejected-input 
       applied(dir, plan);
       if (rejected) plan.agent = 'commerce-upgrade-analyst';
       const content = JSON.stringify(plan);
-      put(dir, '.ccua/review/plan.json', content);
+      put(dir, '.commerce-upgrade/review/plan.json', content);
       const outside = join(dir, 'outside-audit.txt');
       writeFileSync(outside, 'non-secret outside fixture\n');
-      linkSync(outside, join(dir, '.ccua/audit-log.jsonl'));
+      linkSync(outside, join(dir, '.commerce-upgrade/audit-log.jsonl'));
       const result = spawnSync(python, ['-B', join(root, prefix, 'scripts/review_change_plan.py'),
-        'audit', '.ccua/review/plan.json', '--project-root', dir,
-        '--expected-plan-sha256', sha(content), '--changed', '.ccua/review/changed.json'],
+        'audit', '.commerce-upgrade/review/plan.json', '--project-root', dir,
+        '--expected-plan-sha256', sha(content), '--changed', '.commerce-upgrade/review/changed.json'],
         { encoding: 'utf8', timeout: 10000 });
       assert.equal(result.status, 1);
       assert.match(result.stderr, /Audit failure; completion blocked/);
       assert.equal(readFileSync(outside, 'utf8'), 'non-secret outside fixture\n');
-      assert.equal(readFileSync(join(dir, '.ccua/audit-log.jsonl'), 'utf8'), 'non-secret outside fixture\n');
+      assert.equal(readFileSync(join(dir, '.commerce-upgrade/audit-log.jsonl'), 'utf8'), 'non-secret outside fixture\n');
     });
   }
 });
@@ -396,16 +396,16 @@ test('audit FIFO refusal is nonblocking with and without an active reader',
       for (const reader of [false, true]) fixture((dir, plan) => {
         applied(dir, plan);
         const content = JSON.stringify(plan);
-        put(dir, '.ccua/review/plan.json', content);
-        const path = join(dir, '.ccua/audit-log.jsonl');
+        put(dir, '.commerce-upgrade/review/plan.json', content);
+        const path = join(dir, '.commerce-upgrade/audit-log.jsonl');
         const created = spawnSync(python, ['-c', 'import os,sys; os.mkfifo(sys.argv[1])', path],
           { encoding: 'utf8', timeout: 10000 });
         assert.equal(created.status, 0, created.stderr);
         const descriptor = reader ? openSync(path, constants.O_RDONLY | constants.O_NONBLOCK) : null;
         try {
           const result = spawnSync(python, ['-B', join(root, prefix, 'scripts/review_change_plan.py'),
-            'audit', '.ccua/review/plan.json', '--project-root', dir,
-            '--expected-plan-sha256', sha(content), '--changed', '.ccua/review/changed.json'],
+            'audit', '.commerce-upgrade/review/plan.json', '--project-root', dir,
+            '--expected-plan-sha256', sha(content), '--changed', '.commerce-upgrade/review/changed.json'],
             { encoding: 'utf8', timeout: 10000 });
           assert.equal(result.status, 1);
           assert.equal(result.error, undefined);
@@ -427,12 +427,12 @@ test('normalized accepted IDs are tied, quarantine/type/diagnostic drift and for
         symbol: 'Magento\\Catalog\\Model\\Product', severity: 'warning' }],
       counts: { accepted: 1, quarantined: 0, total: 1 },
     };
-    const ledger = JSON.parse(readFileSync(join(dir, '.ccua/review/sources.json')));
+    const ledger = JSON.parse(readFileSync(join(dir, '.commerce-upgrade/review/sources.json')));
     function update() {
-      json(dir, '.ccua/review/normalized.json', normalized);
-      ledger.normalized = '.ccua/review/normalized.json';
+      json(dir, '.commerce-upgrade/review/normalized.json', normalized);
+      ledger.normalized = '.commerce-upgrade/review/normalized.json';
       ledger.normalizedSha256 = sha(JSON.stringify(normalized));
-      json(dir, '.ccua/review/sources.json', ledger);
+      json(dir, '.commerce-upgrade/review/sources.json', ledger);
       plan.evidenceSha256 = sha(JSON.stringify(ledger));
     }
     plan.changes[0].issue = { kind: 'uct', id: 1 };
@@ -525,7 +525,7 @@ test('both PHP inspectors flag loading tokens without executing them and preserv
 
 test('new PHP loading constructs block review and verification before submitted source executes',
   { skip: !php }, () => fixture((dir, plan) => {
-    put(dir, '.ccua/review/sniffs.txt', ' Magento2.Security.SyntheticFixture\n');
+    put(dir, '.commerce-upgrade/review/sniffs.txt', ' Magento2.Security.SyntheticFixture\n');
     for (const keyword of ['include', 'include_once', 'require', 'require_once']) {
       const path = 'app/code/Example/Module/Model/Fix.php';
       change(dir, plan, path, '<?php return 1;\n', `<?php ${keyword} "not-executed.php";\n`);
@@ -535,8 +535,8 @@ test('new PHP loading constructs block review and verification before submitted 
       assert.equal(preview.data.changes[0].phpInspection.introduced[0].kind, 'include-or-require-review');
       assert.equal(readFileSync(join(dir, path), 'utf8'), '<?php return 1;\n');
       applied(dir, plan);
-      const verified = run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json',
-        '--sniffs', '.ccua/review/sniffs.txt']);
+      const verified = run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json',
+        '--sniffs', '.commerce-upgrade/review/sniffs.txt']);
       assert.equal(verified.status, 2);
       assert.equal(verified.data.changes[0].requiredLiveReview, 'developer-and-security-before-write');
     }
@@ -572,16 +572,16 @@ test('changed PHP blocks before execution on risky additions, missing tokenizer 
     change(dir, plan, path, '<?php return 1;\n', '<?php return 2;\n');
     assert.equal(run(dir, plan).status, 0);
     applied(dir, plan);
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json']).status, 2);
-    put(dir, '.ccua/review/sniffs.txt', ' Magento2.PHP.Synthetic\n');
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json',
-      '--sniffs', '.ccua/review/sniffs.txt']).status, 2);
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json']).status, 2);
+    put(dir, '.commerce-upgrade/review/sniffs.txt', ' Magento2.PHP.Synthetic\n');
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json',
+      '--sniffs', '.commerce-upgrade/review/sniffs.txt']).status, 2);
     // Synthetic listing tests discovery logic only; not a claimed installed sniff or PHPCS run.
-    put(dir, '.ccua/review/sniffs.txt', ' Magento2.Security.SyntheticFixture\n');
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json',
-      '--sniffs', '.ccua/review/sniffs.txt']).status, 0);
-    assert.equal(run(dir, plan, 'verify', ['--changed', '.ccua/review/changed.json',
-      '--sniffs', '.ccua/review/sniffs.txt'], { env: { ...process.env, PATH: '' } }).status, 1);
+    put(dir, '.commerce-upgrade/review/sniffs.txt', ' Magento2.Security.SyntheticFixture\n');
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json',
+      '--sniffs', '.commerce-upgrade/review/sniffs.txt']).status, 0);
+    assert.equal(run(dir, plan, 'verify', ['--changed', '.commerce-upgrade/review/changed.json',
+      '--sniffs', '.commerce-upgrade/review/sniffs.txt'], { env: { ...process.env, PATH: '' } }).status, 1);
     change(dir, plan, path, '<?php return 1;\n', '<?php system("never executed");\n');
     const risk = run(dir, plan);
     assert.equal(risk.status, 2);

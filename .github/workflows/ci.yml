@@ -74,7 +74,7 @@ jobs:
 
       - name: Run tests
         env:
-          CCUA_REQUIRE_SEMGREP: '1'
+          COMMERCE_UPGRADE_REQUIRE_SEMGREP: '1'
         run: npm test
 
       - name: Audit dependencies

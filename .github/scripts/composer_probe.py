@@ -6,7 +6,7 @@
 """Run one read-only Composer metadata query inside the approved dev container.
 
 Two further ops, `resolve` and `fetch`, work only in the scratch directory
-`.ccua/tools/resolve` and never touch the project's composer.json, composer.lock or vendor/:
+`.commerce-upgrade/tools/resolve` and never touch the project's composer.json, composer.lock or vendor/:
 `resolve` writes a generated composer.json (target Commerce product, the project's third-party
 requirements and `config.platform.php` set to the target PHP) and runs a lock-only
 `composer update --no-install`; `fetch` runs `composer archive` for one resolved package and
@@ -56,7 +56,7 @@ FAILURES = (
 )
 
 
-SCRATCH = ".ccua/tools/resolve"
+SCRATCH = ".commerce-upgrade/tools/resolve"
 EDITIONS = {"community": "magento/product-community-edition", "enterprise": "magento/product-enterprise-edition"}
 PHP_VERSION = re.compile(r"^[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?$")
 CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|framework|ece-tools|"
@@ -228,7 +228,7 @@ def safe_repositories(manifest, exclude=frozenset()):
 
 def scratch_dir(root, create=True):
     path = os.path.join(root, *SCRATCH.split("/"))
-    parent = os.path.join(root, ".ccua")
+    parent = os.path.join(root, ".commerce-upgrade")
     if os.path.islink(parent) or os.path.islink(os.path.join(parent, "tools")) or os.path.islink(path):
         raise ValueError("scratch path must not be a symlink")
     if create:
@@ -243,7 +243,7 @@ def write_scratch_manifest(root, manifest, requirements, edition, target_version
     repos, skipped = safe_repositories(manifest, exclude)
     stability = manifest.get("minimum-stability")
     document = {
-        "name": "ccua/resolve", "description": "Throwaway target-version resolution", "type": "project",
+        "name": "commerce-upgrade/resolve", "description": "Throwaway target-version resolution", "type": "project",
         "require": dict(requirements, **{EDITIONS[edition]: target_version}),
         "repositories": repos,
         "config": {"platform": {"php": target_php}, "allow-plugins": False, "sort-packages": True},

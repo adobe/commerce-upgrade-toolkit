@@ -126,7 +126,7 @@ never touches credential material, not that the container has none:
 - The one narrow exception is the target-release resolution in `upgrade-assessment` §3.5:
   `composer_probe.py --op resolve|fetch` runs a lock-only `composer update --no-install` and
   `composer archive` inside the verified container, but only against the generated
-  composer.json in the scratch directory `.ccua/tools/resolve` (never the project's
+  composer.json in the scratch directory `.commerce-upgrade/tools/resolve` (never the project's
   composer.json/composer.lock/vendor), with `--no-plugins --no-scripts`, credential-free
   `composer` repositories only, and extraction that rejects non-plain members. It is outside
   routine scope: print the exact command, cwd, container and effects and obtain separate
@@ -194,7 +194,7 @@ precondition check that a live human approval decision still has to follow.
 | QA | `app/code/*/*/Test/`, `dev/tests/` PHP/XML/JSON tests only | Yes, same conditions as Developer |
 | DevOps | Listed cloud manifests and CI pipeline YAML only | Yes, same conditions as Developer |
 | Documentation engineer | Report HTML/Markdown and context/docs Markdown DOCUMENTS ONLY | No — document-only; git evidence is supplied by the human, not read by the agent |
-| Orchestrator | Listed context/state/cache/report and `.ccua/review/` evidence artifacts; separately reviewed, not an application-code bypass | Yes, authorized routines; package command-effects require separate exact-action approval |
+| Orchestrator | Listed context/state/cache/report and `.commerce-upgrade/review/` evidence artifacts; separately reviewed, not an application-code bypass | Yes, authorized routines; package command-effects require separate exact-action approval |
 
 Reviewed migration script proposals may appear as fenced text in a Markdown report. No agent
 may persist a standalone executable migration script; the human reviews, creates and executes
@@ -266,7 +266,7 @@ HTML only; it does not delegate application fixes or relax execution/sensitive-a
    freshly normalized finding ID or a separately human-reviewed documented breaking-change
    source ID, with version pair, reference/hash, successor mapping where applicable, exact
    files, before/after/diff hashes and environment. Keep quarantine blockers visible.
-2. The approved orchestrator prepares **non-secret** `.ccua/review/` plan/evidence/fixtures
+2. The approved orchestrator prepares **non-secret** `.commerce-upgrade/review/` plan/evidence/fixtures
    under approved artifact scope, and runs `review_change_plan.py review` within the
    authorized routine scope BEFORE any proposed target patch. It outputs escaped
    exact diffs and scope/restricted/static evidence, never consent. See the schema/examples
@@ -307,7 +307,7 @@ HTML only; it does not delegate application fixes or relax execution/sensitive-a
    are blocking validation gaps unless the live developer/security review records a specific
    disposition; never mark the missing/flagged check "passed". Do not download scanner deps.
 8. After each approved applied finding, run `audit --changed --sniffs` under approval.
-   `.ccua/audit-log.jsonl` stores claimed attribution, version/environment/hop/chunk, paths/
+   `.commerce-upgrade/audit-log.jsonl` stores claimed attribution, version/environment/hop/chunk, paths/
    issue links and hashes, NEVER source or diffs. Rejections record only action/plan hash.
    Audit failure blocks finding/chunk completion; no silent fallback or automatic rollback.
    Inspect all verification/validation outcomes before completion writes within the approved metadata scope.

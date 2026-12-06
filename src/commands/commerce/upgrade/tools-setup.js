@@ -19,7 +19,7 @@ const { spawn } = require('node:child_process')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { promptForAgent } = require('../../ccua/agent/select')
+const { promptForAgent } = require('../../commerce-upgrade/agent/select')
 
 const TOOLKIT_PACKAGE = '@adobe/commerce-upgrade-toolkit'
 const AGENTS = {
@@ -99,7 +99,7 @@ class ToolsSetupCommand extends Command {
       }
 
       const agentDir = agent === 'github-copilot' ? '.github' : '.claude'
-      const marker = path.join(projectRoot, agentDir, 'context', '.ccua-version')
+      const marker = path.join(projectRoot, agentDir, 'context', '.commerce-upgrade-version')
       let installed = false
       try {
         await lstat(marker)

@@ -18,7 +18,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 
 export const MANIFEST_SCHEMA = 1;
-export const MANIFEST_BASENAME = '.ccua-manifest.json';
+export const MANIFEST_BASENAME = '.commerce-upgrade-manifest.json';
 
 // Toolkit-managed trees (synced from the package on setup/update). `context` is
 // split: only toolkit templates are hashed; project-owned files are ignored.
@@ -38,7 +38,8 @@ const MANAGED = {
 };
 
 const CONTEXT_IGNORED = new Set([
-  '.ccua-version', 'upgrade-state.md', 'upgrade-mcp-cache.json', '.ccua-last-notified', MANIFEST_BASENAME,
+  '.commerce-upgrade-version', 'upgrade-state.md', 'upgrade-mcp-cache.json',
+  '.commerce-upgrade-last-notified', MANIFEST_BASENAME,
 ]);
 
 export const manifestRelpath = (agent) => `${MANAGED[agent].base}/context/${MANIFEST_BASENAME}`;
