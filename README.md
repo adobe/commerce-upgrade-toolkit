@@ -196,7 +196,7 @@ blockers; a roadmap or incomplete report never authorizes remediation.
 
 PHP compatibility uses PHPStan configured for the target PHP version, independently of
 UCT's Commerce findings. Missing PHPStan may be installed only in the explicitly approved
-isolated `.commerce-upgrade/tools/phpstan/` directory; project Composer files are unchanged.
+isolated `var/commerce-upgrade/tools/phpstan/` directory; project Composer files are unchanged.
 Magento2 PHPCS remains a remediation coding-standard/security gate, not the PHP
 compatibility scanner.
 

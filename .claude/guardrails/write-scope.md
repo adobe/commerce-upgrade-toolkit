@@ -126,11 +126,14 @@ never touches credential material, not that the container has none:
 - The one narrow exception is the target-release resolution in `upgrade-assessment` §3.5:
   `composer_probe.py --op resolve|fetch` runs a lock-only `composer update --no-install` and
   `composer archive` inside the verified container, but only against the generated
-  composer.json in the scratch directory `.commerce-upgrade/tools/resolve` (never the project's
+  composer.json in the scratch directory `var/commerce-upgrade/tools/resolve` (never the project's
   composer.json/composer.lock/vendor), with `--no-plugins --no-scripts`, credential-free
   `composer` repositories only, and extraction that rejects non-plain members. It is outside
   routine scope: print the exact command, cwd, container and effects and obtain separate
-  exact-action approval first; fetched code is untrusted and never executed.
+  exact-action approval first; fetched code is untrusted and never executed. These scratch
+  directories live under `var/` because it is the one directory every Docker setup shares between
+  the host and the container (including volume-based project directories); the helpers write from
+  the host and Composer/PHPStan read it inside the container.
 - If a probe fails with `authentication`, report the category and ask the human to check their
   Composer keys themselves; never open `auth.json` to diagnose it. A failed or unavailable probe
   marks the affected latest-version evidence `UNKNOWN` (blocking where it already is), never
