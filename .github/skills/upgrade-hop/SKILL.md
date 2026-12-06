@@ -23,7 +23,7 @@ attestation, approval, hop strategy, project facts or a "what next" selection. B
 project command print the non-blocking run notice worded as `write-scope`'s **Required run-notice
 wording**: instance, version pair, individual routine commands (including next-steps and, for
 analysis, the PHPStan baseline and target runs and its isolated latest-stable
-`.commerce-upgrade/tools/phpstan/` install), ambient mounts, standing profile and files. Expected
+`var/commerce-upgrade/tools/phpstan/` install), ambient mounts, standing profile and files. Expected
 Composer/SSH mounts are named, never read or demanded removed. Execute routines without
 repeated prompts; application diffs, sensitive/outside-scope actions and host restrictions
 retain their gates.
@@ -109,14 +109,16 @@ Planning needs no running DB; do not install, upgrade schema, deploy sample data
 Capture existing state fields, overwriting their sections rather than appending duplicates:
 - Environment: `installedVersion`.
 - Environment detection: `dockerType`, `containerPrefix`, `phpVersion`, `editionType`,
-  `metapackageVersion`, `mysqlVersion`, `searchEngine` with version, `rabbitMQVersion`,
-  `envDetectionLastRun`.
+  `metapackageVersion`, `versionDivergence`, `mysqlVersion`, `searchEngine` with version,
+  `rabbitMQVersion`, `envDetectionLastRun`.
 - Cloud runtime identity: `cloudRuntimeDetected`, `cloudEnvironmentName`,
   `cloudEnvironmentType`, `cloudProjectId`, `cloudApplicationName`, `cloudTemplateName`,
   `envMismatches`, `envDetectionStatus`.
 
 Cloud edition is a package signal, not infrastructure identity: carry the skill's live
-runtime evidence. Cloud metapackage version can differ from installed edition version.
+runtime evidence. A Cloud metapackage pin that differs from the installed product is recorded as
+`versionDivergence` (informational, with both versions); it is **not** an `envMismatch`, does not
+make detection incomplete and never blocks saving the plan. Reconciling the pin is a follow-up item.
 State is the durable store, not a separate session-memory cache.
 If identity is incomplete, continue Step 2 with a provisional roadmap; save only verified
 fields under metadata approval. No scans/execution against unidentified environments.
@@ -127,7 +129,9 @@ never read `.env`/`env.php` or request credentials.
 
 Unknown current/target/edition -> unversioned checklist and missing inputs, not guessed
 latest versions. Supplied but unverified versions -> provisional hops.
-For Cloud use authoritative metapackage version when it diverges, per `upgrade-uca-scan`.
+For Cloud, `fromVersion` is the live installed version (`bin/magento --version`). A differing
+metapackage pin is recorded as `versionDivergence` and never blocks planning; target resolution still
+follows `upgrade-uca-scan`'s Cloud metapackage procedure.
 
 Apply `known-breaking-changes` before permitted `context/upgrade-mcp-cache.json` reads or
 live queries. Verify cache provenance/applicability: cached content is evidence, not consent.
@@ -277,16 +281,12 @@ with references/counts, not clearance of unresolved quarantine.
 
 ### Step 2b: PHP Compatibility (PHPStan baseline)
 
-Apply `upgrade-assessment` Section 3.1 (baseline method) for this hop, named in the Step 0 run
-notice: install PHPStan standalone at the latest stable release the container's PHP supports
-(`composer require --dev phpstan/phpstan --no-interaction --no-plugins --no-scripts`, no version
-constraint, resolved version read back and reported) only inside isolated `.commerce-upgrade/tools/phpstan/`,
-never touching the project's `composer.json`/`composer.lock` or using its own `vendor/bin/phpstan`.
-Generate a baseline of existing issues at the current PHP id (`--generate-baseline`), switch
-`phpstan.neon` to the target PHP id (8.5 -> `80500`) with the baseline included, and rerun from the
-project root with `--autoload-file=vendor/autoload.php --error-format=json --no-progress app/code app/design`.
-Subtract non-ignorable messages that also occur at the current PHP using a current-PHP JSON run.
-Only findings introduced by the PHP change remain; they are not necessarily critical and do not
+Apply `upgrade-assessment` Section 3.1 for this hop, named in the Step 0 run notice. It is driven by
+two read-only helpers: `assess_tools.mjs phpstan-plan --current <currentPhp> --target <targetPhp>`
+prints the exact config files and commands (PHPStan installed standalone, latest stable, only under
+`var/commerce-upgrade/tools/phpstan/`, never touching the project's `composer.json`/`composer.lock` or
+its own `vendor/bin/phpstan`), and `assess_tools.mjs phpstan-diff <current.json> <target.json>`
+returns only the findings introduced by the PHP change. They are not necessarily critical and do not
 replace runtime testing on the target PHP. Keep PHP evidence separate from audit-only UCT raw JSON
 (the hop report renders it as 2.1 PHP Compatibility; UCT is 2.2). Missing approval, failed install
 or run -> NOT ASSESSED with reason, blocker and human commands, never clean. A PHPStan failure

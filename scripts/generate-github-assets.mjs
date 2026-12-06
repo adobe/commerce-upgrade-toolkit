@@ -354,6 +354,9 @@ async function generateCopilotInstructions () {
   if (!await fs.pathExists(srcFile)) return
   let raw = await fs.readFile(srcFile, 'utf8')
   raw = portClaudePaths(raw)
+  // The Superpowers plugin (and its `claude plugins install` command) exists only for Claude Code,
+  // so Copilot users must not be told to install it.
+  raw = raw.replace(/\n---\n\n## Superpowers Skills\b[\s\S]*?(?=\n---\n\n## )/, '')
   raw = raw.replace(
     /Adobe Commerce Upgrade Toolkit — Claude Code Instructions/,
     'Adobe Commerce Upgrade Toolkit — GitHub Copilot Instructions'

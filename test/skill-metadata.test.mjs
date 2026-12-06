@@ -44,15 +44,61 @@ test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning'
     for (const file of files) assert.doesNotMatch(read(file), retired, file);
     const assessment = read(prefix === '.claude' ? '.claude/commands/upgrade-assessment.md'
       : '.github/skills/upgrade-assessment/SKILL.md');
-    assert.match(assessment, /phpstan analyse/);
+    assert.match(assessment, /phpstan-plan --current/);
     assert.match(assessment, /phpVersion/);
-    assert.match(assessment, /level: 6/);
     assert.match(assessment, /never written into the audit-only raw UCT capture\s+file/);
     assert.match(read(prefix === '.claude' ? '.claude/skills/phpcs-magento2.md'
       : '.github/skills/phpcs-magento2/SKILL.md'), /--standard=Magento2/,
     'Magento coding-standard validation remains available');
   }
 });
+
+test('Claude-only guidance is not copied into the Copilot instructions', () => {
+  const claude = read('CLAUDE.md')
+  const copilot = read('.github/copilot-instructions.md')
+  assert.match(claude, /## Superpowers Skills/, 'Claude Code keeps its plugin guidance')
+  assert.doesNotMatch(copilot, /superpowers|claude plugins install/i)
+  assert.match(copilot, /\n---\n\n## Output Policy\n/, 'the following section and its separator survive the removal')
+  assert.match(copilot, /GitHub Copilot Instructions/)
+})
+
+test('a Cloud metapackage pin that differs from the installed product is informational and never blocks planning', () => {
+  for (const prefix of ['.claude', '.github']) {
+    const skill = (name) => read(prefix === '.claude' ? `${prefix}/skills/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const command = (name) => read(prefix === '.claude' ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const detection = skill('environment-detection')
+    assert.match(detection, /not an environment\s+mismatch/)
+    assert.match(detection, /never goes in `envMismatches` and never makes `status` incomplete/)
+    assert.match(detection, /versionDivergence: none \| "metapackage \{X\} vs installed \{Y\}"/)
+    const hop = command('upgrade-hop')
+    assert.match(hop, /`versionDivergence` \(informational, with both versions\)/)
+    assert.match(hop, /fromVersion` is the live installed version/)
+    assert.doesNotMatch(hop, /authoritative metapackage version/)
+    assert.match(command('upgrade-deploy-prep'), /not an identity\s+mismatch: list it as an ADVISORY item/)
+    assert.match(read(`${prefix}/context/upgrade-state.md`), /^versionDivergence: ~$/m)
+  }
+})
+
+test('workflows use the helpers added for container-volume setups instead of ad-hoc commands', () => {
+  for (const prefix of ['.claude', '.github']) {
+    const command = (name) => read(prefix === '.claude' ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const skill = (name) => read(prefix === '.claude' ? `${prefix}/skills/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const guardrail = read(prefix === '.claude' ? `${prefix}/guardrails/websearch-scope.md` : `${prefix}/instructions/websearch-scope.instructions.md`)
+    const assessment = command('upgrade-assessment')
+    for (const text of [assessment, command('upgrade-hop')]) {
+      assert.match(text, /phpstan-plan --current <currentPhp> --target <targetPhp>/)
+      assert.match(text, /phpstan-diff <current\.json> <target\.json>/)
+    }
+    assert.match(assessment, /var\/commerce-upgrade\/tools\/phpstan\//)
+    assert.doesNotMatch(assessment, /--generate-baseline=var\/commerce-upgrade/, 'the baseline command now comes from phpstan-plan')
+    assert.match(assessment, /takes the same `require`\/`conflict`\/description\/abandoned metadata from the package's\s+`composer\.lock` entry/)
+    assert.match(guardrail, /`--find REGEX`/)
+    const uct = skill('uct-install')
+    assert.match(uct, /--from-container <php container>/)
+    assert.match(uct, /Capture validation fails \(empty or changed host file\)/)
+    assert.match(uct, /never pulls one/)
+  }
+})
 
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
   for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment']) {

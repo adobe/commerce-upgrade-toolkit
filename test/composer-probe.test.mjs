@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -176,7 +176,7 @@ test('resolve writes only a scratch manifest with the target product and platfor
     [['vendor/ext', 'RESOLVED', '2.0.0'], ['vendor/other', 'RESOLVED', '2.0.0']]);
   assert.equal(output.data.skippedRepositories, 2, 'vcs and credential-bearing repositories are not copied');
   const { argv, manifest } = calls[0];
-  assert.deepEqual(argv.slice(0, 3), ['composer', 'update', '--working-dir=.commerce-upgrade/tools/resolve']);
+  assert.deepEqual(argv.slice(0, 3), ['composer', 'update', '--working-dir=var/commerce-upgrade/tools/resolve']);
   for (const flag of ['--no-install', '--no-plugins', '--no-scripts', '--no-interaction']) assert.ok(argv.includes(flag), flag);
   assert.equal(manifest.config.platform.php, '8.5.0');
   assert.equal(manifest.require['magento/product-community-edition'], '2.4.9');
@@ -225,6 +225,24 @@ test('resolve rejects unvalidated targets before launching', () => {
   }
 });
 
+test('resolve scratch lives under var/ and refuses a symlinked var directory', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'composer-scratch-'));
+  const outside = mkdtempSync(join(tmpdir(), 'composer-outside-'));
+  try {
+    writeFileSync(join(dir, 'fake.cjs'), resolveFake);
+    writeFileSync(join(dir, 'mode.txt'), 'ok');
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { 'vendor/ext': '^1.0' } }));
+    symlinkSync(outside, join(dir, 'var'));
+    const result = spawnSync('python3', ['-B', join(root, '.claude/scripts/composer_probe.py'), '--project-root', dir,
+      ...RESOLVE, '--', process.execPath, join(dir, 'fake.cjs')], { encoding: 'utf8', timeout: 30000 });
+    assert.notEqual(result.status, 0, 'a symlinked var/ must fail closed');
+    assert.deepEqual(readdirSync(outside), [], 'nothing is written through the symlink');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
 test('fetch archives one package and extracts plain files into the scratch source tree', () => {
   const dir = mkdtempSync(join(tmpdir(), 'composer-fetch-'));
   try {
@@ -236,8 +254,8 @@ test('fetch archives one package and extracts plain files into the scratch sourc
     assert.equal(spawnSync('python3', [...base, ...RESOLVE, ...tail], { encoding: 'utf8' }).status, 0);
     const fetched = spawnSync('python3', [...base, '--op', 'fetch', '--package', 'vendor/ext', '--version', '2.0.0', ...tail], { encoding: 'utf8' });
     assert.equal(fetched.status, 0, fetched.stdout + fetched.stderr);
-    assert.equal(JSON.parse(fetched.stdout).data.path, '.commerce-upgrade/tools/resolve/src/vendor/ext');
-    assert.equal(readFileSync(join(dir, '.commerce-upgrade/tools/resolve/src/vendor/ext/Model/A.php'), 'utf8'), '<?php');
+    assert.equal(JSON.parse(fetched.stdout).data.path, 'var/commerce-upgrade/tools/resolve/src/vendor/ext');
+    assert.equal(readFileSync(join(dir, 'var/commerce-upgrade/tools/resolve/src/vendor/ext/Model/A.php'), 'utf8'), '<?php');
     writeFileSync(join(dir, 'mode.txt'), 'evil');
     const evil = spawnSync('python3', [...base, '--op', 'fetch', '--package', 'vendor/ext', '--version', '2.0.1', ...tail], { encoding: 'utf8' });
     assert.equal(evil.status, 1);

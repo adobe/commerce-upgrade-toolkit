@@ -212,22 +212,6 @@ session commits approved per-finding changes. Deploy checks are self-contained i
 
 ---
 
-## Superpowers Skills
-
-Apply the matching superpowers skill **before** any of these operation types.
-If the superpowers plugin is not installed, tell the user:
-> "Run `claude plugins install superpowers` to enable skill-guided workflows."
-
-| Operation type | Skill to invoke |
-|---|---|
-| Writing an implementation plan or technical roadmap | `superpowers:writing-plans` |
-| Executing a multi-task plan | `superpowers:subagent-driven-development` |
-| Code or architecture review | `superpowers:requesting-code-review` |
-| Dispatching parallel sub-agents | `superpowers:dispatching-parallel-agents` |
-| Finalizing and merging a feature branch | `superpowers:finishing-a-development-branch` |
-
----
-
 ## Output Policy
 
 After every slash command completes its final step, always ask:
