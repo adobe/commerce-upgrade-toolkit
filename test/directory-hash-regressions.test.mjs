@@ -24,7 +24,7 @@ spec = importlib.util.spec_from_file_location("fixture_normalizer",
     pathlib.Path(prefix) / "scripts/normalize_uct.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-with tempfile.TemporaryDirectory(prefix="ccua-directory-race-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-directory-race-") as fixture:
     root = pathlib.Path(fixture)
     parent = root / "context"
     parent.mkdir()
@@ -85,7 +85,7 @@ normalized = encode({"normalizerVersion": 1, "targetVersion": "2.4.8",
     "accepted": [], "quarantine": [], "counts": {"accepted": 0, "quarantined": 0, "total": 0},
     "blocked": False, "rawSha256": "0" * 64})
 ledger = encode({"schemaVersion": 1, "fromVersion": "2.4.7", "toVersion": "2.4.8",
-    "normalized": ".ccua/review/normalized.json",
+    "normalized": ".commerce-upgrade/review/normalized.json",
     "normalizedSha256": hashlib.sha256(normalized).hexdigest(), "sources": []})
 counts = {}
 def memory_read(path):
@@ -97,9 +97,9 @@ def memory_read(path):
             "write-policy.json": encode(policy_fixture)}[name]
 module.read_bytes = memory_read
 module.artifact = lambda root, name, policy, exists=True: root / name
-with tempfile.TemporaryDirectory(prefix="ccua-hash-binding-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-hash-binding-") as fixture:
     root = pathlib.Path(fixture)
-    plan = {"evidence": ".ccua/review/evidence.json",
+    plan = {"evidence": ".commerce-upgrade/review/evidence.json",
         "evidenceSha256": hashlib.sha256(ledger).hexdigest(),
         "fromVersion": "2.4.7", "toVersion": "2.4.8"}
     assert module.evidence(root, plan, {"denied": []}) == (set(), set())
@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix="ccua-hash-binding-") as fixture:
         result = original_parse(raw)
         return Plan(result) if result == {"marker": "reviewed"} else result
     module.parse_json = parse
-    sys.argv = ["review_change_plan.py", "review", ".ccua/review/plan.json",
+    sys.argv = ["review_change_plan.py", "review", ".commerce-upgrade/review/plan.json",
         "--project-root", str(root)]
     with contextlib.redirect_stdout(io.StringIO()) as output:
         assert module.main() == 0
@@ -130,14 +130,14 @@ with tempfile.TemporaryDirectory(prefix="ccua-hash-binding-") as fixture:
     assert emitted["planSha256"] == hashlib.sha256(encode({"marker": "reviewed"})).hexdigest()
     assert emitted["policySha256"] == hashlib.sha256(encode(policy_fixture)).hexdigest()
     assert counts == {"plan.json": 1, "write-policy.json": 1}
-    directory = root / ".ccua/review"
+    directory = root / ".commerce-upgrade/review"
     directory.mkdir(parents=True)
     allowed = directory / "allowed.json"
     allowed.write_bytes(b"{}")
     fixed_policy = {"denied": [r".*/auth\\.json"]}
-    assert real_artifact(root, ".ccua/review/allowed.json", fixed_policy) == allowed
+    assert real_artifact(root, ".commerce-upgrade/review/allowed.json", fixed_policy) == allowed
     try:
-        real_artifact(root, ".ccua/review/auth.json", fixed_policy)
+        real_artifact(root, ".commerce-upgrade/review/auth.json", fixed_policy)
     except ValueError:
         pass
     else:
@@ -161,7 +161,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-unsupported-host-'));
+const fixture = fs.mkdtempSync(join(tmpdir(), 'commerce-upgrade-unsupported-host-'));
 const missing = join(fixture, 'missing');
 try {
   Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
@@ -184,7 +184,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openAnchoredDirectory } from './scripts/lib/anchored-fs.mjs';
 // Resolve the temp directory first: system links such as /var are rejected by design.
-const fixture = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'ccua-held-directory-')));
+const fixture = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'commerce-upgrade-held-directory-')));
 try {
   const project = join(fixture, 'project');
   const target = join(project, 'context');
@@ -215,7 +215,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openAnchoredDirectory } from './scripts/lib/anchored-fs.mjs';
-const fixture = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'ccua-parent-link-')));
+const fixture = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'commerce-upgrade-parent-link-')));
 try {
   fs.mkdirSync(join(fixture, 'real', 'project'), { recursive: true });
   fs.symlinkSync(join(fixture, 'real'), join(fixture, 'linked'), 'dir');
@@ -235,17 +235,17 @@ import native from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { writeInstalledVersion } from './scripts/lib/sync-assets.mjs';
-const fixture = native.mkdtempSync(join(tmpdir(), 'ccua-marker-race-'));
+const fixture = native.mkdtempSync(join(tmpdir(), 'commerce-upgrade-marker-race-'));
 const parent = join(fixture, ${JSON.stringify(agent === 'claude-code' ? '.claude' : '.github')}, 'context');
 const outside = join(fixture, 'outside');
 native.mkdirSync(parent, { recursive: true });
 native.mkdirSync(outside);
-native.writeFileSync(join(parent, '.ccua-version'), '2.0.1\\n');
-native.writeFileSync(join(outside, '.ccua-version'), '99.99.99\\n');
+native.writeFileSync(join(parent, '.commerce-upgrade-version'), '2.0.1\\n');
+native.writeFileSync(join(outside, '.commerce-upgrade-version'), '99.99.99\\n');
 const original = fs.rename;
 let swapped = false;
 fs.rename = async (from, to) => {
-  if (from.includes('/.ccua-version-')) {
+  if (from.includes('/.commerce-upgrade-version-')) {
     native.renameSync(parent, parent + '-held');
     native.symlinkSync(outside, parent, 'dir');
     swapped = true;
@@ -256,9 +256,9 @@ try {
   await assert.rejects(writeInstalledVersion(fixture, '2.0.2', ${JSON.stringify(agent)}),
     /Marker published to held directory/);
   assert.equal(swapped, true);
-  assert.equal(native.readFileSync(join(outside, '.ccua-version'), 'utf8'), '99.99.99\\n');
-  assert.deepEqual(native.readdirSync(outside), ['.ccua-version']);
-  assert.ok(!native.readdirSync(parent + '-held').some(name => name.startsWith('.ccua-version-')));
+  assert.equal(native.readFileSync(join(outside, '.commerce-upgrade-version'), 'utf8'), '99.99.99\\n');
+  assert.deepEqual(native.readdirSync(outside), ['.commerce-upgrade-version']);
+  assert.ok(!native.readdirSync(parent + '-held').some(name => name.startsWith('.commerce-upgrade-version-')));
 } finally {
   fs.rename = original;
   native.rmSync(fixture, { recursive: true, force: true });
@@ -275,7 +275,7 @@ spec = importlib.util.spec_from_file_location("fixture_normalizer",
     pathlib.Path(${JSON.stringify(prefix)}) / "scripts/normalize_uct.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-with tempfile.TemporaryDirectory(prefix="ccua-normal-publication-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-normal-publication-") as fixture:
     parent = pathlib.Path(fixture)
     one, two = parent / "upgrade-findings.normalized.json", parent / "upgrade-findings.quarantine.json"
     original_rename, original_supports = os.rename, os.supports_dir_fd
@@ -321,7 +321,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openAnchoredDirectory } from './scripts/lib/anchored-fs.mjs';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-anchor-bounds-'));
+const fixture = fs.mkdtempSync(join(tmpdir(), 'commerce-upgrade-anchor-bounds-'));
 try {
   const missingRoot = join(fixture, 'missing-root');
   assert.throws(() => openAnchoredDirectory(join(missingRoot, 'context'),
@@ -352,7 +352,7 @@ import fs from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { writeInstalledVersion, readInstalledVersion, detectInstalledAgent } from './scripts/lib/sync-assets.mjs';
-const fixture = fs.mkdtempSync(join(tmpdir(), 'ccua-marker-positive-'));
+const fixture = fs.mkdtempSync(join(tmpdir(), 'commerce-upgrade-marker-positive-'));
 try {
   await writeInstalledVersion(fixture, '2.0.1', ${JSON.stringify(agent)});
   assert.equal(await detectInstalledAgent(fixture), ${JSON.stringify(agent)});
@@ -360,7 +360,7 @@ try {
   await writeInstalledVersion(fixture, '2.0.2', ${JSON.stringify(agent)});
   assert.equal(await readInstalledVersion(fixture, ${JSON.stringify(agent)}), '2.0.2');
   const context = join(fixture, ${JSON.stringify(agent === 'claude-code' ? '.claude' : '.github')}, 'context');
-  assert.deepEqual(fs.readdirSync(context), ['.ccua-version']);
+  assert.deepEqual(fs.readdirSync(context), ['.commerce-upgrade-version']);
 } finally { fs.rmSync(fixture, { recursive: true, force: true }); }
 `]);
     });
@@ -374,7 +374,7 @@ spec = importlib.util.spec_from_file_location("fixture_normalizer",
     pathlib.Path(${JSON.stringify(prefix)}) / "scripts/normalize_uct.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-with tempfile.TemporaryDirectory(prefix="ccua-bounded-read-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-bounded-read-") as fixture:
     root = pathlib.Path(fixture)
     source = root / "fixture.txt"
     source.write_bytes(b"abc")
@@ -441,7 +441,7 @@ spec = importlib.util.spec_from_file_location("fixture_normalizer",
     pathlib.Path(${JSON.stringify(prefix)}) / "scripts/normalize_uct.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-with tempfile.TemporaryDirectory(prefix="ccua-cleanup-error-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-cleanup-error-") as fixture:
     root = pathlib.Path(fixture)
     parent, outside = root / "context", root / "outside"
     parent.mkdir()
@@ -495,7 +495,7 @@ for bad in invalid:
         assert "invalid fixed policy" in str(error)
     else:
         raise AssertionError("malformed policy accepted")
-with tempfile.TemporaryDirectory(prefix="ccua-policy-capture-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-policy-capture-") as fixture:
     root = pathlib.Path(fixture)
     (root / "source.php").write_text("NON_EXECUTED_FIXTURE")
     calls = []
@@ -518,7 +518,7 @@ with tempfile.TemporaryDirectory(prefix="ccua-policy-capture-") as fixture:
         assert str(error) == "NON_SECRET_POLICY_FAILURE"
     else:
         raise AssertionError("policy failure quarantined as an input row")
-    directory = root / ".ccua/review"
+    directory = root / ".commerce-upgrade/review"
     directory.mkdir(parents=True)
     encode = lambda value: json.dumps(value).encode()
     digest = lambda raw: hashlib.sha256(raw).hexdigest()
@@ -538,10 +538,10 @@ with tempfile.TemporaryDirectory(prefix="ccua-policy-capture-") as fixture:
                               "quarantine": [], "counts": {"accepted": 1, "quarantined": 0, "total": 1},
                               "blocked": False, "rawSha256": "0" * 64})
                 (directory / "normalized.json").write_bytes(raw)
-                ledger.update(normalized=".ccua/review/normalized.json", normalizedSha256=digest(raw))
+                ledger.update(normalized=".commerce-upgrade/review/normalized.json", normalizedSha256=digest(raw))
             raw = encode(ledger)
             (directory / "evidence.json").write_bytes(raw)
-            plan = {"evidence": ".ccua/review/evidence.json", "evidenceSha256": digest(raw),
+            plan = {"evidence": ".commerce-upgrade/review/evidence.json", "evidenceSha256": digest(raw),
                     "fromVersion": "2.4.7", "toVersion": "2.4.8"}
             try:
                 review.evidence(root, plan, {**policy, "denied": denied})
@@ -559,12 +559,12 @@ with tempfile.TemporaryDirectory(prefix="ccua-policy-capture-") as fixture:
     diff = "".join(difflib.unified_diff(before.decode().splitlines(keepends=True),
         after.decode().splitlines(keepends=True), fromfile="a/target.json", tofile="b/target.json"))
     change = {"path": "target.json", "issue": {"kind": "source", "id": "BC-fixture"},
-              "before": ".ccua/review/source.before", "after": ".ccua/review/source.after",
+              "before": ".commerce-upgrade/review/source.before", "after": ".commerce-upgrade/review/source.after",
               "beforeSha256": digest(before), "afterSha256": digest(after),
               "diffSha256": digest(diff.encode()), "sensitive": False}
     plan = {"schemaVersion": 1, "agent": "developer", "kind": "patch", "environment": "fixture",
             "fromVersion": "2.4.7", "toVersion": "2.4.8", "hop": 1, "chunk": 1,
-            "evidence": ".ccua/review/evidence.json", "evidenceSha256": "0" * 64, "changes": [change]}
+            "evidence": ".commerce-upgrade/review/evidence.json", "evidenceSha256": "0" * 64, "changes": [change]}
     assert not (root / "target.json").exists()
     reviews, metadata, blockers, listing = review.check(root, policy, plan, "review", None, None)
     assert len(reviews) == len(metadata) == 1 and blockers == [] and listing is None
@@ -578,9 +578,9 @@ import json, os, pathlib, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(${JSON.stringify(prefix)}) / "scripts"))
 import review_change_plan as module
 phase = ${JSON.stringify(phase)}
-with tempfile.TemporaryDirectory(prefix="ccua-audit-anchor-") as fixture:
+with tempfile.TemporaryDirectory(prefix="commerce-upgrade-audit-anchor-") as fixture:
     root = pathlib.Path(fixture)
-    parent, outside = root / ".ccua", root / "outside"
+    parent, outside = root / ".commerce-upgrade", root / "outside"
     outside.mkdir()
     sentinel = outside / "audit-log.jsonl"
     sentinel.write_bytes(b"OUTSIDE_SENTINEL")
@@ -595,7 +595,7 @@ with tempfile.TemporaryDirectory(prefix="ccua-audit-anchor-") as fixture:
             injected[0] = True
     def opened(path, flags, *args, **kwargs):
         descriptor = original_open(path, flags, *args, **kwargs)
-        if phase == "directory-open" and str(path) == ".ccua":
+        if phase == "directory-open" and str(path) == ".commerce-upgrade":
             swap()
         elif phase == "file-open" and str(path) == "audit-log.jsonl":
             swap()

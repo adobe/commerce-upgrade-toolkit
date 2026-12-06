@@ -94,7 +94,7 @@ test('a substitution the parser cannot delimit is rejected', () => {
 });
 
 test('a dangling symlink makes the scan fail instead of hiding the tree', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-secret-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-secret-'));
   try {
     mkdirSync(join(dir, '.claude'));
     writeFileSync(join(dir, '.claude', 'a.md'), block('cat app/etc/env.php'));

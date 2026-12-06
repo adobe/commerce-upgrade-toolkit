@@ -101,7 +101,7 @@ def fetch(url):
 def fetch_curl(url, *, max_requests=6):
     for _ in range(max_requests):
         validate(url)
-        with tempfile.TemporaryDirectory(prefix="ccua-research-") as directory:
+        with tempfile.TemporaryDirectory(prefix="commerce-upgrade-research-") as directory:
             body_path = os.path.join(directory, "body")
             headers_path = os.path.join(directory, "headers")
             command = [

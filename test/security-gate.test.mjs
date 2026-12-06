@@ -27,8 +27,8 @@ def out(results, skipped=()):
     print(json.dumps({"results": results, "errors": [],
                       "paths": {"scanned": seen, "skipped": [{"path": seen[0], "reason": r} for r in skipped]}}))
 def finding(sev, name):
-    return {"check_id": "x.ccua." + name, "path": seen[0], "start": {"line": 7},
-            "extra": {"severity": "ERROR", "message": "simulated", "metadata": {"ccua_severity": sev,
+    return {"check_id": "x.commerce-upgrade." + name, "path": seen[0], "start": {"line": 7},
+            "extra": {"severity": "ERROR", "message": "simulated", "metadata": {"commerce_upgrade_severity": sev,
             "remediation": "simulated remediation"}}}
 if mode == "clean":
     out([])
@@ -64,7 +64,7 @@ function put(dir, path, content) {
 }
 
 function fixture(run) {
-  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'ccua-gate-test-'));
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), 'commerce-upgrade-gate-test-'));
   try { run(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -74,19 +74,19 @@ function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue }) {
     const entry = { path: c.path, before: null, after: null, beforeSha256: null, afterSha256: null,
       diffSha256: sha(`diff-${c.path}`), sensitive: Boolean(c.sensitive), ...(issue ? { issue } : {}) };
     if (c.before !== null && c.before !== undefined) {
-      entry.before = `.ccua/review/h${hop}c${chunk}-${i}.before`;
+      entry.before = `.commerce-upgrade/review/h${hop}c${chunk}-${i}.before`;
       put(dir, entry.before, c.before);
       entry.beforeSha256 = sha(c.before);
     }
     if (c.after !== null && c.after !== undefined) {
-      entry.after = `.ccua/review/h${hop}c${chunk}-${i}.after`;
+      entry.after = `.commerce-upgrade/review/h${hop}c${chunk}-${i}.after`;
       put(dir, entry.after, c.after);
       entry.afterSha256 = sha(c.after);
     }
     return entry;
   });
   const plan = { agent: 'commerce-developer', kind: 'patch', hop, chunk, changes: entries };
-  const rel = `.ccua/review/${name ?? `plan-h${hop}c${chunk}`}.json`;
+  const rel = `.commerce-upgrade/review/${name ?? `plan-h${hop}c${chunk}`}.json`;
   const text = JSON.stringify(plan);
   put(dir, rel, text);
   return { rel, sha: sha(text) };
@@ -248,13 +248,13 @@ test('deleted files are listed rather than scanned and renames scan the new path
   const scanned = readFileSync(log, 'utf8');
   assert.match(scanned, /New\.php/);
   assert.doesNotMatch(scanned, /Old\.php/);
-  const record = JSON.parse(readFileSync(join(dir, '.ccua/review', readRecord(dir)), 'utf8'));
+  const record = JSON.parse(readFileSync(join(dir, '.commerce-upgrade/review', readRecord(dir)), 'utf8'));
   assert.deepEqual(record.deleted, ['app/code/Acme/Widget/Model/Old.php']);
 }));
 
 function readRecord(dir) {
   const out = spawnSync('python3', ['-c', 'import os,sys;print([f for f in os.listdir(sys.argv[1]) if f.startswith("security-gate-")][0])',
-    join(dir, '.ccua/review')], { encoding: 'utf8' });
+    join(dir, '.commerce-upgrade/review')], { encoding: 'utf8' });
   return out.stdout.trim();
 }
 
@@ -283,7 +283,7 @@ test('missing, non-interactive, cancelled, wrong or forged approval never accept
   assert.equal(approveWithTty(dir, plan, '').status, APPROVAL);
   assert.equal(approveWithTty(dir, plan, 'yes').status, APPROVAL);
   // A forged record is not accepted.
-  put(dir, `.ccua/review/security-approval-hop1-chunk3-${plan.sha.slice(0, 12)}.json`, JSON.stringify({
+  put(dir, `.commerce-upgrade/review/security-approval-hop1-chunk3-${plan.sha.slice(0, 12)}.json`, JSON.stringify({
     schemaVersion: 1, decision: 'approved', interactive: false, operator: 'agent',
     planSha256: plan.sha, policySha256: 'x', files: {} }));
   assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
@@ -323,7 +323,7 @@ test('post-upgrade scan covers files from every hop and blocks on findings or mi
   assert.match(seen, /One\.php/);
   assert.match(seen, /Two\.php/);
   assert.doesNotMatch(seen, /Gone\.php/);
-  assert.equal(JSON.parse(readFileSync(join(dir, '.ccua/review/security-final-report.json'), 'utf8')).status, 'accepted');
+  assert.equal(JSON.parse(readFileSync(join(dir, '.commerce-upgrade/review/security-final-report.json'), 'utf8')).status, 'accepted');
   assert.equal(run('critical', [hop1.rel, hop2.rel]).status, BLOCKED);
   const hop3 = makePlan(dir, { hop: 3, chunk: 3, changes: [{ path: 'app/code/Acme/C/Model/Three.php', before: null, after: php }] });
   gate(dir, 'gate', [hop3.rel], 'high');
@@ -374,7 +374,7 @@ test('CI workflow defines a least-privilege test and security job that cannot so
   assert.match(job, /name: Test and security \(Node 22\)/);
   assert.match(job, /permissions:\n      contents: read/);
   assert.match(job, /security_gate\.py changed-scan/);
-  assert.match(job, /CCUA_REQUIRE_SEMGREP: '1'/);
+  assert.match(job, /COMMERCE_UPGRADE_REQUIRE_SEMGREP: '1'/);
   assert.match(job, /run: npm test/);
   assert.doesNotMatch(job, /continue-on-error/);
   assert.doesNotMatch(job, /pull_request_target/);
@@ -418,7 +418,7 @@ test('agent instructions and the workflow carry the mandatory security rules', (
 // Real rule tests: only when Semgrep is installed (CI installs it).
 const semgrep = process.env.SEMGREP_BIN || 'semgrep';
 const haveSemgrep = spawnSync(semgrep, ['--version'], { encoding: 'utf8' }).status === 0;
-if (process.env.CCUA_REQUIRE_SEMGREP === '1' && !haveSemgrep) throw new Error('CCUA_REQUIRE_SEMGREP=1 but semgrep is not installed');
+if (process.env.COMMERCE_UPGRADE_REQUIRE_SEMGREP === '1' && !haveSemgrep) throw new Error('COMMERCE_UPGRADE_REQUIRE_SEMGREP=1 but semgrep is not installed');
 const RULE_CASES = [
   ['sql-injection-concat', 'app/code/A/B/Model/ResourceModel/R.php', '<?php\n$c->query("SELECT * FROM t WHERE id=" . $id);\n', 'HIGH'],
   ['unsafe-unserialize', 'app/code/A/B/Model/U.php', '<?php\n$x = unserialize($data);\n', 'HIGH'],
@@ -453,9 +453,9 @@ test('Semgrep rules detect each implemented class and spare safe patterns', { sk
     return parsed.results;
   };
   for (const [rule, path, content, severity] of RULE_CASES) {
-    const hit = scan(path, content).find((r) => r.check_id.endsWith(`ccua.${rule}`));
+    const hit = scan(path, content).find((r) => r.check_id.endsWith(`commerce-upgrade.${rule}`));
     assert.ok(hit, `rule ${rule} did not fire`);
-    assert.equal(hit.extra.metadata.ccua_severity, severity);
+    assert.equal(hit.extra.metadata.commerce_upgrade_severity, severity);
   }
   for (const [path, content] of CLEAN_CASES) {
     assert.deepEqual(scan(path, content).map((r) => r.check_id), [], path);

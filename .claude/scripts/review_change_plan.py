@@ -55,7 +55,7 @@ def load(path):
 
 def artifact(root, name, policy, exists=True):
     require(isinstance(name, str) and
-            re.fullmatch(r"\.ccua/review/[A-Za-z0-9_.-]+\.(json|before|after|txt|diff)", name))
+            re.fullmatch(r"\.commerce-upgrade/review/[A-Za-z0-9_.-]+\.(json|before|after|txt|diff)", name))
     require(not matches(policy["denied"], name))
     return contained(root, name, must_exist=exists)
 
@@ -265,11 +265,11 @@ def audit(root, entry):
         verify_directory_chain(chain)
         parent = chain[-1][2]
         try:
-            os.mkdir(".ccua", 0o700, dir_fd=parent)
+            os.mkdir(".commerce-upgrade", 0o700, dir_fd=parent)
         except FileExistsError:
             pass
-        child = os.open(".ccua", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        chain.append((parent, ".ccua", child))
+        child = os.open(".commerce-upgrade", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        chain.append((parent, ".commerce-upgrade", child))
         verify_directory_chain(chain)
         descriptor = os.open("audit-log.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND |
                              os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=child)

@@ -184,7 +184,7 @@ compatibility and PHP (PHPStan) compatibility as three separate columns. Reports
 page width.
 
 The shared prerequisite checks Magento, Composer and reviewed standalone executables before
-offering setup. If UCT is missing, the agent can install it into the project (`var/ccua/uct-standalone`)
+offering setup. If UCT is missing, the agent can install it into the project (`var/commerce-upgrade/uct-standalone`)
 after you explicitly approve the exact commands; in-project Composer changes and dependency repair
 stay human-run, and the agent re-probes afterward. Missing tools, execution failures and unsupported normalization
 require different recovery actions, not automatic reinstallation.
@@ -193,6 +193,12 @@ If UCT evidence is unavailable, explicitly choose **manual setup**, **continue i
 or **stop**. An incomplete report shows **UCT: Not assessed**, the reason and follow-up.
 Unavailable counts remain null, not zero. Quarantined records remain visible human-review
 blockers; a roadmap or incomplete report never authorizes remediation.
+
+PHP compatibility uses PHPStan configured for the target PHP version, independently of
+UCT's Commerce findings. Missing PHPStan may be installed only in the explicitly approved
+isolated `.commerce-upgrade/tools/phpstan/` directory; project Composer files are unchanged.
+Magento2 PHPCS remains a remediation coding-standard/security gate, not the PHP
+compatibility scanner.
 
 ## Safety and limitations
 

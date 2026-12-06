@@ -965,7 +965,7 @@ function stateField(text, name) {
 export function nextSteps(projectDir, { agent } = {}) {
   const root = resolve(projectDir)
   const detected = agent || Object.keys(FLAVOURS).find((name) =>
-    safeFile(join(root, FLAVOURS[name], 'context', '.ccua-version')) !== null)
+    safeFile(join(root, FLAVOURS[name], 'context', '.commerce-upgrade-version')) !== null)
   if (!FLAVOURS[detected]) throw new Error('no installed toolkit flavour; pass --agent')
   const base = FLAVOURS[detected]
   const contextDir = join(root, base, 'context')
@@ -988,7 +988,7 @@ export function nextSteps(projectDir, { agent } = {}) {
     const items = [...(strayState ? ['context/upgrade-state.md (a second, stale state file; only ' + base + '/context/upgrade-state.md is used)'] : []),
       ...leftovers.map((p) => `${p}/ (unfinished or failed scan capture)`),
       ...(staleRaw ? [`${base}/context/upgrade-findings*.json and .toon (raw report with /app paths from the old runner mount; re-scan)`] : [])]
-    const commands = [...(strayState ? ['mv context/upgrade-state.md /tmp/ccua-old-upgrade-state.md', 'rmdir context'] : []),
+    const commands = [...(strayState ? ['mv context/upgrade-state.md /tmp/commerce-upgrade-old-upgrade-state.md', 'rmdir context'] : []),
       ...leftovers.map((p) => `rm -rf ${p}`),
       ...(staleRaw ? [`rm -f ${base}/context/upgrade-findings.json ${base}/context/upgrade-findings.normalized.json ${base}/context/upgrade-findings.quarantine.json ${base}/context/upgrade-findings.toon`] : [])]
     add('cleanup', 'todo', 'Remove stale files from an earlier run',
@@ -1005,14 +1005,14 @@ export function nextSteps(projectDir, { agent } = {}) {
     { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
   else add('plan', 'done', 'Upgrade path planned', null)
 
-  const prereq = safeFile(join(root, '.ccua', 'review', 'uct-prerequisite.json'), 4096)
+  const prereq = safeFile(join(root, '.commerce-upgrade', 'review', 'uct-prerequisite.json'), 4096)
   let uct = null
   try { uct = prereq ? uctPrerequisite(JSON.parse(prereq)) : null } catch { /* invalid record */ }
   let hostUct = false
-  try { hostUct = lstatSync(join(root, 'var', 'ccua', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
+  try { hostUct = lstatSync(join(root, 'var', 'commerce-upgrade', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
   if (uct?.scanAllowed) add('uct', 'done', `UCT verified (${uct.mode})`, null)
   else if (hostUct) add('uct', 'todo', 'UCT found for the external PHP 8.4 runner; verify it',
-    'The workflow runs: python3 ' + base + '/scripts/uct_runner.py -- --version (needs the ccua-uct-runner:php8.4 Docker image).',
+    'The workflow runs: python3 ' + base + '/scripts/uct_runner.py -- --version (needs the commerce-upgrade-uct-runner:php8.4 Docker image).',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Verify UCT now (version probe)' })
   else add('uct', 'todo', 'No UCT verified yet',
     'If the project container runs PHP below 8.4, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
@@ -1053,7 +1053,7 @@ export function treePlan(projectDir, { target }) {
   const enterprise = existsSync(join(root, 'vendor', 'magento', 'module-staging')) ||
     existsSync(join(root, 'vendor', 'magento', 'product-enterprise-edition'))
   const pkg = enterprise ? 'magento/project-enterprise-edition' : 'magento/project-community-edition'
-  const dir = join(root, 'var', 'ccua', `target-tree-${target}`)
+  const dir = join(root, 'var', 'commerce-upgrade', `target-tree-${target}`)
   return {
     target, edition: enterprise ? 'adobe-commerce' : 'open-source', treeKind: 'vanilla', dir,
     requiresExactActionApproval: true,

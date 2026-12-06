@@ -124,9 +124,9 @@ AgentSelect.description = 'Choose which agent toolkit to install (Claude Code or
   'the matching .claude/ or .github/ structure into the target project. Prompts interactively if --agent is omitted.'
 
 AgentSelect.examples = [
-  '<%= config.bin %> ccua:agent:select',
-  '<%= config.bin %> ccua:agent:select --agent github-copilot',
-  '<%= config.bin %> ccua:agent:select --agent claude-code --project /path/to/commerce/project',
+  '<%= config.bin %> commerce-upgrade:agent:select',
+  '<%= config.bin %> commerce-upgrade:agent:select --agent github-copilot',
+  '<%= config.bin %> commerce-upgrade:agent:select --agent claude-code --project /path/to/commerce/project',
 ]
 
 AgentSelect.flags = {

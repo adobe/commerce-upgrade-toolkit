@@ -12,7 +12,7 @@ code, and no checkpoint tied security-critical changes to a human decision.
 | Human approval for sensitive changes | `security_gate.py approve` (interactive TTY only) |
 | Re-check before validation / chunk completion | `security_gate.py verify <plan> --applied` |
 | Post-upgrade scan across all hops | `security_gate.py final --plans ...` |
-| CI scan of changed files | `security_gate.py changed-scan` in the `Security Scan` job |
+| CI scan of changed files | `security_gate.py changed-scan` in the `Test and security (Node 22)` job |
 | Policy (thresholds, sensitive paths) | `.claude/scripts/security-gate-policy.json` |
 | Semgrep rules | `.claude/scripts/semgrep-magento-security.yml` |
 | Agent rules | `.claude/guardrails/secure-code-generation.md` (generated to `.github/`) |
@@ -31,11 +31,11 @@ The scanner command is configurable in the policy (`{rules}` and `{target}` plac
 
 Install: `python3 -m pip install semgrep==1.97.0`.
 
-Magento Coding Standard security sniffs run in CI only (`.github/security/composer.json`,
-`phpcs -e --standard=Magento2` is used to discover the actual `Magento2.Security.*` sniffs;
-the job fails if none exist). The dependency is pinned (`magento-coding-standard ^41.0`, platform
-PHP 8.3) by the committed `.github/security/composer.lock`; CI runs a lock-based `composer install`
-and `phpcs --ignore-annotations`, so source comments cannot suppress sniffs.
+Magento Coding Standard security sniffs run against the Commerce project's installed tools:
+`vendor/bin/phpcs -e --standard=Magento2` discovers `Magento2.Security.*` before the
+reviewed standard runs. Missing tools or that family block project validation.
+Toolkit CI uses Semgrep; it does not install a separate PHP compatibility or PHPCS
+dependency bundle.
 
 Scanner hardening: the default command passes `--disable-nosem` (inline `nosemgrep` comments are
 ignored), `--no-git-ignore` and `--max-target-bytes 2000001`, and the gate stages an empty
@@ -51,9 +51,9 @@ sensitive files to be unchanged since approval.
 ## Per-chunk flow (separately approved non-production commands)
 
 1. Plan `review` (existing `review_change_plan.py`), then:
-   `python3 .claude/scripts/security_gate.py gate .ccua/review/<plan>.json --project-root .`
+   `python3 .claude/scripts/security_gate.py gate .commerce-upgrade/review/<plan>.json --project-root .`
 2. The gate scans the plan's exact `after` fixtures in an isolated temp copy. It never writes to
-   the Commerce tree; it writes only `.ccua/review/security-gate-hop<H>-chunk<C>-<plan>.json`.
+   the Commerce tree; it writes only `.commerce-upgrade/review/security-gate-hop<H>-chunk<C>-<plan>.json`.
 3. Exit codes: `0` accepted, `2` blocked, `3` pending human approval, `1` invalid request.
 4. Apply the approved patch only after exit 0. Then `verify <plan> --applied` (exit 0 required)
    before `review_change_plan.py verify`, PHPCS, DI compile or tests. Existing functional
@@ -70,7 +70,7 @@ new path is scanned. Scannable extensions come from the policy.
 
 `blockAtOrAbove` in the policy defaults to `HIGH` (CRITICAL always blocks). It may be set to
 `MEDIUM` or `LOW` (stricter) but the loader rejects anything weaker than `HIGH`. Severity comes
-from rule metadata `ccua_severity` (`CRITICAL|HIGH|MEDIUM|LOW`), falling back to Semgrep
+from rule metadata `commerce_upgrade_severity` (`CRITICAL|HIGH|MEDIUM|LOW`), falling back to Semgrep
 `ERROR→HIGH`, `WARNING→MEDIUM`, `INFO→LOW`. Findings below the threshold are shown, not blocking.
 
 ## When a scan fails
@@ -104,22 +104,22 @@ who may approve (matched to the OS user).
 
 After the final hop: `security_gate.py final --plans <every hop's plan> --project-root .` re-scans
 the current tree for the union of all files in all plans (not stored results), requires every
-chunk record to be accepted, writes `.ccua/review/security-final-report.json`, and exits non-zero
+chunk record to be accepted, writes `.commerce-upgrade/review/security-final-report.json`, and exits non-zero
 if High/Critical findings remain. `/upgrade-deploy-prep` refuses to proceed without an
 `accepted` final report.
 
 ## CI
 
-Job `Security Scan` in `.github/workflows/ci.yml` (PRs and pushes to `main`, not the nightly
-schedule). Read-only token, no `pull_request_target`, pinned action SHAs, base SHA passed through
-`env`. It runs Magento2 PHPCS security sniffs on changed PHP/PHTML, then `changed-scan` (Semgrep via
-the same policy), fails on High/Critical or any scanner/configuration error, and uploads
+Job `Test and security (Node 22)` in `.github/workflows/ci.yml` runs on pull requests.
+Read-only token, no `pull_request_target`, pinned action SHAs, base SHA passed through
+`env`. It runs `changed-scan` (Semgrep via the same policy), fails on
+High/Critical or any scanner/configuration error, and uploads
 `security-report.json` as the `security-report` artifact.
 
 Local run: `python3 .claude/scripts/security_gate.py changed-scan --base origin/main --head HEAD`.
 
 Manual repository step (not done by this change): in GitHub → Settings → Branches (or Rulesets),
-add the required status check named **`Security Scan`** to `main`.
+add the required status check named **`Test and security (Node 22)`** to `main`.
 
 ## Reading reports
 
@@ -137,7 +137,7 @@ Each finding shows severity, `file:line`, rule id, and remediation. JSON reports
   hosts, inline scripts in templates (medium). Semgrep matching is syntactic: no cross-file taint,
   and ACL on GraphQL, SOAP-only declarations and missing `ADMIN_RESOURCE` are not detected.
 - Security-class DI findings are MEDIUM by design: the human approval gate is the control.
-- Approval records live in `.ccua/review/`; an agent with write access could forge a file. The
+- Approval records live in `.commerce-upgrade/review/`; an agent with write access could forge a file. The
   gate rejects records lacking the plan/policy/file hashes and `interactive: true`, but cannot
   prove a human typed it. Keep agents' write scope away from `security-*.json` and withhold shell.
 - The scan sees the proposed files, not the surrounding project; cross-file flows are missed.
@@ -149,6 +149,6 @@ Each finding shows severity, `file:line`, rule id, and remediation. JSON reports
 
 Not integrated (no API access assumed). To add it: provide an adapter that accepts the staged
 directory and prints Semgrep-shaped JSON (`results`, `errors`; per result `check_id`, `path`,
-`start.line`, `extra.severity`, `extra.message`, `extra.metadata.ccua_severity`), then point
+`start.line`, `extra.severity`, `extra.message`, `extra.metadata.commerce_upgrade_severity`), then point
 `scanner.command` at it. It must also emit `paths.scanned`/`paths.skipped`. Credential passing is not
 supported yet (see Known limitations) and must be added and reviewed before an authenticated adapter works. The gate's fail-closed handling then applies unchanged.

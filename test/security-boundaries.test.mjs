@@ -28,7 +28,7 @@ function fixture(run) {
   const dir = mkdtempSync(join(root, '.security-test-'));
   try {
     mkdirSync(join(dir, 'app/code/Vendor/Module/Plugin'), { recursive: true });
-    for (const prefix of ['.claude/context', '.github/context', '.ccua/review']) {
+    for (const prefix of ['.claude/context', '.github/context', '.commerce-upgrade/review']) {
       mkdirSync(join(dir, prefix), { recursive: true });
     }
     writeFileSync(join(dir, diagnostic.file), '<?php\n');
@@ -166,7 +166,7 @@ test('both normalizers reject unrelated output paths without changing either art
   normalize(dir, [diagnostic]);
   for (const helper of ['.claude', '.github']) {
     for (const path of ['app/etc/env.php', 'auth.json', 'app/etc/config.php', diagnostic.file,
-      'package.json', '.claude/context/upgrade-state.md', '.ccua/review/plan.json', 'normalized.json']) {
+      'package.json', '.claude/context/upgrade-state.md', '.commerce-upgrade/review/plan.json', 'normalized.json']) {
       mkdirSync(join(dir, path, '..'), { recursive: true });
       writeFileSync(join(dir, path), 'protected fixture\n');
       const before = [normalized, quarantine, 'raw.json', path]
@@ -223,7 +223,7 @@ test('designated outputs reject unrelated existing content, symlinks, hardlinks,
 
 test('both normalizers preserve repeat scans in every designated context/review location', () => fixture((dir) => {
   for (const helper of ['.claude', '.github']) {
-    for (const prefix of ['.claude/context', '.github/context', '.ccua/review']) {
+    for (const prefix of ['.claude/context', '.github/context', '.commerce-upgrade/review']) {
       const output = `${prefix}/upgrade-findings.normalized.json`;
       const audit = `${prefix}/upgrade-findings.quarantine.json`;
       for (const [code, status, count] of [['MC-43', 0, 0], ['UNKNOWN', 2, 1], ['MC-43', 0, 0]]) {
@@ -641,7 +641,7 @@ test('all report flows permit approved parent persistence without granting child
   assert.match(agent, /you still must not execute commands or claim the file was written/);
   const hop = read('.claude/commands/upgrade-hop.md');
   assert.doesNotMatch(hop, /\{\{TOOLKIT_VERSION\}\}: "0\.2\.0"/);
-  assert.match(hop, /installed version from `\.claude\/context\/\.ccua-version`/);
+  assert.match(hop, /installed version from `\.claude\/context\/\.commerce-upgrade-version`/);
   const execute = read('.claude/commands/upgrade-hop-execute.md');
   assert.doesNotMatch(execute, /collecting its own `git log`/);
   assert.match(execute, /approved orchestrator supplies non-secret/);
