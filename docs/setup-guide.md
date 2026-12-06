@@ -69,12 +69,12 @@ Requirements: Docker running, access to the npm registry, and a POSIX shell. Run
 AGENT="GitHub Copilot"   # or "Claude Code"
 docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
   --mount type=bind,source="$PWD",target=/project -w /project node:22-bookworm \
-  sh -c 'npm install --prefix /tmp/ccua --no-audit --no-fund --ignore-scripts @adobe/commerce-upgrade-toolkit && node /tmp/ccua/node_modules/@adobe/commerce-upgrade-toolkit/scripts/run-tools-setup.js --agent "$0" --project /project' "$AGENT"
+  sh -c 'npm install --prefix /tmp/commerce-upgrade --no-audit --no-fund --ignore-scripts @adobe/commerce-upgrade-toolkit && node /tmp/commerce-upgrade/node_modules/@adobe/commerce-upgrade-toolkit/scripts/run-tools-setup.js --agent "$0" --project /project' "$AGENT"
 ```
 
 It performs the same install or update, version check and integrity verification as
 `aio commerce upgrade tools-setup`. Success ends with `Commerce Upgrade Tools setup complete`;
-the marker is `.github/context/.ccua-version` (Copilot) or `.claude/context/.ccua-version`
+the marker is `.github/context/.commerce-upgrade-version` (Copilot) or `.claude/context/.commerce-upgrade-version`
 (Claude Code). Then restart your coding agent on the host and run `/upgrade-hop`. To update,
 run the same command again.
 
@@ -148,8 +148,8 @@ aio commerce upgrade tools-setup --agent "GitHub Copilot"
 | `--tools-version`, `-v` | Exact toolkit version or npm tag; defaults to `latest`. |
 
 Setup verifies the installed version and managed-file integrity before reporting completion.
-The installed marker is `.github/context/.ccua-version` for Copilot or
-`.claude/context/.ccua-version` for Claude Code. A downloaded package or marker alone is not
+The installed marker is `.github/context/.commerce-upgrade-version` for Copilot or
+`.claude/context/.commerce-upgrade-version` for Claude Code. A downloaded package or marker alone is not
 proof that setup completed successfully.
 
 The agent runs on the host, so it sees the installed files immediately. Restart or reload

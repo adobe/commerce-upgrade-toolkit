@@ -27,10 +27,10 @@
       "commerce upgrade": {
         "description": "Install and update Adobe Commerce upgrade workflows"
       },
-      "ccua": {
+      "commerce-upgrade": {
         "description": "Adobe Commerce Upgrade Toolkit — install and update Claude Code or GitHub Copilot upgrade workflows in a Commerce project"
       },
-      "ccua agent": {
+      "commerce-upgrade agent": {
         "description": "Choose and install the agent toolkit flavour (Claude Code or GitHub Copilot)"
       }
     }

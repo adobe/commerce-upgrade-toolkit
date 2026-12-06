@@ -102,7 +102,7 @@ class UpdateCommand extends Command {
     if (latestPublished !== installedPluginVersion) {
       log.warn(`A newer plugin version is published (v${latestPublished}), but v${installedPluginVersion} is installed.`)
       log.info(`Run: npm update -g ${pkgName}`)
-      log.info('Then re-run `aio ccua:update` so the new toolkit files are used.')
+      log.info('Then re-run `aio commerce-upgrade:update` so the new toolkit files are used.')
     } else {
       log.success(`Plugin is current (v${installedPluginVersion})`)
     }
@@ -132,8 +132,8 @@ UpdateCommand.flags = {
 }
 
 UpdateCommand.examples = [
-  '$ aio ccua:update',
-  '$ aio ccua:update --agent github-copilot',
+  '$ aio commerce-upgrade:update',
+  '$ aio commerce-upgrade:update --agent github-copilot',
 ]
 
 module.exports = UpdateCommand

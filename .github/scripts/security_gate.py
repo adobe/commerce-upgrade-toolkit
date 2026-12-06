@@ -5,7 +5,7 @@
 """Mandatory security gate for AI-generated upgrade changes. See docs/security-gate.md.
 
 gate    scan a reviewed plan's proposed files in an isolated copy, classify sensitive changes,
-        write .ccua/review/security-gate-*.json (never touches the Commerce project tree)
+        write .commerce-upgrade/review/security-gate-*.json (never touches the Commerce project tree)
 approve human-only (TTY) approval of sensitive changes after a passing scan
 verify  re-check an accepted gate record (and optionally that the tree matches it)
 final   independent post-upgrade scan of the current tree for every file changed by all hops
@@ -118,7 +118,7 @@ def severity_of(result):
     extra = result.get("extra") if isinstance(result, dict) else None
     require(type(extra) is dict, "scanner-result-invalid")
     metadata = extra.get("metadata") if type(extra.get("metadata")) is dict else {}
-    declared = metadata.get("ccua_severity")
+    declared = metadata.get("commerce_upgrade_severity")
     if isinstance(declared, str) and declared.upper() in RANKS:
         return declared.upper()
     mapped = SEMGREP_SEVERITY.get(str(extra.get("severity", "")).upper())
@@ -154,7 +154,7 @@ def check_coverage(output, names, targets):
 def run_scanner(policy, stage, override, names=()):
     """Run the configured scanner over `stage`; any anomaly raises GateError (fail closed)."""
     # An empty ignore file replaces Semgrep's default exclusions (tests/, node_modules/, ...).
-    Path(stage, ".semgrepignore").write_text("# ccua: scan every staged file\n", encoding="utf-8")
+    Path(stage, ".semgrepignore").write_text("# commerce-upgrade: scan every staged file\n", encoding="utf-8")
     argv = scanner_argv(policy, stage, override)
     try:
         result = subprocess.run(argv, cwd=stage, capture_output=True, text=True, check=False,
@@ -185,7 +185,7 @@ def run_scanner(policy, stage, override, names=()):
         metadata = extra.get("metadata") if type(extra.get("metadata")) is dict else {}
         findings.append({
             "file": item["path"].removeprefix("./"), "line": item["start"]["line"],
-            "rule": item["check_id"].split(".ccua.")[-1] if ".ccua." in item["check_id"] else item["check_id"],
+            "rule": item["check_id"].split(".commerce-upgrade.")[-1] if ".commerce-upgrade." in item["check_id"] else item["check_id"],
             "severity": severity_of(item),
             "message": str(extra.get("message", ""))[:500],
             "remediation": str(metadata.get("remediation", ""))[:500],
@@ -201,7 +201,7 @@ def blocking(policy, findings):
 
 def scan_files(policy, files, override):
     """Copy (relative name, bytes) pairs into an isolated directory and scan them."""
-    with tempfile.TemporaryDirectory(prefix="ccua-security-") as stage:
+    with tempfile.TemporaryDirectory(prefix="commerce-upgrade-security-") as stage:
         for name, raw in files:
             target = Path(stage) / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -238,7 +238,7 @@ def sensitive_reasons(policy, name, raw, flagged=False, before=None):
 
 def load_plan(root, plan_arg):
     require(isinstance(plan_arg, str) and
-            re.fullmatch(r"\.ccua/review/[A-Za-z0-9_.-]+\.json", plan_arg), "invalid-plan-path")
+            re.fullmatch(r"\.commerce-upgrade/review/[A-Za-z0-9_.-]+\.json", plan_arg), "invalid-plan-path")
     raw = read_file_bytes(contained(root, plan_arg), MAX_BYTES)
     plan = parse_json(raw)
     require(type(plan) is dict, "invalid-plan")
@@ -252,13 +252,13 @@ def load_plan(root, plan_arg):
         require(type(change) is dict and isinstance(change.get("path"), str), "invalid-plan")
         require(change["path"] not in seen, "invalid-plan")
         seen.add(change["path"])
-        require(not change["path"].startswith(("vendor/", ".ccua/")), "forbidden-path")
+        require(not change["path"].startswith(("vendor/", ".commerce-upgrade/")), "forbidden-path")
         contained(root, change["path"], must_exist=False)
         for stage in ("before", "after"):
             ref, sha = change.get(stage), change.get(stage + "Sha256")
             require((ref is None) == (sha is None), "invalid-plan")
             if ref is not None:
-                require(isinstance(ref, str) and re.fullmatch(r"\.ccua/review/[A-Za-z0-9_.-]+", ref) and
+                require(isinstance(ref, str) and re.fullmatch(r"\.commerce-upgrade/review/[A-Za-z0-9_.-]+", ref) and
                         isinstance(sha, str) and HASH.fullmatch(sha), "invalid-plan")
         require(change.get("before") is not None or change.get("after") is not None, "invalid-plan")
         require(type(change.get("sensitive", False)) is bool, "invalid-plan")
@@ -290,12 +290,12 @@ def proposed_files(root, plan):
 
 def record_path(root, plan, plan_sha):
     name = "security-gate-hop%d-chunk%d-%s.json" % (plan["hop"], plan["chunk"], plan_sha[:12])
-    return root / ".ccua" / "review" / name
+    return root / ".commerce-upgrade" / "review" / name
 
 
 def approval_path(root, plan, plan_sha):
     name = "security-approval-hop%d-chunk%d-%s.json" % (plan["hop"], plan["chunk"], plan_sha[:12])
-    return root / ".ccua" / "review" / name
+    return root / ".commerce-upgrade" / "review" / name
 
 
 def write_json(path, value):
@@ -337,7 +337,7 @@ def valid_approval(root, policy, plan, plan_sha, sensitive):
 
 def prior_chunk_blockers(root, plan):
     latest = {}
-    for path in sorted((root / ".ccua" / "review").glob("security-gate-hop%d-chunk*.json" % plan["hop"])):
+    for path in sorted((root / ".commerce-upgrade" / "review").glob("security-gate-hop%d-chunk*.json" % plan["hop"])):
         record = read_json(path)
         if type(record) is not dict or not isinstance(record.get("recordedAt"), str):
             continue
@@ -573,7 +573,7 @@ def cmd_final(args):
                           policy, {"policySha256": policy["_sha256"], "plans": hops,
                                    "paths": sorted(expected), "deleted": deleted, "drift": drift,
                                    "scannerOverride": args.scanner_cmd is not None})
-    write_json(root / ".ccua" / "review" / "security-final-report.json", report)
+    write_json(root / ".commerce-upgrade" / "review" / "security-final-report.json", report)
     print(render(report))
     return EXIT_BLOCKED if blockers else EXIT_OK
 

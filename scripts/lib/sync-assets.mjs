@@ -81,7 +81,7 @@ export async function copyDirSplit(sourceDir, destDir, label, projectOwned, prun
   }
 
   for (const entry of sourceEntries) {
-    if (entry.name === '.ccua-version') continue;
+    if (entry.name === '.commerce-upgrade-version') continue;
     const from = path.join(sourceDir, entry.name);
     const to = path.join(destDir, entry.name);
     if (projectOwned.has(entry.name)) {
@@ -127,11 +127,11 @@ export function upsertGitignoreBlock(content, blockStart, blockEnd, blockBody) {
 // Basenames within .claude/context/ that are generated per-project and must
 // never be overwritten or pruned by setup/update — only created if missing.
 export const CONTEXT_PROJECT_OWNED = new Set([
-  '.ccua-version',
+  '.commerce-upgrade-version',
   'upgrade-state.md',
   'upgrade-mcp-cache.json',
-  '.ccua-last-notified',
-  '.ccua-manifest.json',
+  '.commerce-upgrade-last-notified',
+  '.commerce-upgrade-manifest.json',
 ]);
 
 // Agent flavour -> the toolkit root dir it installs into. Each flavour's version marker
@@ -193,7 +193,7 @@ export async function warnPreservedPermissionProfile(toolRoot, projectRoot, agen
 }
 
 export async function copyLegalNotices(toolRoot, projectRoot, agent) {
-  const legalDir = path.join(AGENT_BASE_DIRS[agent], 'ccua-legal');
+  const legalDir = path.join(AGENT_BASE_DIRS[agent], 'commerce-upgrade-legal');
   const copied = [];
   for (const filename of ['LICENSE', 'COPYRIGHT']) {
     const relativePath = path.join(legalDir, filename);
@@ -204,11 +204,11 @@ export async function copyLegalNotices(toolRoot, projectRoot, agent) {
 }
 
 export function versionMarkerRelpath(agent = 'claude-code') {
-  return path.join(AGENT_BASE_DIRS[agent] ?? AGENT_BASE_DIRS['claude-code'], 'context', '.ccua-version');
+  return path.join(AGENT_BASE_DIRS[agent] ?? AGENT_BASE_DIRS['claude-code'], 'context', '.commerce-upgrade-version');
 }
 
 export function lastNotifiedRelpath(agent = 'claude-code') {
-  return path.join(AGENT_BASE_DIRS[agent] ?? AGENT_BASE_DIRS['claude-code'], 'context', '.ccua-last-notified');
+  return path.join(AGENT_BASE_DIRS[agent] ?? AGENT_BASE_DIRS['claude-code'], 'context', '.commerce-upgrade-last-notified');
 }
 
 // Kept for backward compatibility — always the Claude Code flavour's marker path.
@@ -295,7 +295,7 @@ export async function writeInstalledVersion(projectRoot, version, agent = 'claud
   await preflightVersionMarker(projectRoot, agent);
   const p = path.resolve(projectRoot, versionMarkerRelpath(agent));
   const directory = openAnchoredDirectory(path.dirname(p), { create: true, createRoot: projectRoot });
-  const temporary = `.ccua-version-${randomUUID()}`;
+  const temporary = `.commerce-upgrade-version-${randomUUID()}`;
   let created = false;
   let failure;
   try {

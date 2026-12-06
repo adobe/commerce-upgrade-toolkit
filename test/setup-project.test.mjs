@@ -27,7 +27,7 @@ for (const [agent, base, guardrail] of [
   ['github-copilot', '.github', 'instructions/untrusted-data.instructions.md'],
 ]) {
   test(`setup rejects incomplete source before touching the project (${agent})`, async () => {
-    const fixture = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+    const fixture = mkdtempSync(join(repoRoot, '.commerce-upgrade-setup-test-'));
     try {
       const source = join(fixture, 'source');
       const project = join(fixture, 'project');
@@ -48,7 +48,7 @@ for (const [agent, base, guardrail] of [
   });
 
   test(`setup warns about preserved conflicting root instructions (${agent})`, () => {
-    const project = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+    const project = mkdtempSync(join(repoRoot, '.commerce-upgrade-setup-test-'));
     try {
       const instruction = agent === 'claude-code' ? 'CLAUDE.md' : '.github/copilot-instructions.md';
       mkdirSync(join(project, '.github'), { recursive: true });
@@ -69,20 +69,20 @@ function runSetup(projectDir, extraArgs = []) {
   const bin = join(projectDir, '.sentinel-bin');
   mkdirSync(bin, { recursive: true });
   for (const command of ['npm', 'npx']) {
-    writeFileSync(join(bin, command), '#!/bin/sh\nprintf "unexpected\\n" >> "$CCUA_SENTINEL"\nexit 97\n', { mode: 0o755 });
+    writeFileSync(join(bin, command), '#!/bin/sh\nprintf "unexpected\\n" >> "$COMMERCE_UPGRADE_SENTINEL"\nexit 97\n', { mode: 0o755 });
   }
   const sentinel = join(projectDir, '.unexpected-execution');
   const result = spawnSync(process.execPath, [setupScript, '--project', projectDir, ...extraArgs], {
     encoding: 'utf8',
     timeout: 60000,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CCUA_SENTINEL: sentinel },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, COMMERCE_UPGRADE_SENTINEL: sentinel },
   });
   assert.equal(existsSync(sentinel), false, 'setup must not execute a package manager');
   return result;
 }
 
 test('base setup installs assets without MCP provisioning', () => {
-  const projectDir = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+  const projectDir = mkdtempSync(join(repoRoot, '.commerce-upgrade-setup-test-'));
   try {
     writeFileSync(join(projectDir, 'LICENSE'), 'Customer project license\n');
     writeFileSync(join(projectDir, 'COPYRIGHT'), 'Customer project copyright\n');
@@ -94,7 +94,7 @@ test('base setup installs assets without MCP provisioning', () => {
     assert.ok(existsSync(join(projectDir, '.claude', 'commands')), '.claude/commands should be copied');
     assert.ok(existsSync(join(projectDir, '.claude', 'agents')), '.claude/agents should be copied');
     assert.ok(existsSync(join(projectDir, 'CLAUDE.md')), 'CLAUDE.md should be copied');
-    assert.ok(existsSync(join(projectDir, '.claude', 'context', '.ccua-version')), 'version marker should be written');
+    assert.ok(existsSync(join(projectDir, '.claude', 'context', '.commerce-upgrade-version')), 'version marker should be written');
     assertLegalNotices(projectDir, '.claude');
     assert.ok(existsSync(join(projectDir, 'docs', 'security-migration.md')));
     assert.ok(existsSync(join(projectDir, '.claude', 'scripts', 'normalize_uct.py')));
@@ -116,7 +116,7 @@ test('base setup installs assets without MCP provisioning', () => {
 });
 
 test('--agent github-copilot installs assets without workspace MCP registration', () => {
-  const projectDir = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+  const projectDir = mkdtempSync(join(repoRoot, '.commerce-upgrade-setup-test-'));
   try {
     writeFileSync(join(projectDir, 'LICENSE'), 'Customer project license\n');
     writeFileSync(join(projectDir, 'COPYRIGHT'), 'Customer project copyright\n');
@@ -128,7 +128,7 @@ test('--agent github-copilot installs assets without workspace MCP registration'
     assert.ok(existsSync(join(projectDir, '.github', 'skills', 'upgrade-hop', 'SKILL.md')), 'upgrade-hop command should port to a Skill');
     assert.ok(existsSync(join(projectDir, '.github', 'instructions', 'no-core-overrides.instructions.md')), 'guardrails should port to instructions');
     assert.ok(existsSync(join(projectDir, '.github', 'copilot-instructions.md')), 'CLAUDE.md should port to copilot-instructions.md');
-    assert.ok(existsSync(join(projectDir, '.github', 'context', '.ccua-version')), 'version marker should be written under .github/context');
+    assert.ok(existsSync(join(projectDir, '.github', 'context', '.commerce-upgrade-version')), 'version marker should be written under .github/context');
     assertLegalNotices(projectDir, '.github');
     assert.ok(existsSync(join(projectDir, 'docs', 'security-migration.md')));
     assert.ok(existsSync(join(projectDir, '.github', 'scripts', 'normalize_uct.py')));
@@ -152,7 +152,7 @@ test('--agent github-copilot installs assets without workspace MCP registration'
 function assertLegalNotices(projectDir, agentDir) {
   for (const filename of ['LICENSE', 'COPYRIGHT']) {
     assert.equal(
-      readFileSync(join(projectDir, agentDir, 'ccua-legal', filename), 'utf8'),
+      readFileSync(join(projectDir, agentDir, 'commerce-upgrade-legal', filename), 'utf8'),
       readFileSync(join(repoRoot, filename), 'utf8')
     );
   }
@@ -162,15 +162,15 @@ function assertLegalNotices(projectDir, agentDir) {
 
 for (const [agent, agentDir] of [['claude-code', '.claude'], ['github-copilot', '.github']]) {
   test(`update refreshes legal notices without changing customer licensing (${agent})`, () => {
-    const projectDir = mkdtempSync(join(repoRoot, '.ccua-update-test-'));
+    const projectDir = mkdtempSync(join(repoRoot, '.commerce-upgrade-update-test-'));
     try {
       writeFileSync(join(projectDir, 'LICENSE'), 'Customer project license\n');
       writeFileSync(join(projectDir, 'COPYRIGHT'), 'Customer project copyright\n');
       mkdirSync(join(projectDir, agentDir, 'context'), { recursive: true });
-      mkdirSync(join(projectDir, agentDir, 'ccua-legal'), { recursive: true });
-      writeFileSync(join(projectDir, agentDir, 'context', '.ccua-version'), '0.0.0\n');
-      writeFileSync(join(projectDir, agentDir, 'ccua-legal', 'LICENSE'), 'Outdated notice\n');
-      writeFileSync(join(projectDir, agentDir, 'ccua-legal', 'COPYRIGHT'), 'Outdated copyright\n');
+      mkdirSync(join(projectDir, agentDir, 'commerce-upgrade-legal'), { recursive: true });
+      writeFileSync(join(projectDir, agentDir, 'context', '.commerce-upgrade-version'), '0.0.0\n');
+      writeFileSync(join(projectDir, agentDir, 'commerce-upgrade-legal', 'LICENSE'), 'Outdated notice\n');
+      writeFileSync(join(projectDir, agentDir, 'commerce-upgrade-legal', 'COPYRIGHT'), 'Outdated copyright\n');
       const instructionFile = agent === 'claude-code'
         ? join(projectDir, 'CLAUDE.md') : join(projectDir, '.github', 'copilot-instructions.md');
       writeFileSync(instructionFile, 'User customized instructions\n');
@@ -201,7 +201,7 @@ for (const [agent, agentDir] of [['claude-code', '.claude'], ['github-copilot', 
 }
 
 test('integrity: update reports/repairs tampered and injected instruction files', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-integrity-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-integrity-'));
   try {
     const setup = runSetup(dir, ['--agent', 'github-copilot', '--install-type', 'fresh', '--environment', 'bare-metal']);
     assert.equal(setup.status, 0, setup.stderr);
@@ -237,23 +237,23 @@ function setupGithub(dir) {
 const runUpdate = (dir) => spawnSync(process.execPath, [join(repoRoot, 'scripts', 'update-project.mjs'), '--project', dir], { encoding: 'utf8' });
 
 test('integrity: setup never writes through a planted manifest symlink', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-integrity-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-integrity-'));
   try {
     const victim = join(dir, 'victim.txt');
     writeFileSync(victim, 'keep');
     mkdirSync(join(dir, '.github', 'context'), { recursive: true });
-    symlinkSync(victim, join(dir, '.github', 'context', '.ccua-manifest.json'));
+    symlinkSync(victim, join(dir, '.github', 'context', '.commerce-upgrade-manifest.json'));
     setupGithub(dir);
     assert.equal(readFileSync(victim, 'utf8'), 'keep');
-    assert.equal(lstatSync(join(dir, '.github', 'context', '.ccua-manifest.json')).isSymbolicLink(), false);
+    assert.equal(lstatSync(join(dir, '.github', 'context', '.commerce-upgrade-manifest.json')).isSymbolicLink(), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('integrity: repair keeps context overlays, handles type swaps and corrupt manifests', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-integrity-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-integrity-'));
   try {
     setupGithub(dir);
-    const manifest = join(dir, '.github', 'context', '.ccua-manifest.json');
+    const manifest = join(dir, '.github', 'context', '.commerce-upgrade-manifest.json');
     const overlay = join(dir, '.github', 'context', 'project-guidance.md');
     writeFileSync(overlay, 'project notes');
     writeFileSync(manifest, '{"trunc');
@@ -272,15 +272,15 @@ test('integrity: repair keeps context overlays, handles type swaps and corrupt m
 });
 
 test('integrity: clean pre-manifest install gains a manifest; older package never downgrades', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ccua-integrity-'));
+  const dir = mkdtempSync(join(tmpdir(), 'commerce-upgrade-integrity-'));
   try {
     setupGithub(dir);
-    const manifest = join(dir, '.github', 'context', '.ccua-manifest.json');
+    const manifest = join(dir, '.github', 'context', '.commerce-upgrade-manifest.json');
     rmSync(manifest);
     assert.equal(runUpdate(dir).status, 0);
     assert.equal(existsSync(manifest), true);
 
-    const marker = join(dir, '.github', 'context', '.ccua-version');
+    const marker = join(dir, '.github', 'context', '.commerce-upgrade-version');
     writeFileSync(marker, '99.0.0\n');
     const target = join(dir, '.github', 'agents', readdirSync(join(dir, '.github', 'agents'))[0]);
     writeFileSync(target, 'newer project content');
@@ -295,7 +295,7 @@ test('integrity: clean pre-manifest install gains a manifest; older package neve
 for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.github']]) {
   for (const action of ['setup', 'update']) {
     test(`${action} removes retired assessment assets and preserves project data (${agent})`, () => {
-      const project = mkdtempSync(join(repoRoot, '.ccua-setup-test-'));
+      const project = mkdtempSync(join(repoRoot, '.commerce-upgrade-setup-test-'));
       try {
         assert.equal(runSetup(project, ['--agent', agent]).status, 0);
         const retired = base === '.claude'

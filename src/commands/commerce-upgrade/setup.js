@@ -120,7 +120,8 @@ class SetupCommand extends Command {
 }
 
 SetupCommand.description = 'Install the Adobe Commerce Upgrade Toolkit into a Commerce project (first-time setup). ' +
-  'Use --agent to pick the toolkit flavour, or run `ccua:agent:select` for an interactive prompt.'
+  'Use --agent to pick the toolkit flavour, or run `commerce-upgrade:agent:select` for an interactive prompt.'
+
 
 SetupCommand.flags = {
   project: Flags.string({
@@ -143,10 +144,10 @@ SetupCommand.flags = {
 }
 
 SetupCommand.examples = [
-  '$ aio ccua:setup',
-  '$ aio ccua:setup --project /path/to/commerce/project',
-  '$ aio ccua:setup --install-type fresh --environment warden',
-  '$ aio ccua:setup --agent github-copilot',
+  '$ aio commerce-upgrade:setup',
+  '$ aio commerce-upgrade:setup --project /path/to/commerce/project',
+  '$ aio commerce-upgrade:setup --install-type fresh --environment warden',
+  '$ aio commerce-upgrade:setup --agent github-copilot',
 ]
 
 module.exports = SetupCommand

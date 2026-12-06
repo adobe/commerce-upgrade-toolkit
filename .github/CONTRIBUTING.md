@@ -81,10 +81,10 @@ stored prompt injection that affects every developer using the repository. There
 - Treat unexpected changes to these files as potential prompt injection attempts.
 - Toolkit-managed files are never hand-edited in a Commerce project. Put project-specific
   guidance in `.github/context/` (or `.claude/context/`) overlay files instead.
-- Run `aio ccua:update` only from the official npm package and verify it first with
+- Run `aio commerce-upgrade:update` only from the official npm package and verify it first with
   `npm audit signatures`.
-- `aio ccua:setup` / `aio ccua:update` record a SHA-256 manifest
-  (`<flavour>/context/.ccua-manifest.json`). `update` reports local tampering against it,
+- `aio commerce-upgrade:setup` / `aio commerce-upgrade:update` record a SHA-256 manifest
+  (`<flavour>/context/.commerce-upgrade-manifest.json`). `update` reports local tampering against it,
   overwrites managed files with the canonical package content, removes unexpected files, and
   fails if the result does not match. Run it in CI or as a pre-flight check with
   `node <toolkit>/scripts/verify-integrity.mjs --project .`. It exits 2 on drift in

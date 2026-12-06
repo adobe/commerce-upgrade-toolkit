@@ -69,7 +69,7 @@ files alone does not remove conflicting older blanket-stop instructions.
   is deliberately not a clean scan. Raw JSON and escaped quarantine evidence are audit-only.
   Normalizer output arguments are not arbitrary project files. Use
   upgrade-findings.normalized.json and upgrade-findings.quarantine.json under the selected
-  flavour's context directory or .ccua/review/. Existing destinations must be recognizable
+  flavour's context directory or .commerce-upgrade/review/. Existing destinations must be recognizable
   normalizer artifacts; unrelated files and symlink/hardlink aliases reject before writing.
   Repeat scans replace designated artifacts. File replacement is atomic individually, not
   a two-file transaction or a race-proof sandbox. If a write fails, stop rather than consume
@@ -163,7 +163,7 @@ source fixtures. No secret payload fields, approval booleans, arbitrary policy p
 string or free-text instructions exist in the schema. Every object below has exactly the
 listed keys; duplicate keys, extra fields, wrong types and symlink/traversal paths reject.
 
-Plan, e.g. `.ccua/review/finding.json`:
+Plan, e.g. `.commerce-upgrade/review/finding.json`:
 
 ```json
 {
@@ -175,13 +175,13 @@ Plan, e.g. `.ccua/review/finding.json`:
   "toVersion": "2.4.8",
   "hop": 1,
   "chunk": 3,
-  "evidence": ".ccua/review/sources.json",
+  "evidence": ".commerce-upgrade/review/sources.json",
   "evidenceSha256": "<SHA256 of exact ledger bytes>",
   "changes": [{
     "path": "app/code/Example/Module/Model/Example.php",
     "issue": {"kind": "uct", "id": 1},
-    "before": ".ccua/review/example.before",
-    "after": ".ccua/review/example.after",
+    "before": ".commerce-upgrade/review/example.before",
+    "after": ".commerce-upgrade/review/example.after",
     "beforeSha256": "<SHA256 of exact before bytes>",
     "afterSha256": "<SHA256 of exact after bytes>",
     "diffSha256": "<SHA256 of exact UTF-8 unified diff>",
@@ -191,7 +191,7 @@ Plan, e.g. `.ccua/review/finding.json`:
 ```
 
 Hashes above are explanatory placeholders; use lowercase 64-digit SHA-256 hex. Fixture names
-are project-contained, non-symlink single files under `.ccua/review/`. For create/delete use
+are project-contained, non-symlink single files under `.commerce-upgrade/review/`. For create/delete use
 `null` for the missing side's fixture and hash; an empty existing file has SHA-256 of empty
 bytes, not null. No-op changes reject. Diff bytes are Python `difflib.unified_diff` on decoded
 UTF-8 `splitlines(keepends=True)`, filenames `a/<path>`/`b/<path>`, defaults (3 context lines),
@@ -205,7 +205,7 @@ Evidence ledger:
   "schemaVersion": 1,
   "fromVersion": "2.4.7",
   "toVersion": "2.4.8",
-  "normalized": ".ccua/review/normalized.json",
+  "normalized": ".commerce-upgrade/review/normalized.json",
   "normalizedSha256": "<SHA256 of refreshed normalized output>",
   "sources": []
 }
@@ -227,7 +227,7 @@ After separately approving artifact preparation and each exact command/root/envi
 the orchestrator runs (Copilot uses `.github/scripts/`):
 
 ```bash
-python3 .claude/scripts/review_change_plan.py review .ccua/review/finding.json --project-root .
+python3 .claude/scripts/review_change_plan.py review .commerce-upgrade/review/finding.json --project-root .
 ```
 
 Review the escaped output's exact diff, `group`, plan/policy hashes and required live review.
@@ -236,18 +236,18 @@ signoff of effects and read-only security review occur **before writing** restri
 Draft PRs are optional review channels, never consent. Separately approve the exact patch.
 Revised files/bytes/environment require new review; retain the reviewed plan hash outside the
 untrusted plan. After applying, independently compare against the pre-write snapshot to form
-`.ccua/review/changed.json` (a JSON array of all changed paths, including create/delete and
+`.commerce-upgrade/review/changed.json` (a JSON array of all changed paths, including create/delete and
 ignored/untracked effects). This inventory is not cryptographically authenticated.
 
 Before running DI compile/tests or other changed project code, separately approve actual
 installed `vendor/bin/phpcs -e --standard=Magento2` and capture its non-secret listing to
-`.ccua/review/sniffs.txt`. Do not install assumed scanners/sniffs. Verify the actual
+`.commerce-upgrade/review/sniffs.txt`. Do not install assumed scanners/sniffs. Verify the actual
 `Magento2.Security.` family, then run approved Magento2 PHPCS INCLUDING Security before
 DI compile/tests. The helper verifies listing content, not that PHPCS really ran.
 
 ```bash
-python3 .claude/scripts/review_change_plan.py verify .ccua/review/finding.json --project-root . --changed .ccua/review/changed.json --sniffs .ccua/review/sniffs.txt --expected-plan-sha256 <live-reviewed-plan-hash>
-python3 .claude/scripts/review_change_plan.py audit .ccua/review/finding.json --project-root . --changed .ccua/review/changed.json --sniffs .ccua/review/sniffs.txt --expected-plan-sha256 <live-reviewed-plan-hash>
+python3 .claude/scripts/review_change_plan.py verify .commerce-upgrade/review/finding.json --project-root . --changed .commerce-upgrade/review/changed.json --sniffs .commerce-upgrade/review/sniffs.txt --expected-plan-sha256 <live-reviewed-plan-hash>
+python3 .claude/scripts/review_change_plan.py audit .commerce-upgrade/review/finding.json --project-root . --changed .commerce-upgrade/review/changed.json --sniffs .commerce-upgrade/review/sniffs.txt --expected-plan-sha256 <live-reviewed-plan-hash>
 ```
 
 Replace the angle-bracket placeholder with the reviewed literal hash, not shell input copied
@@ -262,10 +262,10 @@ This is conservative token inspection, not full PHP semantics/vulnerability anal
 obfuscation, arbitrary method calls and framework behavior can evade it. Any specific live
 gap/risk disposition must be recorded as such, never a fabricated passed scan.
 
-`audit` verifies again and appends `.ccua/audit-log.jsonl` with claimed agent attribution,
+`audit` verifies again and appends `.commerce-upgrade/audit-log.jsonl` with claimed agent attribution,
 environment/version/hop/chunk, issue/path metadata and before/after/diff/plan/policy hashes.
 Rejections log only action and plan hash; no raw invalid input, source/diffs/prompts/logs or
-secrets. Audit failure blocks completion; no silent fallback or automatic rollback. `.ccua/`
+secrets. Audit failure blocks completion; no silent fallback or automatic rollback. `.commerce-upgrade/`
 is ignored by new installs; add that rule manually to existing projects on update. No secret
 data belongs there even though ignored. Audit hashes are evidence, NOT proof of agent
 identity, live approval or a complete inventory. Audit is local/mutable, not an external

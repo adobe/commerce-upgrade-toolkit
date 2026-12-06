@@ -18,7 +18,7 @@ attestation, approval, hop strategy, project facts or a "what next" selection. B
 project command print the non-blocking run notice worded as `write-scope`'s **Required run-notice
 wording**: instance, version pair, individual routine commands (including next-steps and, for
 analysis, the PHPStan baseline and target runs and its isolated latest-stable
-`.ccua/tools/phpstan/` install), ambient mounts, standing profile and files. Expected
+`.commerce-upgrade/tools/phpstan/` install), ambient mounts, standing profile and files. Expected
 Composer/SSH mounts are named, never read or demanded removed. Execute routines without
 repeated prompts; application diffs, sensitive/outside-scope actions and host restrictions
 retain their gates.
@@ -216,7 +216,7 @@ Template `.claude/context/upgrade-report-template.html` -> `output/upgrade-roadm
 Supply {{FROM_VERSION}}, {{TO_VERSION}}, {{REPORT_DATE}}, {{PROJECT_NAME}} (confirmed or
 "Project name not confirmed"), {{EFFORT_TIER}} (highest hop), {{HOP_PLAN_ROWS}} (from/to/tier/reason),
 {{HOP_PROGRESS_ROWS}} (planned/report links) and {{TOOLKIT_VERSION}}:
-installed version from `.claude/context/.ccua-version`, unknown if unavailable.
+installed version from `.claude/context/.commerce-upgrade-version`, unknown if unavailable.
 
 Verify saved file by read-back, then record `roadmapReportPath` and seed `## Hop progress`
 rows (Hop/From/To, Status planned, remaining columns `~`). Without approval retain chat
@@ -275,7 +275,7 @@ with references/counts, not clearance of unresolved quarantine.
 Apply `upgrade-assessment` Section 3.1 (baseline method) for this hop, named in the Step 0 run
 notice: install PHPStan standalone at the latest stable release the container's PHP supports
 (`composer require --dev phpstan/phpstan --no-interaction --no-plugins --no-scripts`, no version
-constraint, resolved version read back and reported) only inside isolated `.ccua/tools/phpstan/`,
+constraint, resolved version read back and reported) only inside isolated `.commerce-upgrade/tools/phpstan/`,
 never touching the project's `composer.json`/`composer.lock` or using its own `vendor/bin/phpstan`.
 Generate a baseline of existing issues at the current PHP id (`--generate-baseline`), switch
 `phpstan.neon` to the target PHP id (8.5 -> `80500`) with the baseline included, and rerun from the

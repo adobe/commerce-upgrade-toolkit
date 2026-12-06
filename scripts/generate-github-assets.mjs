@@ -5,7 +5,7 @@
 //
 //   agents/*.md              -> .github/agents/*.agent.md      (tools frontmatter translated)
 //   skills/<name>.md         -> .github/skills/<name>/SKILL.md (same format, add frontmatter)
-//   commands/*.md            -> .github/skills/<name>/SKILL.md (all ccua commands in
+//   commands/*.md            -> .github/skills/<name>/SKILL.md (all toolkit commands in
 //                                SKILL_COMMANDS below are phase-gated/resumable
 //                                orchestrations, not one-shot prompts)
 //   guardrails/*.md           -> .github/instructions/*.instructions.md
@@ -29,7 +29,7 @@ const root = path.resolve(__dirname, '..')
 const claudeDir = path.join(root, '.claude')
 const githubDir = path.join(root, '.github')
 
-// All ccua commands in SKILL_COMMANDS are phase-gated / resumable orchestrations with bundled
+// All toolkit commands in SKILL_COMMANDS are phase-gated / resumable orchestrations with bundled
 // report assets, so all become Skills rather than Prompts — there is no simple one-shot command
 // in this toolkit that maps cleanly to a Copilot .prompt.md file.
 const SKILL_COMMANDS = new Set([
@@ -137,7 +137,7 @@ function portClaudePaths (text) {
   text = text.replace(/\.claude\/skills\/([a-zA-Z0-9_-]+)\.md/g, '.github/skills/$1/SKILL.md')
   // guardrails/<name>.md -> instructions/<name>.instructions.md
   text = text.replace(/\.claude\/guardrails\/([a-zA-Z0-9_-]+)\.md/g, '.github/instructions/$1.instructions.md')
-  // commands/<name>.md -> skills/<name>/SKILL.md (all ccua commands are phase-gated)
+  // commands/<name>.md -> skills/<name>/SKILL.md (all toolkit commands are phase-gated)
   text = text.replace(/\.claude\/commands\/([a-zA-Z0-9_-]+)\.md/g, (m, name) => {
     return SKILL_COMMANDS.has(name) ? `.github/skills/${name}/SKILL.md` : `.github/prompts/${name}.prompt.md`
   })

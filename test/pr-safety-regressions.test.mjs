@@ -215,7 +215,7 @@ test('extension provenance and UCT ownership preserve reviewed evidence and gate
     assert.match(extensions, /keep compatibility UNKNOWN and blocking/);
     const uct = skill('uct-install');
     assert.match(uct, /Execution ownership \(all steps\)/);
-    assert.match(uct, /var\/ccua\/uct-standalone/);
+    assert.match(uct, /var\/commerce-upgrade\/uct-standalone/);
     assert.match(uct, /automatically runs authorized probe, capture, scan and normalization/);
     assert.match(uct, /local\/dev non-production/);
     assert.match(uct, /It never auto-retries/);
