@@ -89,8 +89,6 @@ function runScript (scriptPath, args) {
 class AgentSelect extends Command {
   async run () {
     const { flags } = await this.parse(AgentSelect)
-    const { validateCodegraphOptions } = await import('../../../../scripts/lib/codegraph-policy.mjs')
-    validateCodegraphOptions({ enableCodegraph: flags['enable-codegraph'], skipCodegraph: flags['skip-codegraph'] })
 
     showBanner()
     checkPrereqs()
@@ -113,8 +111,6 @@ class AgentSelect extends Command {
     const args = ['--project', projectRoot, '--agent', agent]
     if (flags['install-type']) args.push('--install-type', flags['install-type'])
     if (flags.environment) args.push('--environment', flags.environment)
-    if (flags['enable-codegraph']) args.push('--enable-codegraph')
-    if (flags['skip-codegraph']) args.push('--skip-codegraph')
 
     try {
       await runScript(setupScript, args)
@@ -134,8 +130,6 @@ AgentSelect.examples = [
 ]
 
 AgentSelect.flags = {
-  'enable-codegraph': Flags.boolean({ description: 'Request CodeGraph activation (currently blocked: approved profile unavailable)' }),
-  'skip-codegraph': Flags.boolean({ description: 'Keep CodeGraph disabled (the default)' }),
   agent: Flags.string({
     char: 'a',
     description: 'agent toolkit to install (skips the interactive prompt)',

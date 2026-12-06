@@ -10,7 +10,7 @@ Read @.claude/guardrails/untrusted-data.md
 Read @.claude/guardrails/write-scope.md
 Read @.claude/guardrails/secure-code-generation.md
 Apply only the live-approved exact diff; execute authorized routines and separately approved outside-scope commands
-in the attested local/dev non-production host. No web research or CodeGraph grants.
+in the standing local/dev non-production host. No web research grants.
 
 Read @.claude/skills/plugin-patterns.md
 Read @.claude/skills/di-xml-patterns.md

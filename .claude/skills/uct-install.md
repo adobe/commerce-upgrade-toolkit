@@ -1,7 +1,7 @@
 # Skill: uct-install
 
 Checks and invokes an already-installed Upgrade Compatibility Tool (UCT), and provides
-an approved, project-local installation procedure when it is unavailable. `/upgrade-assess` and
+an approved, project-local installation procedure when it is unavailable. `/upgrade-assessment` and
 `/upgrade-hop <version>` apply the prerequisite below before scan-dependent reporting.
 The no-argument `/upgrade-hop` roadmap does not require UCT.
 
@@ -281,7 +281,7 @@ python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mo
 **Composer mode** (use the live-reviewed `bin-dir` path if it differs from `vendor/bin`):
 
 ```bash
-python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mode file -- \
+python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mode file --mutagen-flush -- \
   {containerPrefix} php -d memory_limit=-1 vendor/bin/uct upgrade:check . \
   --current-version={installedVersion} \
   --coming-version={resolvedTargetVersion} \
@@ -300,7 +300,7 @@ python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mo
   --min-issue-level=warning --no-interaction
 ```
 
-For `/upgrade-assess`, run the same single capture with `--min-issue-level=critical` per
+For `/upgrade-assessment`, run the same single capture with `--min-issue-level=critical` per
 `upgrade-assessment`. Use file mode only if the selected executable's reviewed help supports
 `--json-output-path`; do not reuse Magento-only flags.
 
@@ -322,7 +322,7 @@ edition is inferred automatically from the target directory's own installed pack
 branch needs no separate cloud/enterprise/community handling):
 
 ```bash
-python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mode file -- \
+python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mode file --mutagen-flush -- \
   {containerPrefix} php -d memory_limit=-1 {uctStandalonePath}/bin/uct upgrade:check . \
   --current-version={installedVersion} \
   --coming-version={resolvedTargetVersion} \
@@ -337,7 +337,7 @@ Adobe's own troubleshooting guidance — a low memory limit can otherwise cause 
 silently produce empty output rather than a clear error.
 
 Do not assume every tool version emits the documented schema. All modes must pass
-`upgrade-uca-scan`'s deterministic normalization before TOON or CodeGraph. Unsupported
+`upgrade-uca-scan`'s deterministic normalization before TOON. Unsupported
 schemas/codes remain counted audit-quarantine blockers for human review, never a passed scan.
 
 If the selected executable becomes unavailable, return to the shared prerequisite and
@@ -358,6 +358,21 @@ The helper creates a private no-follow capture, rejects unsafe final destination
 launch, and atomically publishes only after rechecking them. Unrecognized prior raw artifacts
 require human archival before retry. Failed captures retain private audit files for human
 review; never consume a stale report. Exit 0 means capture completed, not a clean UCT scan.
+**Mutagen sync:** when UCT runs inside the container in file mode, Mutagen replaces the
+container-written capture file on the host. The helper then fails in "capture validation" with
+"capture path changed" (new inode) or "empty UCT report" (sync not yet delivered), even though the
+scan succeeded. Every file-mode command that runs UCT inside the container (Composer mode and
+Standalone fallback mode, i.e. the `{containerPrefix}` modes) therefore passes `--mutagen-flush`: after the
+scan the helper flushes the single active Mutagen session whose alpha path is the project root
+(`mutagen sync list` / `mutagen sync flush`), then re-opens the synced capture file no-follow inside its
+private 0700 folder and validates it as a regular single-link file. When Mutagen is not installed or no
+session syncs the project, the flag does nothing and the strict descriptor check applies unchanged, so keep
+it in those commands for every Docker type. Always include it exactly as shown; omitting it reproduces the
+failure on Mutagen-synced projects (Warden). Stdout mode (in-project `bin/magento`) and External runner mode
+write directly on the host and do not need it. Alternative: keep `.claude/context/.uct-capture-*`
+(or `.github/context/...`) out of Mutagen sync. Never bypass or weaken the capture check otherwise.
+Name `mutagen sync list` and `mutagen sync flush` (run by the helper itself, read-only/forced sync cycle,
+no config change) in the live approval's routine command list for these modes.
 The helper executes approved argv without a shell; it is not a sandbox or consent mechanism
 and cannot restrict filesystem authority of malicious project code or same-user attackers.
 

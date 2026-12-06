@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<!--
+Copyright 2026 Adobe. All rights reserved.
+This file is licensed to you under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License. You may obtain a copy
+of the License at http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software distributed under
+the License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR REPRESENTATIONS
+OF ANY KIND, either express or implied. See the License for the specific language
+governing permissions and limitations under the License.
+SPDX-License-Identifier: Apache-2.0
+
+Shared report shell: same tokens, header, tab bar, filter chips and print rules as the
+PRE-HOP PLAN report (see report-branding "Shared HTML layout"). Full width, no max-width.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Adobe Commerce Upgrade Assessment — {{FROM_VERSION}} → {{TO_VERSION}}</title>
+<style>
+:root {
+  --brand-accent: #eb1000;
+  --report-ink: #181818;
+  --report-muted: #505050;
+  --report-surface: #ffffff;
+  --report-background: #f5f5f5;
+  --report-border: #d5d5d5;
+  --report-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+body { font-family: var(--report-font); background: var(--report-background); color: var(--report-ink); margin: 0; font-size: 14px; line-height: 1.5; }
+:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
+.header { background: var(--report-surface); border-top: 5px solid var(--brand-accent); padding: 20px 28px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+.header h1 { margin: 0 0 4px 0; font-size: 22px; }
+.header .meta { color: var(--report-muted); font-size: 13px; }
+.pill { display: inline-block; padding: 3px 12px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #dbeafe; color: #1d4ed8; margin-left: 10px; vertical-align: middle; }
+.evidence-banner { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 12px 18px; margin: 16px 28px 0 28px; border-radius: 6px; font-size: 13px; }
+.evidence-banner strong { display: block; margin-bottom: 4px; font-size: 13.5px; }
+.status-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.page { padding: 16px 28px 0 28px; width: 100%; }
+.intro { font-size: 13px; color: var(--report-muted); margin: 0 0 14px 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 2px solid var(--report-border); }
+.tab-btn { background: none; border: none; padding: 10px 16px; font-size: 13.5px; font-weight: 600; color: var(--report-muted); cursor: pointer; border-bottom: 3px solid transparent; }
+.tab-btn.active { color: var(--brand-accent); border-bottom: 3px solid var(--brand-accent); }
+.tab-content { overflow-x: auto; display: none; background: var(--report-surface); border: 1px solid var(--report-border); border-top: none; padding: 20px; border-radius: 0 0 8px 8px; }
+.tab-content.active { display: block; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+table.fixed { table-layout: fixed; }
+th.nw, td.nw { white-space: nowrap; }
+td small, th small { color: var(--report-muted); font-weight: 400; text-transform: none; letter-spacing: 0; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--report-border); vertical-align: top; overflow-wrap: anywhere; }
+th { background: #fafafa; font-size: 12px; text-transform: uppercase; letter-spacing: .02em; color: var(--report-muted); }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+.badge.critical { color: #b91c1c; background: #fee2e2; }
+.badge.high { color: #9a3412; background: #ffedd5; }
+.badge.medium, .badge.deprecated { color: #92400e; background: #fef3c7; }
+.badge.low { color: #1d4ed8; background: #dbeafe; }
+.badge.ok { color: #166534; background: #dcfce7; }
+.badge.unknown { color: #505050; background: #f5f5f5; }
+.filters { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 14px; }
+.filter-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.filter-group > span { font-size: 12px; color: var(--report-muted); font-weight: 600; }
+.filter-btn { border: 1px solid var(--report-border); background: var(--report-surface); padding: 4px 10px; border-radius: 5px; font-size: 12px; cursor: pointer; }
+.filter-btn.active { background: var(--report-ink); color: #fff; border-color: var(--report-ink); }
+.subhead { font-size: 14px; font-weight: 700; margin: 18px 0 4px 0; }
+code { background: #f1f1f1; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report-muted); }
+@page { size: A4; margin: 14mm; }
+@media print {
+  .tabs, .filters { display: none !important; }
+  .tab-content { display: block !important; border: none; padding: 12px 0; }
+  tr.row-hidden, tbody tr { display: table-row !important; }
+  body { font-size: 10pt; background: #fff; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Adobe Commerce Upgrade Assessment <span class="pill">{{FROM_VERSION}} → {{TO_VERSION}}</span></h1>
+  <div class="meta">Project: {{PROJECT_NAME}} · Hosting profile: {{HOSTING_PROFILE}} · Edition: {{EDITION}} · Report date: {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</div>
+  <div class="meta"><strong>{{REPORT_STATUS}}</strong> — Pre-upgrade compatibility assessment (customer-facing, read-only)</div>
+</div>
+
+<!-- Evidence status and blockers: always visible, outside the tabs -->
+<div class="evidence-banner">
+  <strong>Evidence status and blockers</strong>
+  <div class="status-chips">{{STATUS_CHIPS}}</div>
+  {{BLOCKER_SUMMARY}}
+</div>
+
+<div class="page">
+  <p class="intro">{{INTRO_PARAGRAPH}}</p>
+
+  <div class="tabs">
+    <button class="tab-btn active" onclick="showTab(0)">1. Code Compatibility</button>
+    <button class="tab-btn" onclick="showTab(1)">2. {{SERVICES_TAB_LABEL}}</button>
+    <button class="tab-btn" onclick="showTab(2)">3. Third-Party Modules</button>
+    <button class="tab-btn" onclick="showTab(3)">4. Custom Modules</button>
+    <button class="tab-btn" onclick="showTab(4)">5. Patches</button>
+  </div>
+
+  <!--
+  Filter pattern (repeat per filterable table). A filter bar names its table with data-table.
+  Each button sets one key; each <tr> carries the matching data-<key> attribute, e.g.
+  <tr data-severity="Deprecated" data-module="Vendor_Module" data-effort="S">.
+  Keys: severity, module, domain, effort, decision, action, status (use only what the table has).
+  -->
+  <div class="tab-content active">
+    <h2>1. Code Compatibility Assessment</h2>
+    <div class="subhead">1.1 PHP target version compatibility</div>
+    {{PHP_METHOD_NOTE}}
+    <div class="filters" data-table="php-table">{{PHP_FILTERS}}</div>
+    <table id="php-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{PHP_ROWS}}</tbody></table>
+    <div class="subhead">1.2 Adobe Commerce target version compatibility (UCT)</div>
+    <div class="filters" data-table="uct-table">{{UCT_FILTERS}}</div>
+    <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
+  </div>
+
+  <div class="tab-content">
+    <!-- {{SERVICES_TAB_LABEL}} / {{SERVICES_TITLE}}: "Cloud Services" / "Cloud Services Upgrade" for a Cloud profile,
+         otherwise "Platform Services" / "Platform Services Upgrade" with no Cloud-only content. -->
+    <h2>2. {{SERVICES_TITLE}}</h2>
+    <table id="services-table"><thead><tr><th>Service</th><th>Current Version</th><th>Upgrade Version</th><th>Comments</th></tr></thead><tbody>{{SERVICES_ROWS}}</tbody></table>
+    {{SERVICES_NOTES}}
+  </div>
+
+  <div class="tab-content">
+    <h2>3. Third-Party Module Compatibility</h2>
+    <div class="filters" data-table="thirdparty-table">{{THIRDPARTY_FILTERS}}</div>
+    <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision / Effort</th><th>Risk <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
+    <!-- Row cells: Package = name + small "Purpose · Domain" line; Target = version badge, or a short "Not resolved" badge
+         with a numbered footnote in {{THIRDPARTY_NOTES}} (never the long reason in the cell); Composer/Commerce (UCT)/PHP =
+         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision and Effort stacked;
+         Evidence as a small muted line under Risk. data-decision on each <tr> drives the filter chips. -->
+    {{THIRDPARTY_NOTES}}
+  </div>
+
+  <div class="tab-content">
+    <h2>4. Custom Modules Compatibility</h2>
+    <div class="filters" data-table="custom-table">{{CUSTOM_FILTERS}}</div>
+    <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Effort</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
+    {{CUSTOM_NOTES}}
+  </div>
+
+  <div class="tab-content">
+    <h2>5. Patches Compatibility</h2>
+    <div class="filters" data-table="patch-table">{{PATCH_FILTERS}}</div>
+    <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Effort</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
+    {{PATCH_NOTES}}
+  </div>
+
+  <p class="intro">This assessment reflects the analysis performed and is not proof of production readiness.</p>
+</div>
+
+<footer>Generated by Adobe Commerce Upgrade Toolkit · {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</footer>
+
+<script>
+function showTab(i) {
+  document.querySelectorAll('.tab-content').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });
+  document.querySelectorAll('.tab-btn').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });
+}
+// Filter bar markup: <div class="filter-group"><span>SEVERITY:</span>
+//   <button class="filter-btn active" onclick="setFilter(this,'severity','ALL')">ALL</button> ...</div>
+function setFilter(btn, key, value) {
+  var bar = btn.closest('.filters');
+  btn.parentElement.querySelectorAll('.filter-btn').forEach(function (b) { b.classList.remove('active'); });
+  btn.classList.add('active');
+  bar.dataset['f_' + key] = value;
+  var table = document.getElementById(bar.dataset.table);
+  table.querySelectorAll('tbody tr').forEach(function (row) {
+    var show = true;
+    Object.keys(bar.dataset).forEach(function (k) {
+      if (k.indexOf('f_') !== 0) return;
+      var want = bar.dataset[k];
+      if (want !== 'ALL' && row.getAttribute('data-' + k.slice(2)) !== want) show = false;
+    });
+    row.style.display = show ? '' : 'none';
+  });
+}
+</script>
+</body>
+</html>

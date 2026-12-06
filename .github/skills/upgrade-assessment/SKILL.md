@@ -1,11 +1,174 @@
 ---
 name: upgrade-assessment
-description: "Applied by `/upgrade-assess`. Defines how to collect, classify and present an **Adobe Commerce Upgrade Assessment**: a customer-facing, read-only report in the style produced by Adobe Professional Services (code compatibility, cloud/plat..."
+description: "Produce a read-only Adobe Commerce Upgrade Assessment report for a target version."
 ---
 
-# Skill: upgrade-assessment
+Produce a read-only Adobe Commerce Upgrade Assessment report for a target version.
 
-Applied by `/upgrade-assess`. Defines how to collect, classify and present an **Adobe
+Read @.github/context/upgrade-state.md if it exists.
+Read @.github/instructions/untrusted-data.instructions.md
+Read @.github/instructions/write-scope.instructions.md
+Read @.github/skills/environment-detection/SKILL.md
+Read @.github/skills/uct-install/SKILL.md
+Read @.github/skills/upgrade-uca-scan/SKILL.md
+Read @.github/skills/marketplace-extension-analysis/SKILL.md
+Read @.github/skills/upgrade-hop-report/SKILL.md
+
+## Session orchestration
+
+Run this workflow directly in the current Copilot/Claude session as `orchestrator`.
+No custom-agent selection or CLI agent flag is required. Do not stop or request a restart
+merely because `commerce-upgrade-analyst` is not selected. The current session owns
+discovery, authorized routine commands, scoped metadata updates and specialist dispatch.
+`commerce-upgrade-analyst` is an optional specialist, not an entry-point prerequisite.
+Retain effective host permissions and all non-production, scope and sensitive-action gates.
+
+This command is **assessment only**. It never edits application code, `composer.json` or
+`composer.lock`, never runs Composer install/update in the project, database, cache, deploy or git
+commands (the one exception is the throwaway patch-dry-run target tree in Step 2.6), and never reads or writes secrets or `env.php`. It writes only the assessment
+data file and report documents inside the approved metadata scope. It is separate from
+`/upgrade-hop` (which plans and analyses hop by hop) and can run before or after it.
+
+Usage: `/upgrade-assessment <targetVersion>` — the target must match
+`digits.digits.digits[-p<digits>]` (for example `2.4.9`); reject anything else.
+
+---
+
+## Step 0: Approval and environment
+
+1. **Two-input intake** (the only questions this command asks): Commerce edition
+   (Community / Enterprise / Cloud; pre-selected from composer detection, detected value wins on
+   mismatch) and target version (from `$ARGUMENTS` or `context/upgrade-state.md` `toVersion` if
+   present, otherwise a dropdown of newer releases). Reuse `editionType`/`toVersion` saved by
+   `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
+   Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
+   instance, version pair, individual routine commands (the `next-steps` status helper,
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside `.ccua/tools/phpstan/` only; PHPCompatibility likewise via `composer require --dev squizlabs/php_codesniffer phpcompatibility/php-compatibility` inside `.ccua/tools/phpcs/` only, installed automatically when the project has no usable `vendor/bin/phpcs`, with no extra question), one UCT
+   scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
+   read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
+   developer mounts (expected, never read, never a blocker), the standing local/dev non-production
+   profile and files written. Run routines automatically. If a production signal withdraws the
+   standing profile, return a human-run runbook for each blocked step.
+   Third-party target-release resolution (`composer_probe.py --op resolve|fetch` in the scratch
+   directory `.ccua/tools/resolve`, see the specification below, 3.5) is not routine: list it in
+   the notice as a separate exact-action step and run it only after that approval; if declined,
+   third-party Composer/UCT/PHP columns stay `Not assessed` with the reason.
+2. Apply `environment-detection` for `dockerType`, `containerPrefix`, PHP and service
+   versions, and detect the hosting profile (Cloud vs. on-premises) per
+   the specification below, Section 2.
+3. Determine `fromVersion` from the installed Commerce version; stop if it cannot be
+   determined or is not older than `targetVersion`.
+
+### Step 0a: UCT prerequisite
+
+Apply `uct-install`'s **Assessment prerequisite** before collecting UCT evidence or
+generating scan-dependent reports. Reuse its Magento, Composer and standalone probes in
+the verified environment; do not create a second detection or installation flow.
+Never install dependencies in this command except the `uct-install` Step 3 standalone UCT
+install into `var/ccua/uct-standalone`, and only after the user's explicit approval of that
+choice. If missing, offer that install, then re-probe afterward. If installation is declined or fails, continue only
+after the user's explicit incomplete-assessment choice; otherwise pause.
+Use the shared failure recovery for `execution-failed` and `normalization-unsupported`;
+installed tooling is not completed evidence. A later scan/capture/normalization failure
+requires a fresh explicit incomplete-report choice or stop, with its reason and follow-up.
+
+Carry the classified result into `sections.commerceCompatibility`. When unavailable,
+set `status: not-assessed`, `baselineRun: null`, `targetRun: null`,
+`differentialRows: []`, `debtCategories: []`, `quarantineCount: null`, and a non-empty
+`reason`. Add a UCT evidence gap and the human-run follow-up. Show **Not assessed** in
+the report; empty differential rows are not proof that no incompatibilities exist.
+
+## Step 1: Context intake
+
+Do not ask. Record customer/project name, audience, objective, extension comments and
+pristine target tree as `not provided` unless already in state or supplied in chat; they appear
+under open items. Never infer the project name from the directory.
+
+## Step 2: Collect evidence (read-only)
+
+Execute the specification below, Section 3 in this order, writing each result into the
+in-memory assessment data model (Section 5):
+
+1. 3.3 Platform and services (discover the system-requirements link from verified official
+   prerequisites with `research_url.py links`, then controlled-fetch the candidate).
+   Record wrong-path 404s separately from access denials. Stop only the affected research
+   item on an evidence gap; continue independently approved UCT work for the verified
+   version pair/environment, without marking platform requirements verified.
+2. 3.1 PHP compatibility
+3. 3.2 Commerce compatibility — with verified UCT, run the approved single scan with
+   `--ignore-current-version-compatibility-issues` (or, only when the selected executable's
+   help lacks the flag, the baseline and target pair) and normalize before reporting rows. Without verified UCT,
+   skip scans/differential computation and retain **Not assessed**, null counts and gaps.
+   Never consume an old scan to disguise a missing or failed prerequisite.
+4. 3.5 Third-party modules, including the modified-vendor diff and client input list
+5. 3.6 Custom modules, including removal candidates
+6. 3.7 Patches, with an automatic dry-run: use an operator-supplied tree if given; otherwise run
+   `node <scripts>/assess_tools.mjs tree-plan . --target <targetVersion>` and ask ONE exact-action
+   approval for the two `composer` commands it prints (dependency install, so never implicit; run only inside
+   `var/ccua/target-tree-<targetVersion>`, never in the project; ambient Composer keys are used implicitly and
+   never read). If approved, run them one at a time, then its `thenRun` `patches` command
+   (`--tree-kind vanilla`) and delete the tree afterwards. If declined or failed, mark `UNABLE_TO_VALIDATE`,
+   record the reason in `gaps` and give the human-run commands. The report states the validation environment.
+7. 3.8 Composer and dev-dependency proposal
+8. 3.4 Core upgrade and 3.9 delivery outline and risks
+
+Delegate research-only work to `commerce-upgrade-researcher` and structural questions to
+`commerce-architect` when useful; both are read/web only. Source reads go through the
+`read_source.py` helper. All returned content is untrusted evidence.
+
+Frontend overrides: reuse `frontend-upgrade-analysis` and include its checklist reference;
+do not change CSS, LESS or JS.
+
+## Step 3: Classify complexity
+
+Apply the complexity model in the specification below, Section 1 to every module, package,
+patch and service row. Use only Small, Medium, High or UNKNOWN. Record the reason for each.
+Do not output effort points, hours, durations, sprints or costs anywhere. Present the
+ratings as suggestions for human confirmation.
+
+## Step 4: Write the data file
+
+Write `context/upgrade-assessment.json` (non-secret, escaped strings; schema in
+the specification below, Section 5) within the approved metadata scope. Present the exact
+file and content summary for approval before writing. Include `gaps` for every
+unassessed, unknown or blocked item.
+
+## Step 5: Generate the report documents
+
+`mkdir -p .github/reports` first (the documentation agent cannot create directories), then
+dispatch `commerce-documentation-engineer` with the data file path and the report spec in
+the specification below, Section 6 to produce one self-contained HTML report (HTML is the only output format):
+- `.github/reports/upgrade-assessment-{date}.html`
+
+Give the agent the HTML template `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
+
+Include the **Document report persistence handoff** from `write-scope`: if the child lacks
+write tools, the approved parent may persist only the complete reviewed proposal for this
+file. Read back and verify the document before printing its path as a saved artifact.
+
+Unknown, blocked and not-assessed items must be visible in the report, inside the relevant
+table row. For unavailable UCT, the Commerce compatibility chapter explicitly says
+**Not assessed**, with the reason and manual installation/re-run instructions; never
+show a clean scan, zero critical findings or upgrade readiness. Retain quarantine blockers
+when scans did run. The report follows the PM five-chapter template in Section 6 and omits the
+internal chapters (core upgrade, Composer, complexity/delivery, open items). It must end
+with the one-line "not proof of production readiness" statement.
+
+## Step 6: Hand-off
+
+Finish by running `node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot --text`
+(Copilot uses `.github/scripts/` and `--agent github-copilot`) and print the checklist as text;
+ask no question. Human items stay human-run. Do the same when this command stops early.
+Print the path of the HTML report. No PDF, DOCX or Markdown export is produced.
+Also print the list of client inputs and sign-offs still required. This command always
+produces its report through the documentation agent, so it does not ask the Output Policy
+question.
+
+---
+
+# Assessment specification
+
+Applied by `/upgrade-assessment` (this command). Defines how to collect, classify and present an **Adobe
 Commerce Upgrade Assessment**: a customer-facing, read-only report in the style produced by
 Adobe Professional Services (code compatibility, cloud/platform services, core upgrade,
 third-party modules, custom modules, patches, Composer changes, complexity and delivery
@@ -68,38 +231,74 @@ Each section writes one object into the assessment data (Section 5). Every table
   (research via the allowlisted Adobe documentation, retrieved through `research_url.py`).
 - Scope: `app/code` and `app/design` only (never `vendor/`).
 - Routine-scope commands, run with the detected `containerPrefix` and typed arguments:
-  `vendor/bin/phpcs --standard=PHPCompatibility --runtime-set testVersion <phpVersion> app/code app/design`
-  and PHPStan (mandatory; see "PHPStan resolution" below).
-- **PHPStan resolution** (never touches the project's `composer.json`/`composer.lock`).
-  The PHP version is the target PHP of the hop being run, converted to PHPStan's id
-  (`major*10000 + minor*100`, for example PHP 8.5 -> `80500`):
-  1. Project has `vendor/bin/phpstan`: use it with the generated config from step 3.
-  2. Not installed: install it into an isolated tool directory, `.ccua/tools/phpstan/`
-     (gitignored, own `composer.json`), by running `composer require phpstan/phpstan
-     --no-interaction --no-plugins --no-scripts` inside that directory only. This exact
-     command and directory are named in the single Step 0 approval.
-  3. Generate `.ccua/tools/phpstan/phpstan.neon` containing only `parameters:` with
-     `phpVersion: <id>`, `level: 6` and `bootstrapFiles` (the project's `vendor/autoload.php`).
-     Scan paths are passed on the command line, like the PHPCompatibility run, so they resolve
-     from the project root. Run from the project root:
-     `vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --error-format=json --no-progress app/code app/design`
-     (or `.ccua/tools/phpstan/vendor/bin/phpstan` in the isolated case). Always use this
-     generated config so the hop's target `phpVersion` is applied; a project `phpstan.neon`
-     is not used for the assessment unless it already sets that same `phpVersion`.
-  4. Normalize results into `upgrade-findings.json` as a separate PHP section (distinct
-     from UCT). PHPCompatibility findings merge into the same PHP section.
-     Level 6 output is mostly type/missing-class hygiene, not target-PHP breakage. Count
-     only compatibility findings in the PHP section: messages whose text starts with
-     `Deprecated in PHP` / contains `is deprecated in PHP`, or whose identifier is one of
-     `parameter.implicitlyNullable`, `cast.deprecated`, `*.removed`, `function.deprecated`,
-     `method.deprecated`, `class.deprecated`, `constant.deprecated`, `property.deprecated`.
-     Report the remaining messages only as one excluded-total line (for example "6,058
-     level-6 type messages excluded"), never as PHP breakage. Group rows by rule and
-     module, and state that analysis emulates the target `phpVersion` on the container's
-     actual PHP, so it is static evidence, not a runtime test.
-  5. Only if the install or run fails (no network, no Composer, approval declined): record
-     `NOT ASSESSED` with the stated reason, a visible blocker and the exact human-run
-     commands. Never report PHP as clean when it was not analysed.
+  PHPCompatibility (see "PHPCompatibility resolution" below) and PHPStan (mandatory; see
+  "PHPStan resolution" below).
+- **PHPCompatibility resolution** (never touches the project's `composer.json`/`composer.lock`).
+  Never rely on the project's `vendor/bin/phpcs`, which is often absent. Install into the
+  isolated, gitignored tool directory `.ccua/tools/phpcs/` inside the verified container (flush
+  the Mutagen session first when a new directory is not yet visible): create a minimal
+  `composer.json` there, then run `composer require --dev squizlabs/php_codesniffer
+  phpcompatibility/php-compatibility --no-interaction --no-plugins --no-scripts` in that
+  directory only; list this exact command in the Step 0 run notice. Register the standard with
+  `php .ccua/tools/phpcs/vendor/bin/phpcs --config-set installed_paths
+  <abs>/.ccua/tools/phpcs/vendor/phpcompatibility/php-compatibility/PHPCompatibility`, then run
+  `php -d memory_limit=-1 .ccua/tools/phpcs/vendor/bin/phpcs --standard=PHPCompatibility
+  --runtime-set testVersion <targetPhp> --extensions=php,phtml --report=json
+  --report-file=.ccua/tools/phpcs/result.json app/code app/design` (exit 1 with findings is
+  expected). Merge results into the PHP section; warnings such as `MaybeASPOpenTagFound` are
+  often false positives, so mark them as review items. Record the resolved phpcs and
+  PHPCompatibility versions. Only if install or run fails record `NOT ASSESSED` with the reason
+  and the human-run commands.
+- **PHPStan resolution** (baseline method; never touches the project's `composer.json`/`composer.lock`).
+  Two PHP versions are used, each converted to PHPStan's id (`major*10000 + minor*100`, for
+  example PHP 8.3 -> `80300`, PHP 8.5 -> `80500`): the **current** PHP (the project's running
+  PHP, `phpVersion` from the live environment/state) and the **target** PHP of the hop being
+  run. PHPStan is always a standalone install of the latest stable release (never pinned to
+  one exact version), so the latest PHP version is supported even when the project ships an
+  older `vendor/bin/phpstan` (which is never used here).
+  1. Install into the isolated tool directory `.ccua/tools/phpstan/` (gitignored, own
+     `composer.json`; an older leftover constraint there is replaced), by running `composer require --dev phpstan/phpstan
+     --no-interaction --no-plugins --no-scripts` inside that directory only. No version
+     constraint: Composer picks the latest stable release the container's PHP supports (an old
+     project PHP gets a compatible older PHPStan). Run it every time so an outdated copy is
+     updated, then read the installed version with `.ccua/tools/phpstan/vendor/bin/phpstan
+     --version` and record that resolved version in the report; never state a fixed version.
+     If the installed release cannot emulate the target PHP (for example target 8.5 needs
+     PHPStan 2.1.32 or newer), record `NOT ASSESSED` with that reason. This exact command and directory are
+     named in the single Step 0 approval.
+  2. Write `.ccua/tools/phpstan/phpstan.neon` for the **current** PHP: `parameters:` with
+     `phpVersion: <currentId>`, `level: 6` and `tmpDir: tmp` (relative to the neon file).
+  3. Generate the baseline of existing issues from the project root (scan paths and the
+     autoload file resolve from there):
+     `php -d memory_limit=-1 .ccua/tools/phpstan/vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --autoload-file=vendor/autoload.php --no-progress --generate-baseline=.ccua/tools/phpstan/phpstan-baseline.neon app/code app/design`
+     PHPStan cannot put non-ignorable errors in a baseline (it warns "Some errors could not be
+     put into baseline", e.g. `class.notFound` for test classes extending an uninstalled
+     PHPUnit). Also save them for subtraction: write a second config
+     `.ccua/tools/phpstan/phpstan-current.neon` identical to step 2 and run the same command
+     with `-c .ccua/tools/phpstan/phpstan-current.neon --error-format=json` (no
+     `--generate-baseline`), keeping the JSON as the current-PHP result.
+  4. Rewrite `.ccua/tools/phpstan/phpstan.neon` for the **target** PHP: `includes:` with
+     `- phpstan-baseline.neon`, then `parameters:` with `phpVersion: <targetId>`, `level: 6`,
+     `tmpDir: tmp` and `reportUnmatchedIgnoredErrors: false`. Always use this generated config;
+     a project `phpstan.neon` is never used for the assessment.
+  5. Run the analysis again from the project root:
+     `php -d memory_limit=-1 .ccua/tools/phpstan/vendor/bin/phpstan analyse -c .ccua/tools/phpstan/phpstan.neon --autoload-file=vendor/autoload.php --error-format=json --no-progress app/code app/design`
+     Exit code 1 with findings is expected, not a failure; only a missing/invalid JSON result
+     or a crash is a failed run. The baseline suppresses every issue that already exists at the
+     current PHP, so the remaining findings are those introduced by the PHP change.
+  6. From the target result, drop every message with `ignorable: false` whose file and message
+     text also appear in the current-PHP JSON from step 3 (pre-existing, not caused by the PHP
+     change). Normalize the remaining findings into `upgrade-findings.json` as a separate PHP
+     section (distinct from UCT). PHPCompatibility findings merge into the same PHP section. Do not
+     otherwise filter by message text; the baseline is the filter. Group rows by rule and module and
+     record the current/target PHP ids and the baseline message count. State that findings
+     are not necessarily critical errors, that analysis emulates the target `phpVersion` on
+     the container's actual PHP, and that a clean result does not replace runtime testing on
+     the target PHP. If current and target PHP are equal, say so (no PHP change to assess).
+  7. Only if the install or either run fails (no network, no Composer, approval declined,
+     unknown current PHP): record `NOT ASSESSED` with the stated reason, a visible blocker
+     and the exact human-run commands. Never report PHP as clean when it was not analysed,
+     and never fall back to an unbaselined run presented as a compatibility result.
 - Output rows: severity, module, file:line, rule id, short escaped message, complexity.
 
 ### 3.2 Adobe Commerce (UCT) compatibility — single scan with current-version issues ignored
@@ -170,7 +369,55 @@ the target PHP, declared Commerce/framework constraints, Commerce `conflict` ent
 report's Domain, Purpose, PHP and Evidence columns; an open-ended constraint such as `>=7.3`
 only shows the installed release does not exclude the target PHP, not that the vendor tested
 it. Packages that cannot be evaluated stay `REVIEW`/`UNKNOWN` and are listed for client
-or vendor confirmation (never "Not assessed" without a stated reason). Then apply
+or vendor confirmation (never "Not assessed" without a stated reason). **Target-version resolution and analysis (required; target releases, not installed ones).**
+Installed-release evidence above is only the starting point. Compatibility is judged on the
+release Composer would actually install alongside the target Commerce version:
+
+1. **Composer resolution.** Run `composer_probe.py --op resolve --edition <community|enterprise>
+   --target-version <target> --target-php <targetPhp>` (the exact command, scratch directory
+   `.ccua/tools/resolve`, container and effects go into one separate exact-action approval; it
+   is not routine scope). It generates a throwaway composer.json (target product, the
+   project's third-party requirements as `*`, `config.platform.php` = target PHP, only
+   credential-free `composer` repositories) and runs a lock-only `composer update --no-install
+   --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
+   extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
+   are never touched. Resolve and fetch need Composer 2 (`--no-install`): if the container's
+   `composer --version` is 1.x, pass `--composer-bin composer2` when that binary exists, otherwise
+   report third-party resolution as `Not assessed` with that reason. If a configured repository answers 401/403, the helper drops
+   that repository (`excludedRepositories` in the output, host names only) and retries, so one
+   unauthenticated private repository never blocks packages served by the others. If the combined
+   set cannot be installed together, it isolates each package and returns, per package, `RESOLVED`
+   + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and transitive),
+   or `UNKNOWN` (authentication/network/budget; `reason: repository-unavailable` when the package
+   needs an excluded repository). It then re-resolves all `RESOLVED` packages together with the
+   target product (`resolvableSubsetCombined`), so the reported versions are jointly installable
+   including shared transitive dependencies; `jointBlockers` explains a failure. Packages from
+   private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show the reason in
+   the Target column, and go on the client input list with the instruction to supply Composer
+   credentials (never read by the agent) and re-run.
+2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
+   `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
+   package (`composer archive`) and extracts it with strict member validation into
+   `.ccua/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
+   Then, through the existing routine procedures, run UCT for the hop's version pair
+   against that directory (`uct-install`/`upgrade-uca-scan`; critical-only differential) and
+   PHPStan plus PHPCompatibility with the generated target-`phpVersion` config
+   (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
+   `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
+   cannot run stays `Not assessed` with its reason; it is never reported as clean.
+3. **Combine.** Save the resolve output plus the per-package maps (`uct`, `php`) to
+   `context/upgrade-findings-third-party.json` and run
+   `node .github/scripts/assess_tools.mjs third-party <projectDir> --php <targetPhp>
+   --assessment <file> --resolution context/upgrade-findings-third-party.json`. Each row
+   then carries `targetVersion` and three separate dimensions: `composerCompat`
+   (`Resolved`/`Unresolvable`/`Not assessed`), `commerceCompat` (UCT: `Compatible`/`Issues`/
+   `Not assessed`) and `phpTargetCompat` (`Compatible`/`Issues`/`Same PHP`/`Not assessed`).
+   The decision is derived from all three: `UNRESOLVABLE` -> `BLOCKED`; resolvable with UCT/PHP
+   findings -> `REVIEW`; resolvable but not analysed -> `REVIEW`/`UNKNOWN`; `KEEP`,
+   `UPGRADE_MINOR` and `UPGRADE_MAJOR` require a clean UCT/PHP analysis of the target release.
+   `validate` rejects a pass decision that rests on resolution alone.
+
+Then apply
 `marketplace-extension-analysis` for release-level compatibility evidence (its Step 1b runs
 `composer_probe.py` inside the verified container to find newer releases, using the container's
 ambient Composer keys without reading them; a failed probe leaves the package `UNKNOWN`), and assign exactly
@@ -225,34 +472,69 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 ### 3.7 Patches
 
 Collect the local inventory first with the read-only helper
-`node .github/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z>`. It reads
-`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+`node .github/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]`.
+It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
-table), `composer.json` `extra.patches`, and the installed
-`vendor/magento/quality-patches` catalogs. Per patch it returns type, target package and
-installed version, purpose, upstream ID, evidence and a verdict. When the catalog limits an
-Adobe patch to Commerce ranges that exclude the target, the verdict is `DROP` (fixed
-upstream per Adobe metadata, to be confirmed in the target release notes). Patches whose
-catalog entry targets another package (for example inventory) or is absent stay `REVIEW`
-with that reason. The installed catalog can be older than the target; say so and never
-treat a missing entry as a pass. Local hotfixes are `REVIEW` with
-"Dry-run required on <target> tree" until the operator supplies one. Inventory every patch
-from the hosting profile's sources (Section 2). Per patch record:
+table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
+catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package
+and installed version, purpose, upstream ID, `qpt` lifecycle metadata, `validation`
+(outcome, environment, detail), `recommendation` with `recommendationBasis`, evidence and a
+verdict. Rows also carry `purposeSource` (`qpt`, `readme`, `patch-header`, `diff-analysis`,
+`composer-description`, `package`) and, for local patches, `purposeEvidence` (header comment,
+touched files and symbols, added/removed line counts, README reason).
+
+**QPT metadata (`patches-info.json`)** is the data source of the official Quality Patches
+page. Use it for: description/purpose, categories and components, the `releases` the patch is
+listed for (`qpt.listedForTarget`, `qpt.latestListedRelease`), `deprecated`, `replacedWith`
+(superseding patch), `require` (prerequisite patches) and `requirements` (manual steps). A
+patch listed only for releases older than the target is "potentially obsolete or superseded",
+never auto-removed. The installed catalog can be older than the target; IDs it does not know
+are `UNKNOWN`, never a pass. Refresh with the target's quality-patches package where possible
+(`--qpt-info`).
+
+**Purpose.** Every row needs a meaningful purpose written for the reader: the issue fixed,
+the functionality affected and the intended behaviour change. Prefer the QPT description. For
+local patches, write an AI summary from `purposeEvidence` and the diff (read-only); state
+only what the evidence supports and mark inferred wording as inferred. `validate` rejects
+generic "Changes N file(s) in ..." purposes.
+
+**Dry-run validation.** Pass `--tree` to dry-run every local patch with `git apply --check`
+(read-only; never writes to the tree) against, in order of preference: (1) an isolated,
+upgraded copy of the project (`upgraded-project`), (2) a vanilla install of the target
+(`vanilla`). If no tree is supplied, run `assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>` (works for any
+target version; prints exact commands, runs nothing) and propose building that throwaway vanilla
+tree under `var/ccua/`. Creating it needs dependency installation, which is never automatic and
+needs exact-action approval, which `/upgrade-assessment` collects once, inside its single Step 0 approval (no second prompt); then run `patches` with the returned `thenRun` arguments and
+remove the tree afterwards. A declined or failed build leaves `UNABLE_TO_VALIDATE`. Running the helper with `--tree`
+executes `git` and is part of that approved scope. Outcomes per patch:
+`APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `POSSIBLY_OBSOLETE`
+(already present in the tree per reverse dry-run, or QPT lists it only for older
+releases / deprecated / replaced) and `UNABLE_TO_VALIDATE` (no tree, no local patch file,
+or tool unavailable). Always state the environment used: a clean apply on a vanilla install
+does not guarantee applicability to the customized project. Without `--tree`, record
+`UNABLE_TO_VALIDATE` and put the exact human-run dry-run command in the runbook. QPT-delivered
+patches without a local file are validated with `vendor/bin/magento-patches` on the target.
+
+Inventory every patch from the hosting profile's sources (Section 2). Per patch record:
 identifier/name, type (`adobe-quality`, `adobe-security`, `cloud-patch`, `composer-core`,
 `composer-extension`, `local-hotfix`), target package and version, purpose, owner/ticket if
 known, `fixedInTarget` (`Yes`/`No`/`Unknown`, from release notes or the Adobe patch
-description, verified, never assumed), `appliesToTarget` (`Yes`/`Yes (offset)`/`No`/`n/a`/
-`NOT ASSESSED`), action and complexity.
+description, verified, never assumed), `appliesToTarget`, `validationOutcome`,
+`validationEnvironment`, `recommendation`, `recommendationBasis`, action and complexity.
 
-Actions: `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK` (reimplement as
-plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `UPGRADE_PACKAGE`
-(delivered by a package that updates with the upgrade).
+**Recommendation** (one per patch, always with its supporting evidence; missing evidence is
+`MANUAL_REVIEW`, never a guess): `RETAIN` (clean dry-run or QPT lists it for the target;
+Cloud patches package), `REMOVE` (QPT range excludes the target, deprecated, or already in
+the tree), `REPLACE` (QPT `replacedWith`, or the target vendor release contains the fix),
+`ADAPT` (still needed but conflicts or needs rebase/rework), `MANUAL_REVIEW`.
 
-- `appliesToTarget` requires a dry run (`git apply --check` / `patch --dry-run`) against a
-  pristine target tree. Producing that tree requires dependency installation, which is never
-  automatic: if the operator has not supplied a pristine target tree, record
-  `NOT ASSESSED` and add the exact human-run dry-run commands to the runbook.
-- Add a one-line summary below the table (count per action).
+Actions: `KEEP`, `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK` (reimplement
+as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WITH_NEWER_PATCH`,
+`UPGRADE_PACKAGE` (delivered by a package that updates with the upgrade), `REVIEW`.
+
+- Add a one-line summary below the table (count per recommendation and per validation
+  outcome) and list the helper's `limitations` (missing tree, vanilla-only validation, QPT
+  catalog age) as visible gaps.
 - For patches that stay against core, recommend opening an Adobe ticket for an official fix;
   for feature customizations, recommend moving them out of core patches.
 
@@ -287,10 +569,11 @@ operations.
 ### 3.10 Template conformance (Professional Services template details)
 
 Apply these in addition to 3.1–3.9; they come from the PS assessment template.
-- **PHP (3.1):** use the generated config from 3.1 (`phpVersion` = the hop's target PHP
-  id, for example `80500`, `level: 6`; paths `app/code app/design` on the command line);
-  fall back to a human-run proposal only when the isolated run fails. Classify PHP findings as deprecated (for example
-  `utf8_encode()`, dynamic properties, nullable arguments to internal functions).
+- **PHP (3.1):** use the baseline method from 3.1 (baseline at the current PHP id, then the
+  target PHP id, for example `80500`, `level: 6`; paths `app/code app/design` on the command
+  line); fall back to a human-run proposal only when the isolated run fails. Classify the
+  remaining PHP findings as deprecated (for example `utf8_encode()`, dynamic properties,
+  nullable arguments to internal functions).
 - **UCT (3.2):** use `uct-install` Step 5's safe capture invocation for the live-verified
   executable, with the current and target versions, the ignore-current-version flag (or the
   baseline/target fallback) and `--min-issue-level=critical`. In file
@@ -384,15 +667,19 @@ Run `validate` before dispatching the documentation agent; a non-zero exit block
 
 ## 6. Report formats
 
-The `commerce-documentation-engineer` agent composes two document-only files from the data
+The `commerce-documentation-engineer` agent composes one document-only HTML file from the data
 file (no external CDN, no cost/effort figures), using the **Document report persistence handoff**
 in `write-scope` when child writes are unavailable. The parent verifies read-back before
-reporting either document as saved:
+reporting it as saved:
 - HTML: `.github/reports/upgrade-assessment-{date}.html`
-- Markdown: `.github/reports/upgrade-assessment-{date}.md`
 
-Apply `report-branding` to both formats: shared title metadata and attribution, the same
-evidence-status banner and a visible plain-language blocker/gap summary before the chapters.
+HTML layout: start from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html` and follow `report-branding`'s
+"Shared HTML layout": full viewport width, one tab per chapter (1-5), and interactive filter
+chips on the larger tables (1.1/1.2 by severity and module/domain, 3 by decision, 4 by
+status, 5 by action) using `data-<key>` attributes on each row. Same look and navigation as
+the PRE-HOP PLAN report. Filters are display-only: every row stays in the DOM and prints.
+
+Apply `report-branding`: shared title metadata and attribution, the evidence-status banner and a visible plain-language blocker/gap summary before the chapters.
 Keep the existing five-chapter client structure; branding adds no new assessment procedure.
 
 Client-facing structure (PM template). The report is an intro paragraph ("This report
@@ -408,21 +695,54 @@ the report clean or ready to upgrade; empty rows mean unavailable findings, not 
    (`# | Severity | Module | File:Line | Effort | Issue`); 1.2 Adobe Commerce target version
    compatibility, UCT critical-only differential (`# | Severity | Module | Domain |
    File:Line | Effort | Issue`) with a short legend of critical codes.
-2. **Cloud Services Upgrade** — `Service | Current Version | Upgrade Version | Comments`,
-   a brief per-service list, the support-ticket note (open 30 days before enforcement,
-   validate on non-production first) and the system-requirements and lifecycle-policy links.
+2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
+   profile) — `Service | Current Version | Upgrade Version | Comments`, a brief per-service
+   list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
+   the support-ticket note (open 30 days before enforcement, validate on non-production
+   first). When the source is not a Cloud template (`hostingProfile: on-premises`), use the
+   Platform title and omit every Cloud-only item: Adobe Support tickets, `ece-tools`,
+   `.magento.app.yaml`/`services.yaml`/`.magento.env.yaml`, the Cloud patches package and
+   Cloud environment names. Treat the `magento-cloud-metapackage` alone as a Cloud signal
+   only when the user confirms a Cloud hosting profile; label it as a package signal.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
-   Target | PHP | Commerce | Evidence | Decision | Findings (UCT/PHP) | Effort | Risk`,
-   method bullets and the decision legend.
+   Target (resolved by Composer) | Composer | Commerce (UCT) | PHP | Evidence | Decision |
+   Effort | Risk` — rendered as a compact fixed-layout table (`table-layout: fixed` with a
+   `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
+   line; Target (Composer) = version badge (Composer folded in) or a short `Not resolved`
+   badge with a numbered footnote below the table carrying the reason (never the long reason
+   in the cell); Decision and Effort stacked in one cell; Evidence folded under Risk as a
+   small muted line. Hop reports repeat the Target table with the same footnote pattern.
+   Composer, Commerce (UCT) and PHP are the three separate
+   `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT critical and PHP
+   finding counts and, for `Unresolvable`, the resolver blocker) and Target is the version
+   Composer can install alongside the target Commerce version. Method bullets state that
+   target releases were resolved with the target PHP platform override and analysed
+   (UCT, PHPStan), and the decision legend. Never present a resolved version as compatible
+   unless its UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
    Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
-   Applies to <target> | Action | Effort | Comments`, a one-line action summary and a short
-   "How to assess patches" list.
+   Applies to <target> | Action | Effort | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
+   per recommendation and validation outcome, the validation environment and limitations, and
+   a short "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
+   wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
+   `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
+   found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
+
+**Cloud applicability rule (whole report, both Assessment and Pre-Hop Plan):** treat the
+project as Cloud only when the hosting profile is Cloud. If the source is not a Cloud
+template, no section, row, note or link in either report may assume Cloud infrastructure.
 
 Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
 one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,
 days or costs.
+
+**Table layout.** Every table spans the full available page width: the report container
+is fluid (no fixed or centred max-width, side padding only), tables use `width:100%` inside an
+`overflow-x:auto` wrapper, and short columns (`#`, versions, Effort, Composer/Commerce/PHP
+values) use `white-space:nowrap` so long Package, Purpose, Evidence and Risk text takes the
+remaining width instead of wrapping letter by letter. Browser printing uses the HTML
+template's existing print rules; no separate print document or PDF is generated.
 
 **Do not render in the client report** (they stay in `upgrade-assessment.json` for the
 team): Introduction with purpose/audience/context/objective, core-upgrade narrative,
@@ -437,9 +757,4 @@ End with one line: "This
 assessment reflects the analysis performed and is not proof of production readiness." and
 the footer "Generated by Adobe Commerce Upgrade Toolkit".
 
-**DOCX and PDF** are produced by the human from the HTML/Markdown files; agents do not
-write binary documents or run converters. Offer these as a runbook, for example:
-- PDF: open the HTML in a browser and print to PDF (A4, background graphics on), or
-  `chrome --headless --print-to-pdf=<out>.pdf <in>.html` run by the human.
-- DOCX: `pandoc <in>.md -o <out>.docx` run by the human.
-Converter tooling is the human's choice and is not installed by the toolkit.
+The assessment report is HTML only. Do not produce Markdown, PDF or DOCX versions of it.

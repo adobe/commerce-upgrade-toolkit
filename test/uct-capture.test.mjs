@@ -200,3 +200,72 @@ test('UCT 3.x quarantine reasons say why a record was rejected and stay human-re
     ['unsupported-code', 'path-outside-project-root', 'unsupported-code', 'message-does-not-match-template']);
   assert.ok(rows.every(row => row.status === 'human-review-blocker'));
 }));
+
+for (const prefix of ['.claude', '.github']) {
+  test(`${prefix} --mutagen-flush adopts a file replaced by sync; without it the capture is rejected`, () => fixture((dir) => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    // Fake mutagen: `sync list` reports this project's session; `sync flush` swaps in a new file (new inode),
+    // as Mutagen does when it delivers a container-written report.
+    writeFileSync(join(bin, 'mutagen'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+if (process.argv[3] === 'list') {
+  process.stdout.write(JSON.stringify([{ identifier: 'sync_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123', paused: false,
+    alpha: { path: ${JSON.stringify(dir)} } }]));
+} else if (process.argv[3] === 'flush') {
+  const context = path.join(${JSON.stringify(dir)}, ${JSON.stringify(prefix)}, 'context');
+  const folder = fs.readdirSync(context).find(name => name.startsWith('.uct-capture-'));
+  const target = path.join(context, folder, 'report.json');
+  fs.writeFileSync(target + '.tmp', ${JSON.stringify(JSON.stringify(report))});
+  fs.renameSync(target + '.tmp', target);
+} else process.exit(1);
+`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+    const run = (flush) => spawnSync('python3', ['-B', join(root, prefix, 'scripts/capture_uct.py'),
+      '--project-root', '.', '--agent', prefix === '.claude' ? 'claude-code' : 'github-copilot', '--mode', 'file',
+      ...(flush ? ['--mutagen-flush'] : []), '--', process.execPath, '-e', 'process.exit(0)', '--',
+      '--json-output-path={uct-report}'], { cwd: dir, encoding: 'utf8', timeout: 10000, env });
+    const raw = join(dir, prefix, 'context/upgrade-findings.json');
+    const rejected = run(false);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /--mutagen-flush/);
+    assert.equal(existsSync(raw), false);
+    for (const name of readdirSync(join(dir, prefix, 'context'))) rmSync(join(dir, prefix, 'context', name), { recursive: true, force: true });
+    const adopted = run(true);
+    assert.equal(adopted.status, 0, adopted.stderr);
+    assert.equal(readFileSync(raw, 'utf8'), JSON.stringify(report));
+    assert.ok(!readdirSync(join(dir, prefix, 'context')).some(name => name.startsWith('.uct-capture-')));
+  }));
+  test(`${prefix} --mutagen-flush is rejected outside file mode`, () => fixture((dir) => {
+    const result = python(dir, `${prefix}/scripts/capture_uct.py`, ['--project-root', '.', '--agent',
+      prefix === '.claude' ? 'claude-code' : 'github-copilot', '--mode', 'stdout', '--mutagen-flush', '--',
+      process.execPath, '-e', 'process.exit(0)']);
+    assert.equal(result.status, 1);
+    assert.equal(existsSync(join(dir, 'probe.txt')), false);
+  }));
+}
+
+for (const prefix of ['.claude', '.github']) {
+  test(`${prefix} --mutagen-flush does nothing when no Mutagen session syncs the project`, () => fixture((dir) => {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'mutagen'), '#!/usr/bin/env node\nprocess.stdout.write("[]");\n', { mode: 0o755 });
+    const result = spawnSync('python3', ['-B', join(root, prefix, 'scripts/capture_uct.py'), '--project-root', '.',
+      '--agent', prefix === '.claude' ? 'claude-code' : 'github-copilot', '--mode', 'file', '--mutagen-flush', '--',
+      process.execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1].split("=")[1], "{\\"errors\\":[],\\"warnings\\":[]}")',
+      '--', '--json-output-path={uct-report}'].map(arg => arg),
+    { cwd: dir, encoding: 'utf8', timeout: 10000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(join(dir, prefix, 'context/upgrade-findings.json'), 'utf8'), '{"errors":[],"warnings":[]}');
+  }));
+  test(`${prefix} container-run UCT capture commands pass --mutagen-flush; host-run ones do not`, () => {
+    const text = read(prefix === '.claude' ? '.claude/skills/uct-install.md' : '.github/skills/uct-install/SKILL.md');
+    const commands = [...text.matchAll(/```bash\n(python3 \S*capture_uct\.py[\s\S]*?)```/g)].map(match => match[1]);
+    assert.ok(commands.length >= 4);
+    for (const command of commands) {
+      const container = /\{containerPrefix\} php /.test(command);
+      assert.equal(command.includes('--mutagen-flush'), container, command);
+    }
+  });
+}
