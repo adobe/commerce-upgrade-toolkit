@@ -431,6 +431,8 @@ test('npm distribution includes every runtime dependency file and workflow asset
     }
   }
   assert.ok(![...files].some((path) => path.includes('.ccua-functional-test-')))
+  assert.ok(![...files].some((path) => path.startsWith('.github/security/')),
+    'Unused compatibility-scanner Composer bundle must not be distributed')
 }))
 
 test('upgrade-hop lets the user choose the hop strategy and records it unset until chosen', () => {

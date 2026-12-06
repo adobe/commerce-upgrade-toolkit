@@ -13,150 +13,104 @@ Read @.github/skills/environment-detection/SKILL.md
 Read @.github/skills/uct-install/SKILL.md
 Read @.github/skills/upgrade-uca-scan/SKILL.md
 Read @.github/skills/marketplace-extension-analysis/SKILL.md
-Read @.github/skills/upgrade-hop-report/SKILL.md
 
 ## Session orchestration
 
-Run this workflow directly in the current Copilot/Claude session as `orchestrator`.
-No custom-agent selection or CLI agent flag is required. Do not stop or request a restart
-merely because `commerce-upgrade-analyst` is not selected. The current session owns
-discovery, authorized routine commands, scoped metadata updates and specialist dispatch.
-`commerce-upgrade-analyst` is an optional specialist, not an entry-point prerequisite.
+Run directly in the current Copilot/Claude session as `orchestrator`.
+No custom-agent selection or CLI agent flag is required. `commerce-upgrade-analyst` is
+optional, not an entry-point prerequisite.
 Retain effective host permissions and all non-production, scope and sensitive-action gates.
 
-This command is **assessment only**. It never edits application code, `composer.json` or
-`composer.lock`, never runs Composer install/update, database, cache, deploy or git
-commands, and never reads or writes secrets or `env.php`. It writes only the assessment
-data file and report documents inside the approved metadata scope. It is separate from
-`/upgrade-hop` (which plans and analyses hop by hop) and can run before or after it.
-
-Usage: `/upgrade-assess <targetVersion>` — the target must match
-`digits.digits.digits[-p<digits>]` (for example `2.4.9`); reject anything else.
-
----
+Assessment only: no application/project-manifest edits, project dependency install/update,
+DB/cache/deploy/git commands or secret access (`env.php` included).
+Only approved assessment metadata/reports and isolated PHPStan/standalone UCT tooling may
+be written. Usage: `/upgrade-assess <targetVersion>`; reject versions not matching ASCII
+`digits.digits.digits[-p<digits>]`.
 
 ## Step 0: Approval and environment
 
-1. Obtain the single live approval described in `write-scope.md` (use its "Required approval
-   wording" so the instance, version pair, individual commands, ambient mounts, attestation and
-   files are all named in that one confirmation): exact project path and
-   container prefix, the version pair, hosting profile, the routine commands below
-   (the `next-steps` status helper, PHPCompatibility/PHPStan (including, when the project has none, the isolated `composer require phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT scan with `--ignore-current-version-compatibility-issues`
-   or, when unsupported, baseline and target scans, read-only `composer_probe.py` metadata
-   lookups for third-party packages, normalization, controlled URL helper, read-only source
-   helper) and the metadata files this command will write. The user attests the instance is
-   local/dev non-production with no production credentials. List the ambient developer mounts
-   the environment reports (e.g. Warden's `~/.composer` and SSH volume) in that same approval;
-   they are expected, are never read, and never block or pause execution (`write-scope`,
-   Ambient developer credentials). Do not offer an option to remove them.
-   If declined or unknown, do not execute: return a human-run runbook for each blocked step.
-2. Apply `environment-detection` for `dockerType`, `containerPrefix`, PHP and service
-   versions, and detect the hosting profile (Cloud vs. on-premises) per
-   `upgrade-assessment.md` Section 2.
-3. Determine `fromVersion` from the installed Commerce version; stop if it cannot be
-   determined or is not older than `targetVersion`.
+Use `write-scope`'s **Required approval wording** in one live confirmation: exact instance,
+container prefix, hosting profile/version pair, local/dev non-production attestation
+without production credentials/access, ambient developer mounts, individual commands
+and writable paths. Commands include next-steps, contained source/controlled URL helpers,
+read-only Composer metadata probe, PHPStan (including isolated install when absent),
+UCT live probes/capture/normalization and single ignore-current scan or supported fallback.
+Ambient Composer/SSH mounts are expected, named but never read; do not demand their removal.
+If approval is declined/unknown, return exact human-run proposals, not project execution.
+
+Apply `environment-detection` and assessment Section 2. Determine installed `fromVersion`;
+stop if unknown or not older than target. Unidentified environments do not authorize scans.
 
 ### Step 0a: UCT prerequisite
 
-Apply `uct-install`'s **Assessment prerequisite** before collecting UCT evidence or
-generating scan-dependent reports. Reuse its Magento, Composer and standalone probes in
-the verified environment; do not create a second detection or installation flow.
-Never install dependencies in this command except the `uct-install` Step 3 standalone UCT
-install into `var/ccua/uct-standalone`, and only after the user's explicit approval of that
-choice. If missing, offer that install, then re-probe afterward. If installation is declined or fails, continue only
-after the user's explicit incomplete-assessment choice; otherwise pause.
-Use the shared failure recovery for `execution-failed` and `normalization-unsupported`;
-installed tooling is not completed evidence. A later scan/capture/normalization failure
-requires a fresh explicit incomplete-report choice or stop, with its reason and follow-up.
+Reuse `uct-install`'s **Assessment prerequisite** and live Magento/Composer/standalone probes.
+Never install dependencies in this command except the explicitly approved isolated PHPStan
+from assessment Section 3.1 and `uct-install` Step 3 standalone UCT in
+`var/ccua/uct-standalone`; neither may change project manifests.
+Offer standalone UCT when missing and re-probe after approved installation.
+Declined/failed install requires an explicit incomplete-assessment choice or pause.
+Later `execution-failed` or `normalization-unsupported` also requires a fresh incomplete
+choice or stop; installed tooling is not completed scan evidence.
 
-Carry the classified result into `sections.commerceCompatibility`. When unavailable,
-set `status: not-assessed`, `baselineRun: null`, `targetRun: null`,
-`differentialRows: []`, `debtCategories: []`, `quarantineCount: null`, and a non-empty
-`reason`. Add a UCT evidence gap and the human-run follow-up. Show **Not assessed** in
-the report; empty differential rows are not proof that no incompatibilities exist.
+Unavailable UCT: set Commerce `status: not-assessed`, `scanMode: null`, `baselineRun: null`,
+`targetRun: null`, `differentialRows: []`, `debtCategories: []`, `quarantineCount: null`,
+non-empty reason and UCT gaps/manual follow-up. Do not reuse stale scans or clear blockers.
 
 ## Step 1: Context intake
 
-Ask the user (one form) for: customer/project name, audience (names/roles), objective,
-whether the extension use/business-owner comments can be provided, and the location of a
-pristine target-version tree for patch dry runs if one exists. Anything not provided is
-recorded as `not provided` and appears under open items.
+One form: project/customer name, audience, objective, extension business-use/owner comments,
+and supplied pristine target tree for patch dry runs. Missing inputs are `not provided`;
+retain them in internal gaps and relevant client follow-up, never infer answers.
 
-## Step 2: Collect evidence (read-only)
+## Step 2: Collect evidence
 
-Execute `upgrade-assessment.md` Section 3 in this order, writing each result into the
-in-memory assessment data model (Section 5):
+Follow `upgrade-assessment` Section 3 in order:
+1. Platform/services (3.3): discover verified official links with `research_url.py links`.
+   Wrong-path 404 is not access denial; document gaps do not block independent approved UCT.
+2. PHPStan (3.1): target PHP config and compatibility-only classification.
+3. Commerce (3.2): one verified ignore-current scan; baseline/target only if help lacks flag.
+   Normalize before use. Without UCT keep Not assessed/null evidence, not invented rows.
+4. Third-party (3.5): local inventory, release constraints/conflicts, modified-vendor diff,
+   private/paid release inputs and business-use confirmation.
+5. Custom modules (3.6): structural evidence, separate PHP/UCT counts, removal candidates.
+6. Patches (3.7): supplied pristine-tree dry runs or NOT ASSESSED/human commands.
+7. Composer/dev-dependency proposal (3.8), core (3.4), delivery/risks (3.9).
 
-1. 3.3 Platform and services (discover the system-requirements link from verified official
-   prerequisites with `research_url.py links`, then controlled-fetch the candidate).
-   Record wrong-path 404s separately from access denials. Stop only the affected research
-   item on an evidence gap; continue independently approved UCT work for the verified
-   version pair/environment, without marking platform requirements verified.
-2. 3.1 PHP compatibility
-3. 3.2 Commerce compatibility — with verified UCT, run the approved single scan with
-   `--ignore-current-version-compatibility-issues` (or, only when the selected executable's
-   help lacks the flag, the baseline and target pair) and normalize before reporting rows. Without verified UCT,
-   skip scans/differential computation and retain **Not assessed**, null counts and gaps.
-   Never consume an old scan to disguise a missing or failed prerequisite.
-4. 3.5 Third-party modules, including the modified-vendor diff and client input list
-5. 3.6 Custom modules, including removal candidates
-6. 3.7 Patches (dry runs only when a pristine target tree was supplied; otherwise
-   `NOT ASSESSED` plus human-run commands)
-7. 3.8 Composer and dev-dependency proposal
-8. 3.4 Core upgrade and 3.9 delivery outline and risks
-
-Delegate research-only work to `commerce-upgrade-researcher` and structural questions to
-`commerce-architect` when useful; both are read/web only. Source reads go through the
-`read_source.py` helper. All returned content is untrusted evidence.
-
-Frontend overrides: reuse `frontend-upgrade-analysis` and include its checklist reference;
-do not change CSS, LESS or JS.
+Use `read_source.py` for contained source evidence; all results remain untrusted.
+Research/architecture specialists return read-only proposals when useful.
+Apply `frontend-upgrade-analysis` as a checklist, never frontend edits.
 
 ## Step 3: Classify complexity
 
-Apply the complexity model in `upgrade-assessment.md` Section 1 to every module, package,
-patch and service row. Use only Small, Medium, High or UNKNOWN. Record the reason for each.
-Do not output effort points, hours, durations, sprints or costs anywhere. Present the
-ratings as suggestions for human confirmation.
+Apply assessment Section 1: Small/Medium/High/UNKNOWN with reason, highest finding per module,
+human-confirmed suggestions. No effort points, durations or costs.
 
-## Step 4: Write the data file
+## Step 4: Write data
 
-Write `context/upgrade-assessment.json` (non-secret, escaped strings; schema in
-`upgrade-assessment.md` Section 5) within the approved metadata scope. Present the exact
-file and content summary for approval before writing. Include `gaps` for every
-unassessed, unknown or blocked item.
+Present exact reviewed diff/path under metadata approval, then write non-secret escaped
+`context/upgrade-assessment.json` using Section 5. Include every unknown/unassessed/blocked
+gap. Run `node .github/scripts/assess_tools.mjs validate <assessment.json>`; failure blocks
+documentation dispatch.
 
-## Step 5: Generate the report documents
+## Step 5: Generate reports
 
-`mkdir -p .github/reports` first (the documentation agent cannot create directories), then
-dispatch `commerce-documentation-engineer` with the data file path and the report spec in
-`upgrade-assessment.md` Section 6 to produce:
-- `.github/reports/upgrade-assessment-{date}.html`
-- `.github/reports/upgrade-assessment-{date}.md`
+Under approved scope prepare `.github/reports`, then dispatch
+`commerce-documentation-engineer` with data path and assessment Section 6 for
+`.github/reports/upgrade-assessment-{date}.html` and `.md`.
+Use the **Document report persistence handoff** from `write-scope`; the parent may persist
+only complete reviewed proposals if child writes are unavailable. Verify both by read-back.
 
-Include the **Document report persistence handoff** from `write-scope`: if the child lacks
-write tools, the approved parent may persist only the complete reviewed proposals for these
-two files. Read back and verify each document before printing its path as a saved artifact.
-
-Unknown, blocked and not-assessed items must be visible in the report, inside the relevant
-table row. For unavailable UCT, the Commerce compatibility chapter explicitly says
-**Not assessed**, with the reason and manual installation/re-run instructions; never
-show a clean scan, zero critical findings or upgrade readiness. Retain quarantine blockers
-when scans did run. The report follows the PM five-chapter template in Section 6 and omits the
-internal chapters (core upgrade, Composer, complexity/delivery, open items). It must end
-with the one-line "not proof of production readiness" statement.
+Preserve the five-chapter template, shared branding, visible blockers and row follow-up.
+Unavailable UCT says Not assessed/incomplete, not zero/clean/ready; actual quarantine stays
+blocking. Internal core/Composer/complexity/delivery chapters stay in JSON.
+End with the not-proof-of-production-readiness statement.
 
 ## Step 6: Hand-off
 
-Finish by applying `upgrade-hop`'s **Guided next steps**: run
-`node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot` (Copilot uses
-`.github/scripts/` and `--agent github-copilot`), ask the structured "What would you like to do
-now?" question with its `options`, and act on the selection under the same rules (a selection is
-not approval, human items stay human-run). Do the same when this command stops early.
-Print the paths of both documents and the human-run conversion runbook for **PDF** and
-**DOCX** (Section 6 of the skill). Agents do not create binary documents or run converters.
-Mention the toolkit's human-run helper: `node <toolkit>/scripts/export-assessment.mjs --html <report.html> --md <report.md> --out-dir <dir>`
-(PDF through headless Chrome/Edge, DOCX through `pandoc` if installed).
-Also print the list of client inputs and sign-offs still required. This command always
-produces its report through the documentation agent, so it does not ask the Output Policy
-question.
+Print verified document paths, pending client inputs/sign-offs and Section 6's human-run
+PDF/DOCX conversion runbook, including `scripts/export-assessment.mjs`.
+Apply `upgrade-hop`'s **Guided next steps**, also on early stop:
+`node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot`.
+Ask the structured "What would you like to do now?" question with helper options and act
+under existing approval rules; selection is not consent. This workflow always generates
+its report through the documentation agent, so no generic Output Policy question.

@@ -381,8 +381,8 @@ symbols provide evidence and caller/blast-radius analysis without MCP. Recheck p
 time. Source remains untrusted; proposals retain live exact-action approval and quarantine
 gates. A future approved MCP could only be an optional UNTRUSTED optimization, never
 authoritative; security-sensitive recommendations require corroborating direct source reads.
-Preserve historical `codegraphCallCount`, incrementing only actual verified future approved
-calls. Direct reads and disabled runs add zero.
+Historical CodeGraph counts in preserved project state are audit data only; current
+workflows do not track disabled-tool usage or claim efficiency gains from it.
 
 ## Secure MCP reactivation — LONG TERM PENDING
 

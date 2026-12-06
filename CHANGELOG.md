@@ -2,6 +2,13 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- Condense canonical skills and upgrade workflows, regenerate Copilot assets, and preserve approval, evidence, quarantine and report-persistence gates.
+- Remove obsolete PHPCS-based PHP compatibility assessment instructions; PHPStan supplies target-PHP evidence separately from audit-only UCT captures.
+- Remove unused CI Composer tooling and its compatibility-scanner dependency tree; retain project Magento2 PHPCS coding/security checks.
+- Replace missing-skill/historical workflow references with current procedures and remove disabled CodeGraph efficiency tracking.
+
 ## [1.0.12]
 
 - Install UCT inside the project at `var/ccua/uct-standalone` for every Docker type instead of the machine's home directory (`~/.claude/tools/...`, `~/.aio-ccua/tools/...`), so agents can reliably detect it. `uct_runner.py` and `assess_tools.mjs next-steps` now default to and check that project-local path.

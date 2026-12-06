@@ -2,149 +2,94 @@ Review deployment-readiness and prepare the deploy runbook for a completed Comme
 
 Read @.claude/guardrails/untrusted-data.md
 Read @.claude/guardrails/write-scope.md
+Read @.claude/guardrails/deployment-safety.md
+Read @.claude/skills/pci-checklist.md
 
 ## Session orchestration
 
-Run this workflow directly in the current Copilot/Claude session as `orchestrator`.
-No custom-agent selection or CLI agent flag is required. Do not stop or request a restart
-merely because `commerce-upgrade-analyst` is not selected. This session owns preconditions,
-authorized checks, scoped metadata updates and documentation/security specialist dispatch.
-`commerce-upgrade-analyst` is optional, not an entry-point prerequisite.
+Run directly in the current Copilot/Claude session as `orchestrator`.
+No custom-agent selection or CLI agent flag is required. `commerce-upgrade-analyst` is
+optional, not an entry-point prerequisite.
 Retain effective host permissions and all non-production, scope and sensitive-action gates.
 
-Assess only the approved local/dev non-production environment. Authorized routine checks run
-automatically; outside-scope actions need separate approval. Reports need scoped write approval. Never deploy production
-or treat a successful check as deployment permission.
-
-Read @.claude/skills/pci-checklist.md
-Read @.claude/guardrails/deployment-safety.md
-
-You are producing the **deploy prep runbook** for a completed upgrade — the final step
-after all hops finish, before the developer executes an actual deployment. This command
-never runs deploy commands itself; per `deployment-safety.md`'s "PRODUCTION ONLY — never in
-automation" rule, deploy actions are explicitly human-owned. This command produces the plan
-for the user to execute, not an executed action.
-
----
+Only approved local/dev non-production checks run automatically. Outside-scope actions,
+fixes and report writes retain separate approvals. This command prepares a human-run plan;
+never runs deployment/production commands or treats checks as deployment permission.
 
 ## Step 1: Preconditions
 
-Read `context/upgrade-state.md`:
-- Confirm every row in `## Hop progress` has `Status = complete`. If any hop is not
-  complete: "⚠️ Hop {n} ({from}→{to}) is not complete. Run `/upgrade-hop-execute {to}` to
-  finish it before deploy prep." Stop.
-- Confirm every row in `## Deferred items` has `status` of `restored`, `replaced`, or
-  `signed-off` — none `pending`. If any remain `pending`: "⚠️ {n} deferred item(s) still
-  pending — see upgrade-state.md. These must be resolved before deploy." Stop.
-- Note `roadmapReportPath` and `hopVersionReports` for linking in Step 4.
+Read reviewed `context/upgrade-state.md`. Every Hop progress Status must be complete and
+every Deferred item restored/replaced/signed-off; pending/unverified items block with
+specific `/upgrade-hop-execute`/human follow-up. Preserve roadmap/report paths for links.
+Require accepted final security scan across all hop plans; missing evidence is not a pass.
 
 ## Step 2: Automated Pre-Deploy Checks
 
-Before executing changed project code, obtain separately approved review/verify evidence
-from `review_change_plan.py` and the changed-PHP tokenizer. Discover the installed
-`Magento2.Security.` sniff family with separately approved `vendor/bin/phpcs -e --standard=Magento2`,
-then run the reviewed Magento2 standard including that family. Missing tools/family or
-unresolved findings are blocking validation gaps, not a pass. Restricted fixes require
-developer effect signoff and security review BEFORE WRITE.
+Before changed project code, require approved `review_change_plan.py` review/verify,
+changed-PHP tokenizer/hash evidence and discover installed `Magento2.Security.` sniffs:
+`vendor/bin/phpcs -e --standard=Magento2`. Run the reviewed Magento2 standard including
+Security family; unavailable tools/family/unresolved findings block. Restricted fixes need
+developer/security signoff BEFORE WRITE.
 
-This is a self-contained checklist — earlier drafts of this command deferred to a
-`/deploy-check` command that was never carried over from the source repo this toolkit was
-extracted from (same class of gap as `no-git-operations`, see `CLAUDE.md`'s Known gap
-section). Run these checks directly rather than assuming a `/deploy-check` command exists:
-
+Within approved routine scope use detected containerPrefix:
 ```bash
 bin/magento setup:upgrade --dry-run
 bin/magento module:status
 bin/magento setup:di:compile
 git status app/etc/config.php composer.lock
-grep -rn "ObjectManager::getInstance" app/code/
-grep -rln "password\s*=\s*['\"]" app/code/
 ```
+Use contained source evidence for ObjectManager/hardcoded-password checks in `app/code`,
+reporting paths/remediation only, never matched credential lines/values. Do not replace
+the source containment gate with unrestricted grep.
 
-The password scan uses `-l` (file names only) on purpose: never print, quote or record the
-matched line or value. Report only file paths and remediation guidance.
+Classify results: BLOCKING for command failure, dirty config/lock, ObjectManager singleton
+or hardcoded credential; ADVISORY for already signed-off disabled modules. Retain all
+blocking results, not only environment/patch checks.
 
-Categorise each result BLOCKING (fails the check outright, e.g. a non-zero exit code, a
-dirty `config.php`/`composer.lock`, any `ObjectManager::getInstance` or hardcoded password
-match) or ADVISORY (a warning that doesn't itself block deploy, e.g. `module:status` showing
-disabled modules that were already signed off in `## Deferred items`).
-
-**Environment identity check:** apply the `environment-detection` skill's Step 4 (or re-read
-its cached output if it was run this session) to confirm `cloudRuntimeDetected`,
-`cloudEnvironmentName`/`cloudEnvironmentType`, and `envMismatches`. If `envDetectionStatus` (or
-the skill's `status`) is `incomplete` — an unresolved field or a non-empty `envMismatches` —
-this is BLOCKING: "⚠️ Environment could not be reliably identified: {envMismatches / unknown
-fields}. Do not report deploy-readiness against an environment that isn't confirmed." Do not
-proceed past this check with a guessed or stale environment identity.
-
-**Patch verification (reuse the `ece-tools-config` skill's procedure, do not re-derive it
-here):** apply its Patch Verification section against the current `vendor/` tree. This is
-always BLOCKING, never ADVISORY, when it fails — a `vendor/bin/ece-tools`/`composer install`
-exit code of 0 during the build hook is not evidence every declared patch actually applied
-(see the skill for why). If any patch comes back `missing` or
-`partially-applied-or-conflicted`, report it in the same BLOCKING list with package name,
-patch title, and reason, and do not proceed to Step 3 until resolved.
+Apply `environment-detection` Step 4 (current-session verified evidence may be reused):
+cloudRuntimeDetected/name/type, envDetectionStatus and envMismatches must identify the
+actual environment, not just Cloud packaging. Unknown/incomplete/mismatch is BLOCKING.
+Apply `ece-tools-config` **Patch Verification** against current installed tree.
+Missing/partially-applied-or-conflicted patches are BLOCKING; successful build/Composer
+exit alone is not proof. Stop before Step 3 while any blocker remains.
 
 ## Step 2b: Deploy-Readiness Verdict
 
-State explicitly, before building anything: this project is **deployment-ready** only if both
-hold — (1) the environment identity check above resolved with no `unknown` fields and no
-`envMismatches`, and (2) every patch in the patch-verification table came back `applied`. If
-either is false, print "❌ NOT deployment-ready" with the specific blocking reasons and stop —
-do not build a runbook for an environment or patch state that hasn't been confirmed. If both
-pass, print "✅ Deployment-ready" and continue to Step 3.
+Deployment-ready requires all preconditions/security/checks passing, complete verified
+environment identity with no unknowns/mismatches, and every applicable patch applied.
+Otherwise say NOT deployment-ready with exact reasons and stop. A passing verdict covers
+checked evidence only, never permission or proof of production readiness.
 
-## Step 3: Build the Runbook
+## Step 3: Build Human Runbook
 
-Apply `deployment-safety` and `pci-checklist` to produce a **numbered runbook** (not an
-executable script — every production step here requires the developer to run it manually):
+Apply deployment-safety/pci-checklist. Numbered instructions, not an executable script:
+1. Stakeholder-approved maintenance window and verified rollback references.
+2. Human maintenance enable.
+3. Environment-specific staging deploy.
+4. Staging smoke/API checklist; all pass before promotion.
+5. Human production deploy with environment-specific command.
+6. Human post-deploy sequence: composer install --no-dev, setup:upgrade, DI compile,
+   static-content deploy, reindex, cache flush.
+7. Human maintenance disable after verification.
+8. Production smoke/API checklist.
+9. Monitor exception logs/APM for 30 minutes.
 
-```
-Deploy Runbook — {fromVersion} → {finalToVersion}
-
-1. Schedule a maintenance window. Confirm date/time with stakeholders.
-2. [MANUAL] bin/magento maintenance:enable
-3. Deploy to staging: {environment-specific deploy command, e.g. magento-cloud push staging}
-4. Run staging smoke test checklist (see below). Confirm all pass before continuing.
-5. Deploy to production: {environment-specific deploy command}
-6. Post-deploy commands (run in order):
-   composer install --no-dev
-   bin/magento setup:upgrade
-   bin/magento setup:di:compile
-   bin/magento setup:static-content:deploy -f
-   bin/magento indexer:reindex
-   bin/magento cache:flush
-7. [MANUAL] bin/magento maintenance:disable
-8. Run production smoke test checklist (see below).
-9. Monitor var/log/exception.log and APM for 30 minutes post-deploy.
-
-Rollback plan (if smoke tests fail after step 8):
-- Revert to git tag/branch: {last known-good tag, from git describe --tags --abbrev=0 before hop 1}
-- Restore database from the backup taken at Gate 2 of hop 1's `/upgrade-hop-execute` run (see
-  upgrade-state.md session notes for backup location/timestamp)
-- Re-run bin/magento maintenance:enable during rollback, disable once verified
-
-Smoke test checklist:
-{build directly from the final hop's context/upgrade-smoketest-{finalToVersion}.md or
-context/upgrade-apitest-{finalToVersion}.md per implementationType — reuse that file's
-checklist items as-is, in the same checkbox format the runbook itself uses (see Step 4)}
-```
+Reuse final-hop `context/upgrade-smoketest-{finalToVersion}.md` and/or
+`context/upgrade-apitest-{finalToVersion}.md` according to implementationType; missing
+test evidence blocks, never fabricate a shallow checklist.
+Rollback: last known-good pre-upgrade tag/branch plus compatible DB, config/key,
+media and infrastructure references; human restores in maintenance mode and verifies before
+disable. Code rollback alone does not reverse DB/service migrations.
 
 ## Step 4: Write Report
 
-Dispatch the `commerce-documentation-engineer` agent to compose the report. Include the
-**Document report persistence handoff** from `write-scope`; this session may persist only
-the reviewed proposal if the child lacks write tools. Give it the runbook and Step 2 check results; it prepares
-`.claude/reports/upgrade-deploy-plan-{date}.html` using the same self-contained HTML
-conventions as the `upgrade-hop-report` skill (inline CSS/JS, no CDN dependencies,
-checkbox-style checklist for each runbook step, print-friendly). The report must never
-contain credential values, matched source lines, or secrets from `env.php`/`auth.json`/
-`.magento.env.yaml` — only file paths and remediation guidance.
+Dispatch `commerce-documentation-engineer` with runbook/check results and `upgrade-hop-report`
+conventions: `.claude/reports/upgrade-deploy-plan-{date}.html`, inline CSS/JS, no CDN,
+checkbox checklist, print-friendly branding and visible evidence/gaps.
+Use **Document report persistence handoff** from `write-scope`; approved parent persists
+only reviewed proposal if child cannot write. Report paths/remediation, never secret
+values or matched credential source lines.
 
-Verify the saved report by read-back before reporting success or creating links.
-If `roadmapReportPath` exists in upgrade-state.md, update its report to add a "Deploy Prep"
-link pointing to the newly written deploy plan. This roadmap update can be done directly in
-this session.
-
-Print: "Deploy plan saved to .claude/reports/upgrade-deploy-plan-{date}.html — review and
-execute manually. This command does not perform any deploy action."
+Verify read-back before saved claims/links; update existing roadmap Deploy Prep link only
+under approved metadata/report scope. Print verified plan path and "review and execute
+manually; this command performs no deployment".

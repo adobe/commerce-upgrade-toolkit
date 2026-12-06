@@ -1,109 +1,47 @@
 ---
 name: unit-test-generation
-description: "<?php namespace Vendor\\Module\\Test\\Unit\\Model;"
+description: "Generate focused regression tests for approved upgrade behavior; match installed PHP/PHPUnit syntax. Test diffs and execution retain application approval gates."
 ---
 
 # Skill: unit-test-generation
 
-## Test class structure
+Generate focused regression tests for approved upgrade behavior; match installed PHP/PHPUnit
+syntax. Test diffs and execution retain application approval gates.
+
+## Pattern
 ```php
-<?php
 namespace Vendor\Module\Test\Unit\Model;
 
 use PHPUnit\Framework\TestCase;
-use PHPUnit\Framework\MockObject\MockObject;
-use Vendor\Module\Model\OrderProcessor;
 use Vendor\Module\Api\EntityRepositoryInterface;
+use Vendor\Module\Model\OrderProcessor;
 use Psr\Log\LoggerInterface;
 
 class OrderProcessorTest extends TestCase
 {
-    private OrderProcessor $subject;
-    private EntityRepositoryInterface&MockObject $repositoryMock;
-    private LoggerInterface&MockObject $loggerMock;
-
-    protected function setUp(): void
+    public function testProcess_withMissingOrder_throwsException(): void
     {
-        $this->repositoryMock = $this->createMock(EntityRepositoryInterface::class);
-        $this->loggerMock = $this->createMock(LoggerInterface::class);
-
-        $this->subject = new OrderProcessor(
-            $this->repositoryMock,
-            $this->loggerMock
+        $repository = $this->createMock(EntityRepositoryInterface::class);
+        $repository->method('getById')->willThrowException(
+            new \Magento\Framework\Exception\NoSuchEntityException(__('Missing entity'))
         );
-    }
-
-    public function testProcessOrder_withValidOrder_returnsTrue(): void
-    {
-        // Arrange
-        $orderId = 42;
-        $this->repositoryMock->expects($this->once())
-            ->method('getById')
-            ->with($orderId)
-            ->willReturn($this->createOrderEntity($orderId));
-
-        // Act
-        $result = $this->subject->process($orderId);
-
-        // Assert
-        $this->assertTrue($result);
-    }
-
-    public function testProcessOrder_withMissingOrder_throwsException(): void
-    {
+        $subject = new OrderProcessor($repository, $this->createMock(LoggerInterface::class));
         $this->expectException(\Magento\Framework\Exception\NoSuchEntityException::class);
-
-        $this->repositoryMock->method('getById')
-            ->willThrowException(new \Magento\Framework\Exception\NoSuchEntityException());
-
-        $this->subject->process(999);
+        $subject->process(999);
     }
 }
 ```
+Also test valid input/result with expected dependency call count/arguments and returned
+entity, plus changed boundary cases. Mock constructor collaborators/external DB/HTTP/filesystem
+via interfaces; never mock subject, simple value DTOs or stdlib.
+Name `test{Method}_{scenario}_{expectedOutcome}`. Parameterize invalid null/empty/negative
+cases only when behavior requires them, using installed-version-supported providers.
 
-## Naming convention
-test{MethodName}_{scenario}_{expectedOutcome}
-Examples:
-- testSave_withValidData_returnsEntity
-- testGetById_withInvalidId_throwsNoSuchEntityException
-- testGetList_withEmptyCollection_returnsEmptyResults
-
-## What to mock
-- ALL constructor dependencies → createMock() or getMockBuilder()
-- External I/O (database, HTTP, filesystem) → always mock
-- Other Magento models → mock via their interface, not the concrete class
-
-## What NOT to mock
-- Value objects (DTOs, simple data containers) → instantiate directly
-- PHP stdlib (array_map, etc.) → use directly
-- The class under test → never mock the subject
-
-## Data providers (for parametric cases)
-```php
-#[DataProvider('invalidInputProvider')]
-public function testValidate_withInvalidInput_returnsFalse(mixed $input): void
-{
-    $this->assertFalse($this->subject->validate($input));
-}
-
-public static function invalidInputProvider(): array
-{
-    return [
-        'null input' => [null],
-        'empty string' => [''],
-        'negative number' => [-1],
-    ];
-}
-```
-
-## Running tests
+## Commands
 ```bash
-# Single test file
 vendor/bin/phpunit dev/tests/unit/testsuite/Vendor/Module/Test/Unit/Model/OrderProcessorTest.php
-
-# Full unit suite
 vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist
-
-# With coverage (requires Xdebug or PCOV)
 vendor/bin/phpunit --coverage-text dev/tests/unit/testsuite/Vendor/
 ```
+Use actual test path/config, smallest affected selector first. Coverage requires existing
+Xdebug/PCOV; do not install tooling or claim tests passed without actual results.

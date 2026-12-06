@@ -1,82 +1,46 @@
 ---
 name: plugin-patterns
-description: "or react to/modify output (after)"
+description: "Intercept supported public non-final/non-static methods; not constructors or final classes. Prefer before/after over preference/around. Constructor config uses DI VirtualType; observers can be cheaper for reactions. Verify target signatu..."
 ---
 
 # Skill: plugin-patterns
 
-## When to use a plugin
-- Intercepting a public method on a non-final class
-- You need to: modify input args (before), wrap/conditionally skip (around),
-  or react to/modify output (after)
-- Preferred over preference for all method-level interception
+Intercept supported public non-final/non-static methods; not constructors or final classes.
+Prefer before/after over preference/around. Constructor config uses DI VirtualType; observers
+can be cheaper for reactions. Verify target signature, interception rules and existing chain.
 
-## When NOT to use a plugin
-- Target class is final → use observer or preference
-- Target method is __construct → not interceptable
-- Target method is static → not interceptable
-- You need to change constructor args → use virtualType in di.xml
-- Performance-critical path + you only need to react → use observer instead
-
-## Before plugin
+## Before / after / around
 ```php
-public function beforeMethodName(
-    SubjectClass $subject,
-    ArgumentType $arg1,
-    ArgumentType $arg2
-): array {
-    // Modify args and return as array, or return null to leave unchanged
-    return [$modifiedArg1, $modifiedArg2];
+public function beforeMethodName(SubjectClass $subject, ArgumentType $arg): ?array
+{
+    return [$arg]; // null leaves arguments unchanged
 }
-```
-Return: array of modified arguments, or null to pass through unchanged.
 
-## After plugin
-```php
 public function afterMethodName(
-    SubjectClass $subject,
-    ReturnType $result,
-    ArgumentType $arg1  // Original args available but read-only
+    SubjectClass $subject, ReturnType $result, ArgumentType $arg
 ): ReturnType {
-    // Modify and return result (must be same type)
     return $result;
 }
-```
 
-## Around plugin — USE SPARINGLY
-```php
 public function aroundMethodName(
-    SubjectClass $subject,
-    callable $proceed,
-    ArgumentType $arg1
+    SubjectClass $subject, callable $proceed, ArgumentType $arg
 ): ReturnType {
-    // Pre-processing
-    $result = $proceed($arg1); // Must call unless intentionally short-circuiting
-    // Post-processing
-    return $result;
+    return $proceed($arg);
 }
 ```
-Performance cost: wraps every call. Prefer before/after.
-Legitimate around uses: conditional skip, transaction wrapping, caching.
+Match subject argument defaults/nullability/order and result types. After may read original
+args; return result. Around must proceed unless intentionally reviewed short-circuiting;
+use only justified skip/transaction/cache wrapping, not avoidable overhead.
+Do not mutate subject state or assume plugins can make a final class interceptable.
 
-## di.xml declaration
+## Declaration / ordering
 ```xml
 <type name="Magento\Catalog\Model\Product">
-    <plugin name="vendor_module_product_plugin"
-            type="Vendor\Module\Plugin\ProductPlugin"
-            sortOrder="10"
-            disabled="false"/>
+  <plugin name="vendor_module_product_plugin" type="Vendor\Module\Plugin\ProductPlugin"
+          sortOrder="10" disabled="false"/>
 </type>
 ```
-
-## sortOrder rules
-- Omit (defaults to 0) unless ordering against a known other plugin
-- Lower number = earlier execution
-- Negative values allowed for "must run absolute first"
-- Check for existing plugins: bin/magento dev:di:info 'Magento\Catalog\Model\Product'
-
-## Common mistakes to avoid
-- Do not declare a plugin on an interface — declare on the concrete class
-- Do not use around when before+after would work
-- Do not modify $subject state from within a plugin
-- Plugin class must NOT be final itself
+Default sortOrder 0; lower/negative first. Set explicit ordering only against a known chain.
+Approved `bin/magento dev:di:info 'Magento\Catalog\Model\Product'` supports inspection.
+Verify interface/concrete target semantics against installed Commerce rather than blindly
+retargeting every interface. Avoid final plugin class; exact diffs/execution retain approval.

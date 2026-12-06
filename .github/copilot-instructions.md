@@ -180,30 +180,9 @@ ask. Read and apply the matching skill when the task fits.
 If the task spans several skills, apply each relevant skill. Apply the skill's procedure
 steps; then generate or validate.
 
-**Known gaps (carried over, never re-authored, when this toolkit was extracted down to its
-original 3 commands):** several files still referenced skills or slash commands that don't
-exist in this toolkit. Fixed where a self-contained replacement was straightforward; one
-remains genuinely open:
-
-- `no-git-operations` skill (referenced by `upgrade-hop.md`/`upgrade-hop-execute.md`) —
-  **still open**. Until it's written, apply the constraint literally: dispatched sub-agents
-  must not run `git add`/`git commit`/`git push`/`git checkout` etc. during a hop — only the
-  top-level session commits.
-- `/deploy-check` (referenced by `commerce-devops-engineer.md`, `deployment-safety.md`,
-  `upgrade-deploy-prep.md`) — **fixed**: `upgrade-deploy-prep.md`'s Step 2 is now
-  self-contained; the other two references point at its Step 2 instead.
-- `/upgrade-extension-check` (referenced by `marketplace-extension-analysis.md`,
-  `websearch-scope.md`) — **fixed**: repointed to `commerce-upgrade-analyst`'s Phase 2
-  Analyse, the skill's real dispatch point.
-- `/upgrade-watch` (referenced by `upgrade-hop-report.md`'s report spec) — **fixed**: the
-  "Watch Log" report tab this fed had no underlying data source anywhere in this toolkit and
-  would always render empty; removed the tab.
-- `/upgrade-approve-hop` and `/upgrade-report` (referenced by `data-migration-plan.md`,
-  `commerce-frontend-developer.md`) — **fixed**: repointed at the real mechanisms —
-  `/upgrade-hop-execute`'s Step 6 (Hop Completion) and `/upgrade-deploy-prep` respectively.
-- `db-schema-validation` "in the architecture repo" (referenced by `data-patches.md`) —
-  **fixed**: repointed at `/upgrade-hop-execute`'s own Chunk 2, which already handles the
-  schema-only case in this toolkit.
+Dispatched subagents must not run git operations during a hop; only the top-level
+session commits approved per-finding changes. Deploy checks are self-contained in
+`upgrade-deploy-prep` Step 2; hop completion is `upgrade-hop-execute` Step 6.
 
 ---
 

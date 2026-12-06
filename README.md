@@ -172,7 +172,9 @@ scans and normalization; the documentation agent composes reports. See the
 ## UCT assessment requirement
 
 **A complete compatibility assessment requires working UCT, successful required captures,
-and supported normalization.** `/upgrade-assess` requires both baseline and target scans.
+and supported normalization.** `/upgrade-assess` runs one target scan with
+`--ignore-current-version-compatibility-issues` when supported; only older executables
+without that flag require baseline and target scans.
 A successful installation or version probe alone does not complete an assessment.
 
 The shared prerequisite checks Magento, Composer and reviewed standalone executables before
@@ -185,6 +187,12 @@ If UCT evidence is unavailable, explicitly choose **manual setup**, **continue i
 or **stop**. An incomplete report shows **UCT: Not assessed**, the reason and follow-up.
 Unavailable counts remain null, not zero. Quarantined records remain visible human-review
 blockers; a roadmap or incomplete report never authorizes remediation.
+
+PHP compatibility uses PHPStan configured for the target PHP version, independently of
+UCT's Commerce findings. Missing PHPStan may be installed only in the explicitly approved
+isolated `.ccua/tools/phpstan/` directory; project Composer files are unchanged.
+Magento2 PHPCS remains a remediation coding-standard/security gate, not the PHP
+compatibility scanner.
 
 ## Safety and limitations
 

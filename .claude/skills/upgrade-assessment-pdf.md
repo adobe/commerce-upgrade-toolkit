@@ -1,108 +1,81 @@
 # Skill: upgrade-assessment-pdf
 
-Applied by the `commerce-documentation-engineer` agent, immediately after it writes a
-hop's pre-hop HTML plan report (`-plan.html`, from `/upgrade-hop`). It is NOT generated after
-`/upgrade-hop-execute`. Produces a
-**client-shareable PDF** in the "Adobe Commerce Upgrade Assessment" format (cover page,
-table of contents, numbered sections, running header, page numbers).
-
-The PDF is generated for **every hop's pre-hop plan**, from the same data as the HTML report. Never use emoji (headless Chromium renders them as blank boxes). Never
-include cost/dollar figures, internal tool names (CodeGraph, UCA internals beyond "Upgrade
-Compatibility Tool"), session notes, or secrets.
-
-**Output paths** (same stem as the HTML report):
-- Intermediate print HTML: `.claude/reports/hop-{n}-{from}-{to}-plan-assessment.html`
-- Final PDF: `output/pdf/Adobe Commerce - Upgrade Analysis Report - {projectName} - Hop {n} ({from} to {to}) Plan.pdf`
-
-`{projectName}` / `{clientName}` come from `## Project Information` in
-`context/upgrade-state.md` (Step 0 gate). If absent, ask the user; never use the repo directory name anywhere in the PDF.
+Documentation engineer composes client-shareable print assessment for **every pre-hop
+plan**, from its verified evidence. Not generated after hop execution.
 
 Read @.claude/skills/report-branding.md
-Use the shared text identity, inline tokens, white cover with red top border and status
-colours. Repeat the source report's evidence status and blocker summary on the cover;
-retain reasons, unavailable counts and follow-up in the relevant numbered sections.
-An incomplete source report remains **Incomplete - UCT Not assessed** in print/PDF.
+Read @.claude/guardrails/write-scope.md
+
+Outputs:
+- Print HTML `.claude/reports/hop-{n}-{from}-{to}-plan-assessment.html`
+- PDF `output/pdf/Adobe Commerce - Upgrade Analysis Report - {projectName} - Hop {n} ({from} to {to}) Plan.pdf`
+
+Confirmed state Project Information names, no directory fallback. No emoji/cost/hour/duration/
+internal tool details/session notes/secrets. Shared white/red cover, tokens/status/blockers.
+Incomplete source stays **Incomplete - UCT Not assessed**, unavailable counts/follow-up.
 
 ## Steps
 
-1. Documentation agent: compose the print HTML (below) and use the
-   **Document report persistence handoff** in `write-scope` if child writes are unavailable.
-   The parent verifies the saved HTML by read-back before conversion. The documentation
-   agent is document-only and never executes the converter.
-2. Orchestrator (current session, routine scope; else return as a human-run runbook):
-   `node .claude/scripts/html-to-pdf.mjs "<print.html>" "<final.pdf>"`
-3. Confirm the PDF exists. If conversion fails (exit 3 = no browser), keep the HTML and
-   report the exact error — do not claim the PDF was produced.
+1. Compose print HTML; use **Document report persistence handoff** when unable to write.
+   Approved parent verifies read-back before conversion.
+2. Orchestrator under approved routine/conversion scope (otherwise human runbook):
+   `node .claude/scripts/html-to-pdf.mjs "<print.html>" "<final.pdf>"`.
+   Documentation role never executes converter.
+3. Verify PDF exists and is readable. Exit 3 means no browser; preserve HTML and exact
+   non-secret error, never claim PDF success. Do not install converter/browser automatically.
 
 ## Print HTML requirements
 
-Self-contained, no external CDN, no JS required. After building, sanity-check that page 1
-text and evidence status are readable and the cover fits A4 without blank overflow pages.
-Embed the `report-branding` token block, then include this print CSS:
-
+Standalone system-font CSS, no network/JS; verify A4 cover/no overflow/readable status/wrapped cells.
+Embed shared branding tokens plus:
 ```css
 @page { size: A4; margin: 25mm 18mm 22mm 18mm;
-  @top-left   { content: "Adobe Commerce Upgrade Assessment  {date M/D/YYYY}"; font-size: 9pt; color:#555 }
-  @top-right  { content: "{clientName}"; font-size: 9pt; color:#555 }
-  @bottom-right { content: counter(page); font-size: 9pt; color:#555 } }
-@page :first { margin: 0; @top-left{content:none} @top-right{content:none} @bottom-right{content:none} }
+  @top-left { content: "Adobe Commerce Upgrade Assessment {date}"; font-size: 9pt; }
+  @top-right { content: "{clientName}"; font-size: 9pt; }
+  @bottom-right { content: counter(page); font-size: 9pt; } }
+@page :first { margin: 0; @top-left { content: none; }
+  @top-right { content: none; } @bottom-right { content: none; } }
 .cover { box-sizing: border-box; height: 297mm; padding: 25mm 18mm;
   border-top: 4mm solid var(--brand-accent); background: var(--report-surface);
-  color: var(--report-ink); /* NO page-break-after (h1 below breaks) */ }
-h1 { page-break-before: always }  /* "Table of contents" and every numbered section are h1 → new page */
-.cover h1 { page-break-before: auto }  /* REQUIRED: the cover title is an h1 too — without this it jumps to page 2 */
-table { width:100%; border-collapse:collapse; font-size:9pt; page-break-inside:auto }
-tr { page-break-inside:avoid } thead { display:table-header-group }
-table { table-layout: fixed } td, th, code { overflow-wrap: anywhere; word-break: break-word }  /* REQUIRED: one overflowing cell shrinks the whole PDF */
-.cover h1 { color:var(--report-ink); border:0 }
-.cover td { background:transparent; color:var(--report-ink); border:0 }
-body { margin:0; font-family:var(--report-font); font-size:10pt; color:var(--report-ink) }
+  color: var(--report-ink); }
+h1 { page-break-before: always; }
+.cover h1 { page-break-before: auto; color: var(--report-ink); border: 0; }
+table { width: 100%; border-collapse: collapse; font-size: 9pt; table-layout: fixed; }
+tr { page-break-inside: avoid; }
+thead { display: table-header-group; }
+td, th, code { overflow-wrap: anywhere; word-break: break-word; }
+body { margin: 0; font-family: var(--report-font); font-size: 10pt; color: var(--report-ink); }
 ```
+No separate cover page-break-after: next h1 owns the break. Whole chapters remain splittable.
+Escape client/evidence strings even inside CSS content; no untrusted HTML/script interpolation.
 
-## Document structure (mirror the reference report exactly)
+## Document structure
 
-1. **Cover page** — "Adobe Commerce / Upgrade Assessment", client name, date, hop label
-   ("Hop {n}: {from} → {to}").
-2. **Table of contents** — numbered section list with `<a href="#sec-x">` anchors
-   (clickable in the PDF).
-3. **1. Introduction** — 1.1 Purpose of the Document, 1.2 Target Audience, 1.3 Context
-   (project, edition, current → target version, hosting), 1.4 Objective.
-4. **2. Code Compatibility Assessment** — always render both fixed
-   subsections: 2.1 PHP {targetPhp} Compatibility (PHPStan/PHP findings) and 2.2 Adobe
-   Commerce {to} Compatibility (UCT scan). Each has a table: severity (Critical/High/Medium/
-   Low) × count × example, from `upgrade-findings.json`/`.md`. 2.1 comes from the PHP
-   section (PHPStan, plus PHPCompatibility if run); 2.2 from UCT. If PHPStan was not run,
-   keep 2.1 with `NOT ASSESSED`, the reason and the human-run commands; never drop it or show
-   it as clean. 2.1 lists only target-PHP compatibility findings (per `upgrade-assessment`
-   §3.1 filter) with one excluded-total line for level-6 type noise, and notes it is static
-   analysis, not a runtime test. State that raw UCT errors/warnings (`rawErrorCount`/`rawWarningCount`) were
-   classified into these buckets.
-5. **3. Cloud Services Upgrade** — table: Service | Current | Required for {to} | Action
-   (PHP, MySQL/MariaDB, OpenSearch, Redis/Valkey, RabbitMQ, Composer, Varnish/Fastly) from
-   the services matrix in upgrade-state.md. One bullet of commentary per changed service.
-6. **4. Adobe Commerce Core Upgrade** — Upgrade Overview (Current Version / Target
-   Version), Key Considerations (boundary reason from `hopPlan`, notable core changes).
-7. **5. Third-Party Module Compatibility** — table grouped by functional area:
-   # | Module Name | Installation Method (composer/app-code) | Vendor | Comments
-   (compatible version / update needed / unsupported / replaced-by-core). Source:
-   `composer.json`/`composer.lock` + marketplace-extension-analysis results.
-8. **6. Custom Modules** — "Custom modules to be removed" table (# | Module | Description
-   | Reason | Owner/confirm) and "Custom modules to be upgraded" table grouped by area
-   (# | Module | Description | Required changes). Source: `app/code/`,
-   module-inventory.md, findings per module. Draft recommendations from code evidence and
-   mark anything needing a client decision as **"To confirm with client"**.
-9. **7. Composer Updates** — required `composer.json` changes (metapackage, PHP
-   constraint, plugins, repositories) and packages to bump/remove.
-10. **8. Patches** — each patch under `m2-hotfixes/`, `patches/` or composer-patches:
-    keep / remove (superseded in {to}) / re-roll, with the reason.
-11. **9. Timeline for the Upgrade** — total effort (use the tier's hours; story points
-    only if the project tracks them), sprint-by-sprint plan (Composer upgrade, third-party
-    upgrades, patch removal, custom module fixes, QA/regression, go-live prep). Hop
-    effort must match the HTML report. No dollars.
+Cover: Adobe Commerce / Upgrade Assessment, confirmed client/date/hop pair and persistent
+evidence/blocker summary. TOC: clickable `#sec-x` numbered anchors. Preserve:
+1. **Introduction** — purpose, audience, context (edition/hosting/pair), objective.
+2. **Code Compatibility Assessment** — fixed 2.1 target-PHP, 2.2 target-Commerce UCT.
+   Severity/count/example tables. PHPStan/PHP findings come from assessment or approved
+   separate report evidence, never audit-only raw UCT JSON. UCT uses normalized accepted
+   records plus numeric raw error/warning summary, with analyst-vs-tool classification note.
+   Apply `upgrade-assessment` **PHP compatibility** filtering: target-PHP failures only,
+   excluded level/type-noise total, static-not-runtime limitation. PHP Not assessed stays
+   rendered with reason/approved human follow-up.
+3. **Cloud Services Upgrade** — current/confirmed required/action for PHP, DB, search,
+   Redis/Valkey, RabbitMQ, Composer, Varnish/Fastly; commentary for changed services, n/a
+   for genuinely non-Cloud scope.
+4. **Core Upgrade** — current/target, boundary reason and verified changes.
+5. **Third-Party Compatibility** — module/install method/vendor/comments, exact support/
+   update/unknown/core replacement and provenance.
+6. **Custom Modules** — removal table with reason/owner confirmation; upgrade table by area
+   with required changes. Unreviewed decisions marked "To confirm with client".
+7. **Composer Updates** — proposed metapackage/PHP/plugin/repository/package changes.
+8. **Patches** — hotfix/composer patches keep/remove/re-roll proposals and verified reasons.
+9. **Upgrade Delivery Outline** — relative complexity matching HTML, staged Composer/
+   extensions/patches/custom work, QA/regression/go-live prep; no invented timetable.
 
-
-Sections with no data: keep the heading. If the check was not completed, write
-**Not assessed**, its reason and human-run follow-up; counts stay unavailable, not zero.
-Write "None identified for this hop" only when completed checks support that statement.
-Retain all quarantine blockers and the limitation "This report is not proof of production
-readiness." End with "Generated by Adobe Commerce Upgrade Toolkit".
+Sections without completed evidence retain **Not assessed**, reason and human-run follow-up;
+counts stay unavailable, not zero. "None identified for this hop" only after completed
+checks support it. Keep plain-language quarantine blockers and every gap visible; never
+hide limitations. End with **This report is not proof of production readiness.**
+and `Generated by Adobe Commerce Upgrade Toolkit`.

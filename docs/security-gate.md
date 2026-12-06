@@ -12,7 +12,7 @@ code, and no checkpoint tied security-critical changes to a human decision.
 | Human approval for sensitive changes | `security_gate.py approve` (interactive TTY only) |
 | Re-check before validation / chunk completion | `security_gate.py verify <plan> --applied` |
 | Post-upgrade scan across all hops | `security_gate.py final --plans ...` |
-| CI scan of changed files | `security_gate.py changed-scan` in the `Security Scan` job |
+| CI scan of changed files | `security_gate.py changed-scan` in the `Test and security (Node 22)` job |
 | Policy (thresholds, sensitive paths) | `.claude/scripts/security-gate-policy.json` |
 | Semgrep rules | `.claude/scripts/semgrep-magento-security.yml` |
 | Agent rules | `.claude/guardrails/secure-code-generation.md` (generated to `.github/`) |
@@ -31,11 +31,11 @@ The scanner command is configurable in the policy (`{rules}` and `{target}` plac
 
 Install: `python3 -m pip install semgrep==1.97.0`.
 
-Magento Coding Standard security sniffs run in CI only (`.github/security/composer.json`,
-`phpcs -e --standard=Magento2` is used to discover the actual `Magento2.Security.*` sniffs;
-the job fails if none exist). The dependency is pinned (`magento-coding-standard ^41.0`, platform
-PHP 8.3) by the committed `.github/security/composer.lock`; CI runs a lock-based `composer install`
-and `phpcs --ignore-annotations`, so source comments cannot suppress sniffs.
+Magento Coding Standard security sniffs run against the Commerce project's installed tools:
+`vendor/bin/phpcs -e --standard=Magento2` discovers `Magento2.Security.*` before the
+reviewed standard runs. Missing tools or that family block project validation.
+Toolkit CI uses Semgrep; it does not install a separate PHP compatibility or PHPCS
+dependency bundle.
 
 Scanner hardening: the default command passes `--disable-nosem` (inline `nosemgrep` comments are
 ignored), `--no-git-ignore` and `--max-target-bytes 2000001`, and the gate stages an empty
@@ -110,16 +110,16 @@ if High/Critical findings remain. `/upgrade-deploy-prep` refuses to proceed with
 
 ## CI
 
-Job `Security Scan` in `.github/workflows/ci.yml` (PRs and pushes to `main`, not the nightly
-schedule). Read-only token, no `pull_request_target`, pinned action SHAs, base SHA passed through
-`env`. It runs Magento2 PHPCS security sniffs on changed PHP/PHTML, then `changed-scan` (Semgrep via
-the same policy), fails on High/Critical or any scanner/configuration error, and uploads
+Job `Test and security (Node 22)` in `.github/workflows/ci.yml` runs on pull requests.
+Read-only token, no `pull_request_target`, pinned action SHAs, base SHA passed through
+`env`. It runs `changed-scan` (Semgrep via the same policy), fails on
+High/Critical or any scanner/configuration error, and uploads
 `security-report.json` as the `security-report` artifact.
 
 Local run: `python3 .claude/scripts/security_gate.py changed-scan --base origin/main --head HEAD`.
 
 Manual repository step (not done by this change): in GitHub → Settings → Branches (or Rulesets),
-add the required status check named **`Security Scan`** to `main`.
+add the required status check named **`Test and security (Node 22)`** to `main`.
 
 ## Reading reports
 

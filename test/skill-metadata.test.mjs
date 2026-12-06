@@ -35,6 +35,30 @@ test('all generated skill descriptions port canonical paths consistently with th
   }
 });
 
+test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning', () => {
+  for (const prefix of ['.claude', '.github']) {
+    const skill = name => read(prefix === '.claude' ? `${prefix}/skills/${name}.md`
+      : `${prefix}/skills/${name}/SKILL.md`);
+    const assessment = skill('upgrade-assessment');
+    assert.match(assessment, /phpstan analyse/);
+    assert.match(assessment, /phpVersion/);
+    assert.match(assessment, /level: 6/);
+    assert.match(assessment, /not the\s+raw capture file/);
+    const names = prefix === '.claude' ? readdirSync(join(root, prefix, 'skills'))
+      .map(name => name.replace(/\.md$/, '')) : readdirSync(join(root, prefix, 'skills'));
+    for (const name of names) {
+      assert.doesNotMatch(skill(name), /--standard=PHPCompatibility|--runtime-set testVersion|PHPCompatibility findings merge/,
+        `${prefix}/${name}`);
+    }
+    const commands = prefix === '.claude'
+      ? readdirSync(join(root, prefix, 'commands')).map(name => read(`${prefix}/commands/${name}`))
+      : [];
+    for (const text of commands) assert.doesNotMatch(text, /PHPCompatibility\/PHPStan|--standard=PHPCompatibility/);
+    assert.match(skill('phpcs-magento2'), /--standard=Magento2/,
+      'Magento coding-standard validation remains available');
+  }
+});
+
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
   for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assess']) {
     for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
