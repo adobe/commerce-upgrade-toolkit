@@ -2,7 +2,7 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
-## [Unreleased]
+## [1.0.14]
 
 - Align every name with the toolkit's public name, `commerce-upgrade`, in paths, commands, identifiers, prompts and documents:
   - Project directories: `.commerce-upgrade/` (review plans, audit log, isolated PHPStan and resolution tools) and `var/commerce-upgrade/` (standalone UCT, target trees).
@@ -22,7 +22,7 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
   - New `assess_tools.mjs phpstan-plan` (prints the configs and commands, runs nothing) and `phpstan-diff` (subtracts non-ignorable messages that already occur at the current PHP, groups by rule and module); `/upgrade-assessment` and `/upgrade-hop` use them instead of hand-written neon files and scripts.
   - `research_url.py fetch` gains `--text`, `--find REGEX`, `--context`, `--max-matches` and `--max-chars` for reading large documentation pages. Output stays escaped and marked untrusted.
   - `uct_runner.py --from-container NAME` reuses the image of an existing PHP container (read-only `docker inspect`); images must already exist locally and are never pulled. `capture_uct.py` failures now point to it, and `uct-install` documents the empty-host-file recovery.
-  - `next-steps` no longer suggests UCT verification once `upgrade-findings.normalized.json` exists.
+  - `next-steps` no longer suggests UCT verification once `upgrade-findings.normalized.json` exists, and `tree-plan` prints the `patches` command with the path of the helper that is running instead of a fixed Copilot path.
   - A Cloud metapackage version that differs from the installed product is informational (`versionDivergence`), not a blocker; `fromVersion` is the live installed version.
   - Copilot instructions no longer include the Claude-only "Superpowers Skills" section.
 
