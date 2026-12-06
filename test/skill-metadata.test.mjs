@@ -36,31 +36,26 @@ test('all generated skill descriptions port canonical paths consistently with th
 });
 
 test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning', () => {
+  const retired = /--standard=PHPCompatibility|--runtime-set testVersion|tools\/phpcs|php_codesniffer|phpcompatibility\/php-compatibility|PHPCompatibility (?:resolution|findings merge)|PHPCompatibility\/PHPStan/i;
   for (const prefix of ['.claude', '.github']) {
-    const skill = name => read(prefix === '.claude' ? `${prefix}/skills/${name}.md`
-      : `${prefix}/skills/${name}/SKILL.md`);
-    const assessment = skill('upgrade-assessment');
+    const dirs = prefix === '.claude' ? ['commands', 'skills'] : ['skills'];
+    const files = dirs.flatMap(dir => readdirSync(join(root, prefix, dir), { withFileTypes: true })
+      .map(entry => prefix === '.claude' ? `${prefix}/${dir}/${entry.name}` : `${prefix}/${dir}/${entry.name}/SKILL.md`));
+    for (const file of files) assert.doesNotMatch(read(file), retired, file);
+    const assessment = read(prefix === '.claude' ? '.claude/commands/upgrade-assessment.md'
+      : '.github/skills/upgrade-assessment/SKILL.md');
     assert.match(assessment, /phpstan analyse/);
     assert.match(assessment, /phpVersion/);
     assert.match(assessment, /level: 6/);
-    assert.match(assessment, /not the\s+raw capture file/);
-    const names = prefix === '.claude' ? readdirSync(join(root, prefix, 'skills'))
-      .map(name => name.replace(/\.md$/, '')) : readdirSync(join(root, prefix, 'skills'));
-    for (const name of names) {
-      assert.doesNotMatch(skill(name), /--standard=PHPCompatibility|--runtime-set testVersion|PHPCompatibility findings merge/,
-        `${prefix}/${name}`);
-    }
-    const commands = prefix === '.claude'
-      ? readdirSync(join(root, prefix, 'commands')).map(name => read(`${prefix}/commands/${name}`))
-      : [];
-    for (const text of commands) assert.doesNotMatch(text, /PHPCompatibility\/PHPStan|--standard=PHPCompatibility/);
-    assert.match(skill('phpcs-magento2'), /--standard=Magento2/,
-      'Magento coding-standard validation remains available');
+    assert.match(assessment, /never written into the audit-only raw UCT capture\s+file/);
+    assert.match(read(prefix === '.claude' ? '.claude/skills/phpcs-magento2.md'
+      : '.github/skills/phpcs-magento2/SKILL.md'), /--standard=Magento2/,
+    'Magento coding-standard validation remains available');
   }
 });
 
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
-  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assess']) {
+  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment']) {
     for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
       const text = read(path);
       assert.match(text, /current Copilot\/Claude session as `orchestrator`/, path);

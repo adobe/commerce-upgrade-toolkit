@@ -37,12 +37,16 @@ Header: hop pair/date, PRE-HOP PLAN/PLANNED, boundary reason, severity/effort su
 Visible title-area blockers/limitations; methodology distinguishes analyst severity from
 numeric raw UCT levels and unavailable counts. Quarantine remains human-review blocked.
 
+[Layout] Apply report-branding's "Shared HTML layout": full viewport width (no max-width) and the
+same header, banner, tab bar and filter-chip styling as the Upgrade Assessment HTML
+(`.claude/context/upgrade-assessment-template.html` is the CSS/JS reference). Filter keys: `data-sev`, `data-dom`.
+
 | Tab | Required content |
 |---|---|
 | 1 Planned Tasks (default) | Ordered unchecked backlog: ID, severity, type, file:line, domain, effort; expandable proposed approach |
 | 2 Findings Detail | Columns #, Severity, UCT Code, Domain, Type, Module, File:Line, Effort, Fix Approach. Independent severity/domain filters combine AND; accepted ID/code/rawSha256 trace; separate visible quarantine reasons/counts |
 | 3 Infrastructure | Service, Current Version, Required Version, Action; highlight required changes |
-| 4 Marketplace Extensions | #, Package, Current Version, Compatible with target?, Status, Marketplace Alternatives (supported thru target), Notes |
+| 4 Marketplace Extensions | First "Third-party target versions (resolved by Composer for {toVersion})" from `context/upgrade-assessment.json` `sections.thirdParty` or saved `composer_probe.py --op resolve` output: `# \| Package \| Installed \| Target (Composer) \| Composer \| Commerce (UCT) \| PHP \| Note` (three separate compatibility columns). Fixed layout (`table-layout: fixed`, `colgroup`, wrapping cells). Unresolved rows show a short `Not resolved` badge with a numbered footnote holding the reason; a resolved version means installable with {toVersion}, not code-compatible. Then "Packages with UCT findings": #, Package, Current Version, Compatible with target?, Status, Marketplace Alternatives (supported thru target), Notes |
 | 5 Deferred Items & Decisions | #, Business Function, Type, File, Removed In, Restore Approach, Flag; due restoreInHop items, core supersession proposal, escaped TODO marker and pending human decision |
 | 6 Risk Flags | Security review/manual frontend/framework/infra/encryption risks and missing evidence; never dismissible blockers |
 
@@ -85,12 +89,13 @@ implementation type remains gap, never skips tests by assumption.
 JUnit link when actually generated: `.claude/reports/hop-{n}-unit-results.xml`.
 Templates never prove PASS.
 
-## ASSESSMENT REPORT (/upgrade-assess)
+## ASSESSMENT REPORT (`/upgrade-assessment`)
 
 Validated `context/upgrade-assessment.json` only (`assess_tools.mjs validate`).
-Outputs `.claude/reports/upgrade-assessment-{date}.html` and `.md`, identical chapters:
-1 Introduction; 2 Code compatibility; 3 Platform/cloud services; 4 Core upgrade;
-5 Third-party modules; 6 Custom modules; 7 Patches; 8 Composer/dependencies;
+Output HTML only (no Markdown or PDF twin): `.claude/reports/upgrade-assessment-{date}.html`,
+one tab per chapter:
+1 Introduction; 2 Code compatibility; 3 Platform services (Cloud services only for a Cloud profile);
+4 Core upgrade; 5 Third-party modules; 6 Custom modules; 7 Patches; 8 Composer/dependencies;
 9 Complexity/delivery outline (risks/branching); 10 Open items/client inputs.
 High/Medium/Small/UNKNOWN badges with recorded reason, table summaries, source retrieval
 table and all gaps. Never render effort points/hours/durations/costs.

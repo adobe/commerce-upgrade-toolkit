@@ -47,6 +47,16 @@ UNKNOWN with gap; other assessment work can continue. Human diagnoses their cred
 agent never reads them. No `composer config/auth/update`, `require --dry-run` or `why-not`
 through this helper; why-not only evaluates installed lock, not candidate release support.
 
+## Step 1c — Target-release resolution (separate approval)
+
+Newer-release metadata from Step 1b says what exists, not what installs alongside the target
+Commerce version. For assessments, apply `upgrade-assessment` §3.5 "Target-version resolution
+and analysis": `composer_probe.py --op resolve` / `--op fetch` in the scratch directory
+`.ccua/tools/resolve` with `config.platform.php` set to the target PHP, followed by UCT and
+PHPStan on each fetched target release. Report Composer resolution, Commerce (UCT) code
+compatibility and PHP compatibility as three separate results; resolution alone never makes
+an extension compatible.
+
 ## Step 2 — Per-hop compatibility matrix
 
 Columns follow actual Hop plan targets, no fixed stops. Compare installed/candidate semver

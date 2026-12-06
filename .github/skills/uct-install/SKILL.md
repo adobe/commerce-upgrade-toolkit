@@ -1,11 +1,11 @@
 ---
 name: uct-install
-description: "Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assess` or `/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT."
+description: "Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assessment` or `/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT."
 ---
 
 # Skill: uct-install
 
-Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assess` or
+Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assessment` or
 `/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT.
 
 Read @.github/instructions/write-scope.instructions.md
@@ -157,14 +157,21 @@ python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot -
 
 **Composer mode** (substitute only a live-reviewed non-default bin-dir):
 ```bash
-python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot --mode file -- \
+python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot --mode file --mutagen-flush -- \
   {containerPrefix} php -d memory_limit=-1 vendor/bin/uct upgrade:check . \
   --current-version={installedVersion} --coming-version={resolvedTargetVersion} \
   --ignore-current-version-compatibility-issues '--json-output-path={uct-report}' \
   --min-issue-level=warning --no-interaction
 ```
-**Standalone mode** uses the same command, replacing `vendor/bin/uct` with the live-reviewed
-`{uctStandalonePath}/bin/uct`; edition comes from installed packages, not `--target-edition`.
+**Standalone mode** (no `--target-edition` flag; edition comes from the standalone install's own packages):
+```bash
+python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot --mode file --mutagen-flush -- \
+  {containerPrefix} php -d memory_limit=-1 {uctStandalonePath}/bin/uct upgrade:check . \
+  --current-version={installedVersion} --coming-version={resolvedTargetVersion} \
+  --ignore-current-version-compatibility-issues '--json-output-path={uct-report}' \
+  --min-issue-level=warning --no-interaction
+```
+Use the live-reviewed `{uctStandalonePath}`; `.` is the project root, the container working directory.
 
 **External runner mode**, no container prefix:
 ```bash
@@ -180,6 +187,16 @@ Ignore-current-version (-i) needs help support/known current: one target scan, c
 excluded, no baseline-only list. Otherwise baseline (--coming-version={installedVersion})
 + target via capture, assess_tools.mjs diff-uct, scanMode per upgrade-assessment.
 Reference: https://experienceleague.adobe.com/en/docs/commerce-operations/tools/cli-reference/uct#upgradecheck
+
+**Mutagen sync:** in-container file-mode captures (Composer and Standalone, the `{containerPrefix}`
+modes) always pass `--mutagen-flush`. Mutagen replaces the container-written capture file on the
+host, so without it the helper fails with "capture path changed" or "empty UCT report" although the
+scan succeeded. After the scan the helper flushes the single Mutagen session whose alpha path is the
+project root (`mutagen sync list`/`mutagen sync flush`), then re-opens the file no-follow in its
+private 0700 folder and validates it as a regular single-link file. With no Mutagen or matching
+session the flag does nothing and the strict check applies. Stdout mode and External runner mode
+write on the host and omit it. Name both Mutagen commands in the live routine-command approval.
+Never otherwise bypass or weaken capture validation.
 
 Approved root/same context bind mount/live argv only; mapping or POSIX no-follow failure
 stops. Capture privately validates destinations pre-launch/rechecks atomic publication.

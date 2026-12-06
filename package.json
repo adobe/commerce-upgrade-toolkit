@@ -1,6 +1,6 @@
 {
   "name": "@adobe/commerce-upgrade-toolkit",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "description": "AI-guided, developer-approved Adobe Commerce PaaS upgrades with Claude Code or GitHub Copilot — hop planning, UCT scanning, remediation, and deployment preparation.",
   "commerceUpgradeToolkit": {
     "installerApiVersion": 1
@@ -12,7 +12,6 @@
     "update:project:self": "node scripts/update-project.mjs --project .",
     "verify:integrity": "node scripts/verify-integrity.mjs",
     "generate:github": "node scripts/generate-github-assets.mjs",
-    "export:assessment": "node scripts/export-assessment.mjs",
     "check:encryption": "node .claude/scripts/check-encryption-changes.mjs",
     "check:secret-safety": "node scripts/check-secret-safety.mjs",
     "test": "node --test"

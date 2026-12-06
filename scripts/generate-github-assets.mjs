@@ -22,6 +22,7 @@
 import fs from 'fs-extra'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { pruneStaleFiles } from './lib/sync-assets.mjs'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(__dirname, '..')
@@ -32,12 +33,13 @@ const githubDir = path.join(root, '.github')
 // report assets, so all become Skills rather than Prompts — there is no simple one-shot command
 // in this toolkit that maps cleanly to a Copilot .prompt.md file.
 const SKILL_COMMANDS = new Set([
-  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assess', 'upgrade-rollback'
+  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-rollback'
 ])
 
 // context/*.html templates that move under their owning skill's assets/ folder.
 const CONTEXT_ASSET_OWNERS = {
-  'upgrade-report-template.html': 'upgrade-hop-report'
+  'upgrade-report-template.html': 'upgrade-hop-report',
+  'upgrade-assessment-template.html': 'upgrade-assessment'
 }
 
 // applyTo scoping for converted guardrails -> instructions (avoid "**" overreach).
@@ -200,6 +202,8 @@ async function generateKnowledgeSkills () {
   const srcDir = path.join(claudeDir, 'skills')
   const destRoot = path.join(githubDir, 'skills')
   const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md'))
+  await fs.ensureDir(destRoot)
+  await pruneStaleFiles(destRoot, new Set([...SKILL_COMMANDS, ...files.map(file => file.replace(/\.md$/, ''))]))
   for (const file of files) {
     const name = file.replace(/\.md$/, '')
     const raw = await fs.readFile(path.join(srcDir, file), 'utf8')
@@ -220,6 +224,9 @@ async function generateCommands () {
   const skillsRoot = path.join(githubDir, 'skills')
   await fs.ensureDir(promptsDir)
   const files = (await fs.readdir(srcDir)).filter((f) => f.endsWith('.md'))
+  await pruneStaleFiles(promptsDir, new Set(files
+    .filter(file => !SKILL_COMMANDS.has(file.replace(/\.md$/, '')))
+    .map(file => file.replace(/\.md$/, '.prompt.md'))))
   let promptCount = 0
   let skillCount = 0
   for (const file of files) {
@@ -311,6 +318,7 @@ async function generateScripts () {
   await fs.ensureDir(destDir)
   const files = (await fs.readdir(srcDir, { withFileTypes: true }))
     .filter(entry => entry.isFile()).map(entry => entry.name)
+  await pruneStaleFiles(destDir, new Set(files))
   for (const file of files) {
     await fs.copy(path.join(srcDir, file), path.join(destDir, file), { overwrite: true })
   }
@@ -326,7 +334,7 @@ async function generateContext (skillNames) {
   let mirrored = 0
   for (const file of files) {
     const owner = CONTEXT_ASSET_OWNERS[file]
-    if (owner && skillNames.includes(owner)) {
+    if (owner && (skillNames.includes(owner) || SKILL_COMMANDS.has(owner))) {
       const assetsDir = path.join(githubDir, 'skills', owner, 'assets')
       await fs.ensureDir(assetsDir)
       await fs.copy(path.join(srcDir, file), path.join(assetsDir, file), { overwrite: true })
@@ -371,7 +379,7 @@ async function generateSettingsNotes () {
     'Grant only reviewed routine command/path permissions for the active session. No allow-all,\n' +
     'assisted auto-approval or broad shell grants. Path read/write denies do not constrain shell commands;\n' +
     'secret exclusion requires host filesystem isolation. Review execution-capable MCP servers.\n\n' +
-    'No default CodeGraph registration or grants; activation is blocked pending review.\n' +
+    'No MCP server is registered or granted by default.\n' +
     'No automatic command hooks are shipped. Older installed hooks/settings and root\n' +
     'instructions are preserved: compare and merge the reviewed templates manually.\n' +
     'An asset update alone does not change host permissions. See `docs/security-migration.md`.\n'

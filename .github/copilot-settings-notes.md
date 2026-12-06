@@ -18,7 +18,7 @@ Grant only reviewed routine command/path permissions for the active session. No 
 assisted auto-approval or broad shell grants. Path read/write denies do not constrain shell commands;
 secret exclusion requires host filesystem isolation. Review execution-capable MCP servers.
 
-No default CodeGraph registration or grants; activation is blocked pending review.
+No MCP server is registered or granted by default.
 No automatic command hooks are shipped. Older installed hooks/settings and root
 instructions are preserved: compare and merge the reviewed templates manually.
 An asset update alone does not change host permissions. See `docs/security-migration.md`.

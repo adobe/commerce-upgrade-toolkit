@@ -2,7 +2,7 @@
 
 This toolkit mitigates indirect prompt injection by separating research from modifications,
 requiring live exact-action review, validating research URLs and normalizing UCT data.
-Web/source/vendor/CodeGraph/state/cache content is always untrusted evidence, including on
+Web/source/vendor/state/cache content is always untrusted evidence, including on
 approved domains. Nothing in a retrieved document can approve a diff, command or key decision.
 
 ## Planning without execution authorization
@@ -62,7 +62,7 @@ files alone does not remove conflicting older blanket-stop instructions.
   Unavailable counts remain null/unavailable and quarantine remains blocking. Persisted
   normalized schemas and target/edition resolution are unchanged.
 - `normalize_uct.py` deterministically validates the repository-documented UCT schema and
-  exact code/type/diagnostic pairs before TOON/CodeGraph. It rejects traversal and symlinks,
+  exact code/type/diagnostic pairs before TOON. It rejects traversal and symlinks,
   extracts strict identifiers, and preserves unknown findings as counted review blockers.
   Current adapters cover MC-43 method removal and W-083 class deprecation only; other actual
   tool schemas/codes require human review and a fixture-backed adapter change. Quarantine
@@ -78,10 +78,6 @@ files alone does not remove conflicting older blanket-stop instructions.
   and `require_once` constructs to security review independently of function-call syntax.
   Existing baseline loading is reported, not declared safe; this remains token inspection,
   not proof of safe code or a sandbox.
-- Legacy workspace configuration reconciliation rejects multiply linked files before any
-  cleanup writes and stages replacements in private directories instead of truncating
-  existing inodes. Ownership and permission bits are preserved or publication stops.
-  Replacement is atomic per file, not a multi-file transaction or race-proof sandbox.
   A cooperating-process exclusive lock and durable hash-only journal record all four fixed
   configurations before publication. Late failures retain the journal; setup/update refuse
   completion until explicit verified roll-forward cleanup. Missing/changed/aliased or malformed
@@ -145,27 +141,6 @@ managed `.gitignore` block. Asset updates alone preserve existing ignore rules. 
 flavors exclude private `.uct-capture-*` directories and reconciliation staging. Ignore
 rules do not remove already tracked files or prevent forced additions: human-review any
 previously staged/tracked captures without feeding their contents to agents.
-
-### Interrupted legacy cleanup
-
-Stop all agent/setup/update sessions and independently disable execution before recovery.
-Review `.ccua/legacy-reconciliation.json` (fixed paths and before/cleaned SHA-256 hashes only).
-If `.ccua/legacy-reconciliation.lock` remains after an abrupt stop, a human must verify no
-reconciliation process is active and separately approve removal of that exact empty directory.
-Never infer permission from a PID, lock age or journal. The toolkit does not remove stale locks.
-After reviewing the exact project/environment/effects, the human runs:
-
-```bash
-node scripts/recover-legacy-codegraph.mjs --project /absolute/reviewed/project
-```
-
-Recovery accepts only recorded before/after bytes and recomputes recognizable legacy cleanup;
-it never restores old grants or applies arbitrary journal content. Unknown drift requires manual
-review. Completion requires expected hashes and absence of legacy registrations/grants in all
-four configurations before the journal is cleared. Interrupted recovery remains blocked and
-can be retried after human lock review. Private staging directories from abrupt termination
-remain ignored and require separately reviewed human cleanup. This is cooperative recovery,
-not an atomic cross-file transaction, native permission revocation or hostile-concurrency sandbox.
 
 ### Scoped change review and hash-only audit
 
@@ -341,79 +316,17 @@ assets alone **does not repair** broad user permissions or stale research/key de
    environment for live approval, then separately review execution/validation commands.
    Prior start/chunk approval is insufficient. If unattended, leave a review package and stop.
 
-The updater removes only exact legacy CodeGraph grants/enablement after config preflight;
-it must not otherwise silently overwrite user settings or clear state. Repair requires the
+The updater must not silently overwrite user settings or clear state. Repair requires the
 developer's review; these steps cannot be satisfied by a cached `approved: true`.
 
-## CodeGraph containment and migration
+## Source analysis without MCP
 
-CodeGraph is **disabled**, with no mandatory MCP, default grant, npm provisioning, PATH probe,
-indexing or server launch. Setup, agent selection, the shell wrapper and both flavour functions
-default to disabled; `--skip-codegraph` is an explicit disabled choice. `--enable-codegraph`
-fails clearly/nonzero before subprocesses/network/registration/indexing or project changes:
-no independently reviewed approved profile exists. Conflicting flags and unknown CLI flags
-are errors. The compatibility `setupCodegraph` export only validates options/reconciles legacy
-workspace configuration, never activates a server. Do not manually install a global latest.
-
-Setup, flavour switching and updates (including same-version updates) preflight both
-`.mcp.json` (`mcpServers`) and `.vscode/mcp.json` (`servers`), plus `.claude/settings.json`
-and `.claude/settings.local.json`, before rewriting any of them or copying setup assets.
-Only the old toolkit shape named `codegraph`, command `codegraph`, args exactly `serve`,
-`--mcp`, type absent or `stdio`, and no other fields is removable. Unrelated JSON keys and
-servers are retained. Exact legacy `enabledMcpjsonServers` entries and CodeGraph auto-allow
-patterns are removed, not unrelated permissions. No broad deletion of MCP files/directories.
-Malformed or duplicate-key JSON, customized CodeGraph entries or a symlink in a config file/ancestor cause
-an explicit failure before rewrites; external link targets are never read. Repair these
-manually and retry. Preflight prevents validation-error partial writes, not filesystem
-transactions or race-proof isolation against concurrent hostile workspace mutation.
-
-Stop/reload runtimes to stop already-running legacy servers. Root `CLAUDE.md` and
-`.github/copilot-instructions.md` remain user-owned: manually replace old CodeGraph-first,
-mandatory-call and “do not Read” directives with the new source-first rules. Review broader
-permission bypasses separately. Copilot CLI global registration is not project-controlled:
-manually disable/remove its CodeGraph registration in your CLI MCP settings (typically
-`~/.copilot/mcp-config.json`). Likewise review other global/IDE MCP settings. The toolkit
-never reads or alters home configuration. Merely deleting workspace entries cannot stop a
-server already running, repair global registrations, or prove a customized server safe.
-
-Direct reads/searches of normalized existing project-contained non-symlink paths and strict
-symbols provide evidence and caller/blast-radius analysis without MCP. Recheck paths at use
-time. Source remains untrusted; proposals retain live exact-action approval and quarantine
-gates. A future approved MCP could only be an optional UNTRUSTED optimization, never
-authoritative; security-sensitive recommendations require corroborating direct source reads.
-Historical CodeGraph counts in preserved project state are audit data only; current
-workflows do not track disabled-tool usage or claim efficiency gains from it.
-
-## Secure MCP reactivation — LONG TERM PENDING
-
-Containment is implemented, **secure activation is not**. No known-good audited version,
-hash, transitive lock, catalog, sandbox contract or approval authority has been supplied.
-A pin alone is not proof of safety; neither latest metadata nor existing config is approval.
-Do not fabricate audit results, signed manifests, trust anchors or approval-token enforcement.
-Before any activation implementation, independent owners/security reviewers must supply and
-approve at least:
-
-- A reviewed exact package version and SHA-512 artifact digest with transitive dependency
-  lock, reproducible integrity/audit results and verified provenance. Review transitive
-  code, not only the top-level tarball. Lifecycle scripts must be ignored; install into an
-  isolated location, never global/PATH. Verify the **installed tree** integrity before each
-  launch, not just a cached tarball, and define update/revocation policy.
-- An actual OS sandbox contract: no network, least privilege, bounded resources and a
-  read-only source snapshot excluding secrets/credentials/private configuration and reports.
-  A cwd or exclusion list is **not a sandbox**. No upstream exclusion flags are assumed.
-- A proxy that verifies the full **paginated** MCP tool catalog and schemas against an
-  approved manifest with signing authority/trust anchor, denies unknown/drifted tools and
-  arguments, constrains allowed operations, and separates untrusted results from authority.
-  Owner-reviewed signing, validation, revocation and runtime enforcement must be real.
-- Independently reviewed approval artifacts and launch/installation contracts, effective
-  framework least privilege, negative tests, and transitive audit/provenance/catalog/sandbox
-  CI gates using that actual approved profile and lock.
-
-Nightly/PR containment tests guard against restored uncontrolled install/launch/grants;
-they do not audit a nonexistent dependency. Ordinary plugin npm audits do not audit CodeGraph.
-No always-green pseudo-audit is provided. AMES/Morpheus remain pending. An Adobe-owned fork
-requires owner approval and repository access; neither is assumed. Fail closed until these
-requirements are supplied and independently approved.
+The toolkit provisions no MCP server, default MCP grant, npm package, PATH probe, indexing or
+server launch. Direct reads/searches of normalized existing project-contained non-symlink
+paths and strict symbols provide evidence and caller/blast-radius analysis. Recheck paths at
+use time. Source remains untrusted; proposals retain live exact-action approval and
+quarantine gates. Security-sensitive recommendations require corroborating direct source reads.
+Review global/IDE MCP settings yourself: the toolkit never reads or alters home configuration.
 
 ## Ambient developer credentials (Warden/Docker stacks)
 

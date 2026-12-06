@@ -14,7 +14,6 @@ SPDX-License-Identifier: Apache-2.0
 import fs from 'fs-extra';
 import { buildManifest, writeManifest } from './integrity.mjs';
 import path from 'path';
-import { reconcileLegacyCodegraph, validateCodegraphOptions } from './codegraph-policy.mjs';
 import {
   copyIfExists,
   copyDirFull,
@@ -39,12 +38,10 @@ function applyEnvironmentState(content, installType, environment) {
   return updated;
 }
 
-export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, environment, ...options }) {
-  validateCodegraphOptions(options);
+export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, environment }) {
   await assertToolkitComplete(toolRoot, 'claude-code');
   await preflightVersionMarker(projectRoot, 'claude-code');
   await warnPreservedPermissionProfile(toolRoot, projectRoot, 'claude-code');
-  reconcileLegacyCodegraph(projectRoot, options);
   const clauDir = path.join(projectRoot, '.claude');
   await fs.ensureDir(clauDir);
 
@@ -180,7 +177,7 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
   console.log('     3. Type /upgrade-hop <version> to scan and analyse the first hop.');
   console.log('     4. Type /upgrade-hop-execute <version> to implement fixes for that hop.');
   console.log('     5. Type /upgrade-deploy-prep once all hops are complete.');
-  console.log('     6. Optional: type /upgrade-assess <version> for a read-only upgrade assessment report.');
+  console.log('     6. Optional: type /upgrade-assessment <version> for a read-only upgrade assessment report.');
   console.log('     7. See docs/upgrade-workflow.md for the full upgrade workflow diagram.');
 
   return { projectRoot, agent: 'claude-code', copied };
