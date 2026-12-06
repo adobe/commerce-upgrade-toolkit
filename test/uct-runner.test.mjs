@@ -34,7 +34,7 @@ function fixture(run) {
 }
 
 test('runner builds a hardened docker argv with a read-only project and writable context only', () => fixture(({ project, uct, call, dir }) => {
-  const { result, argv } = call(['--image', 'ccua-uct-runner:php8.4', '--uct-path', uct, '--',
+  const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--',
     'upgrade:check', '.', '--current-version=2.4.4-p9', '--coming-version=2.4.9',
     '--ignore-current-version-compatibility-issues', `--json-output-path=${OUT}`,
     '--min-issue-level=warning', '--no-interaction']);
@@ -50,10 +50,10 @@ test('runner builds a hardened docker argv with a read-only project and writable
   assert.ok(!text.includes(':/app'), 'no /app remapping');
   assert.doesNotMatch(text, /\.composer|\.ssh|auth\.json|COMPOSER_AUTH/);
   assert.ok(!readFileSync(join(dir, 'env.txt'), 'utf8').includes('COMPOSER_AUTH'), 'credential env not forwarded');
-  assert.equal(argv[argv.indexOf('ccua-uct-runner:php8.4') + 1], 'php');
+  assert.equal(argv[argv.indexOf('commerce-upgrade-uct-runner:php8.4') + 1], 'php');
 }));
 
-test('runner defaults the image and finds UCT only under <project>/var/ccua/uct-standalone', () => fixture(({ dir, project, call }) => {
+test('runner defaults the image and finds UCT only under <project>/var/commerce-upgrade/uct-standalone', () => fixture(({ dir, project, call }) => {
   const home = join(dir, 'home');
   const legacy = join(home, '.claude/tools/uct-standalone', 'project');
   mkdirSync(join(legacy, 'bin'), { recursive: true });
@@ -61,17 +61,17 @@ test('runner defaults the image and finds UCT only under <project>/var/ccua/uct-
   const ignored = call(['--', '--version'], { HOME: home });
   assert.equal(ignored.result.status, 1, 'home-directory installs are not used');
   assert.match(ignored.result.stderr, /existing absolute non-symlink directory/);
-  const local = join(project, 'var/ccua/uct-standalone');
+  const local = join(project, 'var/commerce-upgrade/uct-standalone');
   mkdirSync(join(local, 'bin'), { recursive: true });
   writeFileSync(join(local, 'bin/uct'), '');
   const found = call(['--', '--version'], { HOME: home });
   assert.equal(found.result.status, 0, found.result.stderr);
   assert.ok(found.argv.includes(`${local}:/uct:ro`));
-  assert.ok(found.argv.includes('ccua-uct-runner:php8.4'));
+  assert.ok(found.argv.includes('commerce-upgrade-uct-runner:php8.4'));
 }));
 
 test('runner version probe mounts no writable context', () => fixture(({ project, uct, call }) => {
-  const { result, argv } = call(['--image', 'ccua-uct-runner:php8.4', '--uct-path', uct, '--', '--version']);
+  const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--', '--version']);
   assert.equal(result.status, 0, result.stderr);
   assert.ok(!argv.some(arg => arg === `${project}/.github/context:${project}/.github/context`));
 }));
@@ -80,12 +80,12 @@ test('runner rejects unsafe images, paths and UCT arguments before launching doc
   symlinkSync(uct, join(dir, 'link'));
   mkdirSync(join(dir, '.composer/uct/bin'), { recursive: true });
   writeFileSync(join(dir, '.composer/uct/bin/uct'), '');
-  const base = ['--image', 'ccua-uct-runner:php8.4', '--uct-path', uct, '--'];
+  const base = ['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--'];
   const cases = [
     [['--image', 'img --privileged', '--uct-path', uct, '--', '--version'], /image name/],
-    [['--image', 'ccua-uct-runner:php8.4', '--uct-path', join(dir, 'link'), '--', '--version'], /symbolic|non-symlink/],
-    [['--image', 'ccua-uct-runner:php8.4', '--uct-path', join(dir, '.composer/uct'), '--', '--version'], /credential/],
-    [['--image', 'ccua-uct-runner:php8.4', '--uct-path', 'relative', '--', '--version'], /absolute/],
+    [['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', join(dir, 'link'), '--', '--version'], /symbolic|non-symlink/],
+    [['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', join(dir, '.composer/uct'), '--', '--version'], /credential/],
+    [['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', 'relative', '--', '--version'], /absolute/],
     [[...base, 'upgrade:check', '/etc'], /project root/],
     [[...base, 'upgrade:check', '.', '--coming-version=2.4.9; rm'], /digits/],
     [[...base, 'upgrade:check', '.', '--json-output-path=/tmp/x.json'], /private report path/],

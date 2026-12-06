@@ -71,7 +71,7 @@ python3 .github/scripts/normalize_uct.py .github/context/upgrade-findings.json .
 python3 .github/scripts/json_to_toon.py .github/context/upgrade-findings.normalized.json .github/context/upgrade-findings.toon
 ```
 Run at Commerce root. Normalizer outputs are restricted to the named normalized/quarantine
-artifacts under the selected flavour's context or `.ccua/review/`; both destinations are
+artifacts under the selected flavour's context or `.commerce-upgrade/review/`; both destinations are
 validated before writes. Unrelated files, symlinks and hardlinks are rejected; only recognized
 normalizer artifacts may be replaced.
 

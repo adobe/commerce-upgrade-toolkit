@@ -66,7 +66,7 @@ python3 .claude/scripts/normalize_uct.py .claude/context/upgrade-findings.json .
 python3 .claude/scripts/json_to_toon.py .claude/context/upgrade-findings.normalized.json .claude/context/upgrade-findings.toon
 ```
 Run at Commerce root. Normalizer outputs are restricted to the named normalized/quarantine
-artifacts under the selected flavour's context or `.ccua/review/`; both destinations are
+artifacts under the selected flavour's context or `.commerce-upgrade/review/`; both destinations are
 validated before writes. Unrelated files, symlinks and hardlinks are rejected; only recognized
 normalizer artifacts may be replaced.
 

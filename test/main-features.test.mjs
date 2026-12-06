@@ -27,7 +27,7 @@ const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', '
 const flavours = [['claude-code', '.claude'], ['github-copilot', '.github']]
 
 function fixture(run) {
-  const dir = mkdtempSync(join(root, '.ccua-functional-test-'))
+  const dir = mkdtempSync(join(root, '.commerce-upgrade-functional-test-'))
   try {
     const project = join(dir, 'commerce-project')
     const bin = join(dir, 'bin')
@@ -41,7 +41,7 @@ function fixture(run) {
           ? 'if [ "$1" = --version ]; then printf "test-cli 1.0.0\\n"; exit 0; fi'
           : ''
       writeFileSync(join(bin, command),
-        `#!/bin/sh\nprintf "%s %s\\n" "${command}" "$*" >> "$CCUA_CALLS"\n${body}\nexit 97\n`,
+        `#!/bin/sh\nprintf "%s %s\\n" "${command}" "$*" >> "$COMMERCE_UPGRADE_CALLS"\n${body}\nexit 97\n`,
         { mode: 0o755 })
     }
     writeFileSync(join(project, 'composer.json'), JSON.stringify({
@@ -51,7 +51,7 @@ function fixture(run) {
     mkdirSync(join(project, 'app/etc'), { recursive: true })
     writeFileSync(join(project, 'app/etc/env.php'), '<?php return ["testFixture" => true];\n')
     writeFileSync(join(project, '.gitignore'), '# Customer rules\ncustomer-cache/\n')
-    const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, CCUA_CALLS: calls }
+    const env = { ...process.env, HOME: home, PATH: `${bin}:${process.env.PATH}`, COMMERCE_UPGRADE_CALLS: calls }
     run({ dir, project, env })
     const invocations = existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []
     assert.ok(invocations.every((line) => line === 'claude --version' ||
@@ -90,11 +90,11 @@ function assertInstalled(project, agentDir) {
     assert.equal(readFileSync(join(project, agentDir, 'scripts', script), 'utf8'),
       readFileSync(join(root, agentDir, 'scripts', script), 'utf8'))
   }
-  assert.equal(readFileSync(join(project, agentDir, 'context/.ccua-version'), 'utf8'), `${version}\n`)
+  assert.equal(readFileSync(join(project, agentDir, 'context/.commerce-upgrade-version'), 'utf8'), `${version}\n`)
   assert.ok(existsSync(join(project, agentDir, 'agents')))
   assert.ok(existsSync(join(project, 'docs/security-migration.md')))
   assert.ok(existsSync(join(project, 'docs/upgrade-workflow.md')))
-  assert.ok(readFileSync(join(project, '.gitignore'), 'utf8').includes('/.ccua/'))
+  assert.ok(readFileSync(join(project, '.gitignore'), 'utf8').includes('/.commerce-upgrade/'))
   const guardrail = agentDir === '.claude' ? '.claude/guardrails/write-scope.md'
     : '.github/instructions/write-scope.instructions.md'
   assert.equal(readFileSync(join(project, guardrail), 'utf8'), readFileSync(join(root, guardrail), 'utf8'))
@@ -115,17 +115,17 @@ for (const [label, settings] of [
   ['missing settings', null],
 ]) {
   test(`Claude update preserves ${label} without provisioning command hooks`, () => fixture(({ project, env }) => {
-    cli(project, env, 'ccua:setup', ['--agent', 'claude-code'])
+    cli(project, env, 'commerce-upgrade:setup', ['--agent', 'claude-code'])
     const file = join(project, '.claude/settings.json')
     const before = settings === null ? null : JSON.stringify(settings, null, 4) + '\n'
     if (before === null) rmSync(file)
     else writeFileSync(file, before)
-    writeFileSync(join(project, '.claude/context/.ccua-version'), '0.0.0\n')
-    const updated = cli(project, env, 'ccua:update', ['--agent', 'claude-code'])
+    writeFileSync(join(project, '.claude/context/.commerce-upgrade-version'), '0.0.0\n')
+    const updated = cli(project, env, 'commerce-upgrade:update', ['--agent', 'claude-code'])
     assert.match(updated.stdout, /Toolkit updated/)
     assert.equal(existsSync(file), before !== null)
     if (before !== null) assert.equal(readFileSync(file, 'utf8'), before)
-    const repeated = cli(project, env, 'ccua:update', ['--agent', 'claude-code'])
+    const repeated = cli(project, env, 'commerce-upgrade:update', ['--agent', 'claude-code'])
     assert.match(repeated.stdout, /Already up to date/)
     assert.equal(existsSync(file), before !== null)
     if (before !== null) assert.equal(readFileSync(file, 'utf8'), before)
@@ -139,7 +139,7 @@ test('updater has no automatic hook merge or obsolete provisioning helper', () =
 })
 
 test('container setup runner exposes tools-setup when the user has no passwd entry', () => {
-  const dir = mkdtempSync(join(root, '.ccua-functional-test-'))
+  const dir = mkdtempSync(join(root, '.commerce-upgrade-functional-test-'))
   try {
     const preload = join(dir, 'no-passwd.cjs')
     writeFileSync(preload, "require('node:os').userInfo = () => { throw new Error('no passwd entry') }\n")
@@ -157,7 +157,7 @@ test('container setup runner exposes tools-setup when the user has no passwd ent
 for (const [, agentDir] of flavours) {
   test(`${agentDir} version notice checks the official package and recommends npm-backed setup`, () => fixture(({ project, env }) => {
     mkdirSync(join(project, agentDir, 'context'), { recursive: true })
-    writeFileSync(join(project, agentDir, 'context/.ccua-version'), '0.0.0\n')
+    writeFileSync(join(project, agentDir, 'context/.commerce-upgrade-version'), '0.0.0\n')
     const result = spawnSync(process.execPath, [join(root, agentDir, 'hooks/check-toolkit-version.mjs')], {
       cwd: project, env, encoding: 'utf8', timeout: 10000,
     })
@@ -188,12 +188,12 @@ function checkIgnored(project, paths, initialize = false) {
 }
 
 const privatePaths = ['.claude/context/.uct-capture-example/report.json',
-  '.github/context/.uct-capture-example/stderr.log', '.ccua-reconcile-example/config.json',
-  '.vscode/.ccua-reconcile-example/config.json', '.claude/.ccua-reconcile-example/config.json',
-  '.ccua/audit-log.jsonl']
+  '.github/context/.uct-capture-example/stderr.log', '.commerce-upgrade-reconcile-example/config.json',
+  '.vscode/.commerce-upgrade-reconcile-example/config.json', '.claude/.commerce-upgrade-reconcile-example/config.json',
+  '.commerce-upgrade/audit-log.jsonl']
 const managedPaths = ['.claude/context/upgrade-state.md', '.github/context/upgrade-state.md',
   '.claude/scripts/inspect_changed_php.php', '.github/skills/upgrade-hop/SKILL.md',
-  'app/code/Vendor/Module/.ccua/source.php']
+  'app/code/Vendor/Module/.commerce-upgrade/source.php']
 
 test('repository ignores private captures/staging without hiding managed upgrade assets', () => {
   assert.deepEqual(checkIgnored(root, [...privatePaths, ...managedPaths]), privatePaths)
@@ -207,7 +207,7 @@ for (const [choice, agentDir] of [
   [' COPILOT \n', '.github'],
 ]) {
   test(`CLI interactive selection accepts ${JSON.stringify(choice)}`, () => fixture(({ project, env }) => {
-    const result = cli(project, env, 'ccua:agent:select', [], { input: choice })
+    const result = cli(project, env, 'commerce-upgrade:agent:select', [], { input: choice })
     assert.match(result.stdout, /Which agent toolkit/)
     assert.match(result.stderr, /Enter 1 or 2/)
     assertInstalled(project, agentDir)
@@ -219,7 +219,7 @@ for (const [input, message] of [
   ['', /No agent choice received/],
 ]) {
   test(`CLI interactive selection rejects ${JSON.stringify(input)} without installing`, () => fixture(({ project, env }) => {
-    const result = cli(project, env, 'ccua:agent:select', [], { input, expectedStatus: 1 })
+    const result = cli(project, env, 'commerce-upgrade:agent:select', [], { input, expectedStatus: 1 })
     assert.match(result.stderr, message)
     for (const [, agentDir] of flavours) assert.equal(existsSync(join(project, agentDir)), false)
   }))
@@ -227,7 +227,7 @@ for (const [input, message] of [
 
 for (const [agent, agentDir] of flavours) {
   test(`${agent} installer ignores real failed captures through reinstall and flavor switching`, () => fixture(({ project, env }) => {
-    cli(project, env, 'ccua:setup', ['--agent', agent])
+    cli(project, env, 'commerce-upgrade:setup', ['--agent', agent])
     const capture = spawnSync('python3', ['-B', `${agentDir}/scripts/capture_uct.py`, '--project-root', '.',
       '--agent', agent, '--mode', 'stdout', '--', process.execPath, '-e',
       'process.stdout.write(JSON.stringify({errors:[],warnings:[]})); process.stderr.write("private audit text"); process.exit(7)'],
@@ -241,7 +241,7 @@ for (const [agent, agentDir] of flavours) {
     assert.deepEqual(checkIgnored(project, [...ignored, ...managedPaths], true), ignored)
     const other = agent === 'claude-code' ? 'github-copilot' : 'claude-code'
     for (const selected of [agent, other, agent]) {
-      cli(project, env, 'ccua:setup', ['--agent', selected])
+      cli(project, env, 'commerce-upgrade:setup', ['--agent', selected])
       assert.deepEqual(checkIgnored(project, [...ignored, ...managedPaths]), ignored)
       const ignore = readFileSync(join(project, '.gitignore'), 'utf8')
       assert.match(ignore, /customer-cache\//)
@@ -256,7 +256,7 @@ for (const [agent, agentDir] of flavours) {
     ['fresh', ['--install-type', 'fresh', '--environment', 'warden'], 'fresh', 'warden'],
   ]) {
     test(`CLI dispatcher installs ${agent} with ${label} state and all main workflows`, () => fixture(({ project, env }) => {
-      cli(project, env, 'ccua:setup', ['--agent', agent, ...flags])
+      cli(project, env, 'commerce-upgrade:setup', ['--agent', agent, ...flags])
       assertInstalled(project, agentDir)
       const state = readFileSync(join(project, agentDir, 'context/upgrade-state.md'), 'utf8')
       assert.match(state, new RegExp(`^installType: ${installType}$`, 'm'))
@@ -266,33 +266,33 @@ for (const [agent, agentDir] of flavours) {
   }
 
   test(`CLI selection and updates preserve ${agent} progress and refresh managed workflows`, () => fixture(({ project, env }) => {
-    cli(project, env, 'ccua:agent:select', ['--agent', agent, '--install-type', 'existing'])
+    cli(project, env, 'commerce-upgrade:agent:select', ['--agent', agent, '--install-type', 'existing'])
     assertInstalled(project, agentDir)
     const instruction = agentDir === '.claude' ? 'CLAUDE.md' : '.github/copilot-instructions.md'
     const owned = {
       [instruction]: 'Customer instructions\n',
       [`${agentDir}/context/upgrade-state.md`]: 'installType: existing\nphase: fixing\ncompletedChunks: [1,2]\n',
       [`${agentDir}/context/upgrade-mcp-cache.json`]: '{"trust":"untrusted-candidate","customer":"preserve"}\n',
-      [`${agentDir}/context/.ccua-last-notified`]: '1.0.0\n',
+      [`${agentDir}/context/.commerce-upgrade-last-notified`]: '1.0.0\n',
     }
     for (const [file, contents] of Object.entries(owned)) writeFileSync(join(project, file), contents)
-    writeFileSync(join(project, agentDir, 'context/.ccua-version'), '0.0.0\n')
+    writeFileSync(join(project, agentDir, 'context/.commerce-upgrade-version'), '0.0.0\n')
     writeFileSync(join(project, workflowFile(agentDir, 'upgrade-hop')), 'Outdated workflow\n')
     writeFileSync(join(project, agentDir, 'scripts/stale-managed.mjs'), 'obsolete\n')
 
-    const updated = cli(project, env, 'ccua:update')
+    const updated = cli(project, env, 'commerce-upgrade:update')
     assert.match(updated.stdout, /Toolkit updated/)
     assertInstalled(project, agentDir)
     assert.equal(existsSync(join(project, agentDir, 'scripts/stale-managed.mjs')), false)
     for (const [file, contents] of Object.entries(owned)) {
       assert.equal(readFileSync(join(project, file), 'utf8'), contents)
     }
-    const repeat = cli(project, env, 'ccua:update', ['--agent', agent])
+    const repeat = cli(project, env, 'commerce-upgrade:update', ['--agent', agent])
     assert.match(repeat.stdout, /Already up to date/)
     for (const [file, contents] of Object.entries(owned)) {
       assert.equal(readFileSync(join(project, file), 'utf8'), contents)
     }
-    cli(project, env, 'ccua:setup', ['--agent', agent])
+    cli(project, env, 'commerce-upgrade:setup', ['--agent', agent])
     for (const [file, contents] of Object.entries(owned)) {
       assert.equal(readFileSync(join(project, file), 'utf8'), contents)
     }
@@ -302,7 +302,7 @@ for (const [agent, agentDir] of flavours) {
 
   for (const targetVersion of ['2.4.8', '2.4.9', '2.4.9-p1']) {
     test(`installed ${agent} fixture pipeline accepts target ${targetVersion} without MCP`, () => fixture(({ project, env }) => {
-      cli(project, env, 'ccua:setup', ['--agent', agent])
+      cli(project, env, 'commerce-upgrade:setup', ['--agent', agent])
       const file = 'app/code/Test/Plugin.php'
       mkdirSync(join(project, 'app/code/Test'), { recursive: true })
       writeFileSync(join(project, file), '<?php // Documented UCT fixture source\n')
@@ -353,7 +353,7 @@ for (const [agent, agentDir] of flavours) {
   }
 
   test(`installed ${agent} fixture pipeline normalizes UCT 3.x {issues, stats} reports strictly`, () => fixture(({ project, env }) => {
-    cli(project, env, 'ccua:setup', ['--agent', agent])
+    cli(project, env, 'commerce-upgrade:setup', ['--agent', agent])
     const file = 'app/code/Test/Model/Publisher.php'
     mkdirSync(join(project, 'app/code/Test/Model'), { recursive: true })
     writeFileSync(join(project, file), '<?php // UCT 3 fixture source\n')
@@ -420,8 +420,8 @@ test('npm distribution includes every runtime dependency file and workflow asset
   assert.equal(result.status, 0, result.stderr)
   const files = new Set(JSON.parse(result.stdout)[0].files.map(({ path }) => path))
   for (const path of ['scripts/lib/setup-args.mjs', 'scripts/setup-project.mjs',
-    'scripts/update-project.mjs', 'src/commands/ccua/setup.js', 'src/commands/ccua/agent/select.js',
-    'src/commands/ccua/update.js', 'docs/security-migration.md', 'CLAUDE.md']) {
+    'scripts/update-project.mjs', 'src/commands/commerce-upgrade/setup.js', 'src/commands/commerce-upgrade/agent/select.js',
+    'src/commands/commerce-upgrade/update.js', 'docs/security-migration.md', 'CLAUDE.md']) {
     assert.ok(files.has(path), `Missing packaged runtime file: ${path}`)
   }
   for (const [, agentDir] of flavours) {
@@ -430,7 +430,7 @@ test('npm distribution includes every runtime dependency file and workflow asset
       assert.ok(files.has(`${agentDir}/scripts/${script}`))
     }
   }
-  assert.ok(![...files].some((path) => path.includes('.ccua-functional-test-')))
+  assert.ok(![...files].some((path) => path.includes('.commerce-upgrade-functional-test-')))
   assert.ok(![...files].some((path) => path.startsWith('.github/security/')),
     'Unused compatibility-scanner Composer bundle must not be distributed')
 }))

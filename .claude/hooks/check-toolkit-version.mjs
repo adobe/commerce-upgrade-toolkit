@@ -25,8 +25,8 @@ const PACKAGE_NAME = '@adobe/commerce-upgrade-toolkit';
 const NPM_VIEW_TIMEOUT_MS = 3000;
 
 const projectRoot = process.cwd();
-const versionMarkerPath = path.join(projectRoot, '.claude', 'context', '.ccua-version');
-const lastNotifiedPath = path.join(projectRoot, '.claude', 'context', '.ccua-last-notified');
+const versionMarkerPath = path.join(projectRoot, '.claude', 'context', '.commerce-upgrade-version');
+const lastNotifiedPath = path.join(projectRoot, '.claude', 'context', '.commerce-upgrade-last-notified');
 
 function readTrimmed(p) {
   try {

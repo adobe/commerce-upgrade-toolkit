@@ -150,10 +150,10 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
     '.claude/quality-log.jsonl',
     '/.claude/context/.uct-capture-*/',
     '/.github/context/.uct-capture-*/',
-    '/.ccua-reconcile-*/',
-    '/.vscode/.ccua-reconcile-*/',
-    '/.claude/.ccua-reconcile-*/',
-    '/.ccua/'
+    '/.commerce-upgrade-reconcile-*/',
+    '/.vscode/.commerce-upgrade-reconcile-*/',
+    '/.claude/.commerce-upgrade-reconcile-*/',
+    '/.commerce-upgrade/'
   ].join('\n');
 
   await fs.writeFile(gitignorePath, upsertGitignoreBlock(gitignore, blockStart, blockEnd, blockBody));

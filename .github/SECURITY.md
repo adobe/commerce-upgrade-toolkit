@@ -7,7 +7,7 @@ discussions, or comments.
 
 Report suspected vulnerabilities through the
 [Adobe security reporting channel](https://helpx.adobe.com/security/alertus.html).
-Identify the repository as `OneAdobe/project-ccua` and include the affected
+Identify the repository as `adobe/commerce-upgrade-toolkit` and include the affected
 toolkit version, a description of the impact, and a minimal reproduction using
 synthetic data.
 

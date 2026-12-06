@@ -25,7 +25,7 @@ const oclif = require.resolve('@oclif/core')
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
 function fixture(run) {
-  const dir = mkdtempSync(join(root, '.ccua-tools-test-'))
+  const dir = mkdtempSync(join(root, '.commerce-upgrade-tools-test-'))
   try {
     const project = join(dir, 'commerce project')
     const source = join(dir, 'package source')
@@ -44,22 +44,22 @@ function fixture(run) {
     writeFileSync(join(bin, 'npm'), `#!/usr/bin/env node
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const args = process.argv.slice(2);
-fs.appendFileSync(process.env.CCUA_CALLS, JSON.stringify(args) + '\\n');
+fs.appendFileSync(process.env.COMMERCE_UPGRADE_CALLS, JSON.stringify(args) + '\\n');
 assert.equal(args[0], 'install');
 for (const flag of ['--no-save', '--no-package-lock', '--ignore-scripts', '--no-audit', '--no-fund']) assert(args.includes(flag));
-if (process.env.CCUA_FAIL_DOWNLOAD) { console.error('Simulated npm failure'); process.exit(42); }
+if (process.env.COMMERCE_UPGRADE_FAIL_DOWNLOAD) { console.error('Simulated npm failure'); process.exit(42); }
 const prefix = args[args.indexOf('--prefix') + 1];
 const target = path.join(prefix, 'node_modules', '@adobe', 'commerce-upgrade-toolkit');
 fs.mkdirSync(path.dirname(target), { recursive: true });
-fs.cpSync(process.env.CCUA_PACKAGE_SOURCE, target, { recursive: true });
+fs.cpSync(process.env.COMMERCE_UPGRADE_PACKAGE_SOURCE, target, { recursive: true });
 `, { mode: 0o755 })
     const env = {
       ...process.env,
       HOME: join(dir, 'home'),
       TMPDIR: downloads,
       PATH: `${bin}:${process.env.PATH}`,
-      CCUA_CALLS: calls,
-      CCUA_PACKAGE_SOURCE: source
+      COMMERCE_UPGRADE_CALLS: calls,
+      COMMERCE_UPGRADE_PACKAGE_SOURCE: source
     }
     run({ project, source, bin, downloads, calls, env })
     assert.equal(readFileSync(join(project, 'package.json'), 'utf8'), '{"name":"customer-project"}\n')
@@ -88,7 +88,7 @@ for (const [agent, agentDir, instruction] of [
     const setup = cli(project, env, ['--agent', agent])
     assert.equal(setup.status, 0, setup.stderr + setup.stdout)
     assert.match(setup.stdout, /Commerce Upgrade Tools setup complete/)
-    const marker = join(project, agentDir, 'context/.ccua-version')
+    const marker = join(project, agentDir, 'context/.commerce-upgrade-version')
     assert.equal(readFileSync(marker, 'utf8'), `${version}\n`)
     assert.equal(readFileSync(join(project, instruction), 'utf8'), 'Customer instructions\n')
     assert.equal(existsSync(join(project, '.mcp.json')), false)
@@ -110,7 +110,7 @@ test('toolkit-owned command prompts for the agent before installation', () => fi
   const result = cli(project, env, [], '2\n')
   assert.equal(result.status, 0, result.stderr + result.stdout)
   assert.match(result.stdout, /Which agent toolkit/)
-  assert.equal(readFileSync(join(project, '.github/context/.ccua-version'), 'utf8'), `${version}\n`)
+  assert.equal(readFileSync(join(project, '.github/context/.commerce-upgrade-version'), 'utf8'), `${version}\n`)
 }))
 
 test('invalid project or version is rejected before downloading', () => fixture(({ project, env, calls }) => {
@@ -155,7 +155,7 @@ test('a project path containing a symbolic link is rejected before any file is w
   }))
 
 test('npm failure is reported and the temporary download is cleaned up', () => fixture(({ project, env }) => {
-  const result = cli(project, { ...env, CCUA_FAIL_DOWNLOAD: '1' }, ['--agent', 'GitHub Copilot'])
+  const result = cli(project, { ...env, COMMERCE_UPGRADE_FAIL_DOWNLOAD: '1' }, ['--agent', 'GitHub Copilot'])
   assert.equal(result.status, 1)
   assert.match(result.stderr, /Simulated npm failure/)
   assert.match(result.stderr, /package download.*exit code 42/)

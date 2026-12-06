@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "roles": {
-    "commerce-upgrade-analyst": ["(?:\\.claude|\\.github)/context/[^/]+\\.(?:md|json|toon)", "(?:\\.claude|\\.github)/reports/[^/]+\\.(?:html|md)", "output/(?:[^/]+/)*[^/]+\\.html", "\\.ccua/review/[^/]+\\.(?:json|before|after|txt|diff)"],
+    "commerce-upgrade-analyst": ["(?:\\.claude|\\.github)/context/[^/]+\\.(?:md|json|toon)", "(?:\\.claude|\\.github)/reports/[^/]+\\.(?:html|md)", "output/(?:[^/]+/)*[^/]+\\.html", "\\.commerce-upgrade/review/[^/]+\\.(?:json|before|after|txt|diff)"],
     "commerce-upgrade-researcher": [],
     "commerce-architect": [],
     "commerce-frontend-developer": [],
@@ -10,7 +10,7 @@
     "commerce-qa-engineer": ["app/code/[^/]+/[^/]+/Test/.+\\.(?:php|xml|json)", "dev/tests/.+\\.(?:php|xml|json)"],
     "commerce-devops-engineer": ["\\.magento\\.(?:app|env)\\.yaml", "\\.magento/(?:services|routes)\\.yaml", "\\.github/workflows/[^/]+\\.ya?ml", "\\.gitlab-ci\\.yml", "bitbucket-pipelines\\.yml"],
     "commerce-documentation-engineer": ["(?:\\.claude|\\.github)/reports/[^/]+\\.(?:html|md)", "(?:\\.claude|\\.github)/context/[^/]+\\.md", "output/(?:[^/]+/)*[^/]+\\.html", "docs/(?:[^/]+/)*[^/]+\\.md"],
-    "orchestrator": ["(?:\\.claude|\\.github)/context/[^/]+\\.(?:md|json|toon)", "(?:\\.claude|\\.github)/reports/[^/]+\\.(?:html|md)", "output/(?:[^/]+/)*[^/]+\\.html", "\\.ccua/review/[^/]+\\.(?:json|before|after|txt|diff)"]
+    "orchestrator": ["(?:\\.claude|\\.github)/context/[^/]+\\.(?:md|json|toon)", "(?:\\.claude|\\.github)/reports/[^/]+\\.(?:html|md)", "output/(?:[^/]+/)*[^/]+\\.html", "\\.commerce-upgrade/review/[^/]+\\.(?:json|before|after|txt|diff)"]
   },
   "commandEffects": ["composer\\.json", "composer\\.lock", "app/etc/config\\.php"],
   "denied": [

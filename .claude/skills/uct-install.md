@@ -10,7 +10,7 @@ Read @.claude/guardrails/untrusted-data.md
 
 The approved orchestrator automatically runs authorized probe, capture, scan and normalization
 within live-approved routine scope in local/dev non-production. Only the **Step 3 standalone
-install**, into project `var/ccua/uct-standalone`, may be agent-run after the live
+install**, into project `var/commerce-upgrade/uct-standalone`, may be agent-run after the live
 "install UCT into the project" choice showing exact commands, working directory and effects.
 It never auto-retries. All other dependency changes, including Step 2 `composer require`,
 project dependency repair and reinstallation, remain human-run. If approved scan
@@ -38,9 +38,9 @@ as `not attempted`, never fabricate results.
    `python3 .claude/scripts/uct_runner.py --context-dir .claude/context -- --version`.
    Verify `help upgrade:check` flags; probe success is availability, not a clean scan.
 2. Record actual probe exit codes and user outcome in separately approved metadata
-   `.ccua/review/uct-prerequisite.json`; classify with:
+   `.commerce-upgrade/review/uct-prerequisite.json`; classify with:
    ```bash
-   node .claude/scripts/assess_tools.mjs uct-prerequisite .ccua/review/uct-prerequisite.json
+   node .claude/scripts/assess_tools.mjs uct-prerequisite .commerce-upgrade/review/uct-prerequisite.json
    ```
    Input:
    ```json
@@ -96,7 +96,7 @@ matching. Auth (401/403), network/timeout → human repair, no fallback/credenti
 
 ## Step 3: Standalone install (fallback)
 
-Only `var/ccua/uct-standalone`, project-relative, isolated/durable. Confirm writable/mounted;
+Only `var/commerce-upgrade/uct-standalone`, project-relative, isolated/durable. Confirm writable/mounted;
 otherwise stop for human environment review. No home/ephemeral destinations.
 
 Idempotency: `{containerPrefix} php {uctPath}/bin/uct --version`; working skips install.
@@ -118,11 +118,11 @@ human repair, no retry. Only live verification permits approved mode/path state 
 Ignore-current-version flag cannot bypass UCT PHP requirement. Human builds outside assessment:
 ```bash
 printf 'FROM node:22-slim AS node\nFROM php:8.4-cli\nCOPY --from=node /usr/local/bin/node /usr/local/bin/node\n' \
-  | docker build -t ccua-uct-runner:php8.4 -
+  | docker build -t commerce-upgrade-uct-runner:php8.4 -
 ```
 Human resolves absent bind mount/copy to project destination before runner use.
 
-Only runner helper entry point: defaults ccua-uct-runner:php8.4, var/ccua/uct-standalone,
+Only runner helper entry point: defaults commerce-upgrade-uct-runner:php8.4, var/commerce-upgrade/uct-standalone,
 6g memory/3600s timeout. --image/--uct-path need user-confirmed review; missing defaults
 trigger Step 3, not home searches. Set --context-dir .claude/context (default .github/context).
 --memory/--timeout-seconds changes need resource approval.

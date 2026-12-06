@@ -51,9 +51,9 @@ sensitive files to be unchanged since approval.
 ## Per-chunk flow (separately approved non-production commands)
 
 1. Plan `review` (existing `review_change_plan.py`), then:
-   `python3 .claude/scripts/security_gate.py gate .ccua/review/<plan>.json --project-root .`
+   `python3 .claude/scripts/security_gate.py gate .commerce-upgrade/review/<plan>.json --project-root .`
 2. The gate scans the plan's exact `after` fixtures in an isolated temp copy. It never writes to
-   the Commerce tree; it writes only `.ccua/review/security-gate-hop<H>-chunk<C>-<plan>.json`.
+   the Commerce tree; it writes only `.commerce-upgrade/review/security-gate-hop<H>-chunk<C>-<plan>.json`.
 3. Exit codes: `0` accepted, `2` blocked, `3` pending human approval, `1` invalid request.
 4. Apply the approved patch only after exit 0. Then `verify <plan> --applied` (exit 0 required)
    before `review_change_plan.py verify`, PHPCS, DI compile or tests. Existing functional
@@ -70,7 +70,7 @@ new path is scanned. Scannable extensions come from the policy.
 
 `blockAtOrAbove` in the policy defaults to `HIGH` (CRITICAL always blocks). It may be set to
 `MEDIUM` or `LOW` (stricter) but the loader rejects anything weaker than `HIGH`. Severity comes
-from rule metadata `ccua_severity` (`CRITICAL|HIGH|MEDIUM|LOW`), falling back to Semgrep
+from rule metadata `commerce_upgrade_severity` (`CRITICAL|HIGH|MEDIUM|LOW`), falling back to Semgrep
 `ERROR→HIGH`, `WARNING→MEDIUM`, `INFO→LOW`. Findings below the threshold are shown, not blocking.
 
 ## When a scan fails
@@ -104,7 +104,7 @@ who may approve (matched to the OS user).
 
 After the final hop: `security_gate.py final --plans <every hop's plan> --project-root .` re-scans
 the current tree for the union of all files in all plans (not stored results), requires every
-chunk record to be accepted, writes `.ccua/review/security-final-report.json`, and exits non-zero
+chunk record to be accepted, writes `.commerce-upgrade/review/security-final-report.json`, and exits non-zero
 if High/Critical findings remain. `/upgrade-deploy-prep` refuses to proceed without an
 `accepted` final report.
 
@@ -137,7 +137,7 @@ Each finding shows severity, `file:line`, rule id, and remediation. JSON reports
   hosts, inline scripts in templates (medium). Semgrep matching is syntactic: no cross-file taint,
   and ACL on GraphQL, SOAP-only declarations and missing `ADMIN_RESOURCE` are not detected.
 - Security-class DI findings are MEDIUM by design: the human approval gate is the control.
-- Approval records live in `.ccua/review/`; an agent with write access could forge a file. The
+- Approval records live in `.commerce-upgrade/review/`; an agent with write access could forge a file. The
   gate rejects records lacking the plan/policy/file hashes and `interactive: true`, but cannot
   prove a human typed it. Keep agents' write scope away from `security-*.json` and withhold shell.
 - The scan sees the proposed files, not the surrounding project; cross-file flows are missed.
@@ -149,6 +149,6 @@ Each finding shows severity, `file:line`, rule id, and remediation. JSON reports
 
 Not integrated (no API access assumed). To add it: provide an adapter that accepts the staged
 directory and prints Semgrep-shaped JSON (`results`, `errors`; per result `check_id`, `path`,
-`start.line`, `extra.severity`, `extra.message`, `extra.metadata.ccua_severity`), then point
+`start.line`, `extra.severity`, `extra.message`, `extra.metadata.commerce_upgrade_severity`), then point
 `scanner.command` at it. It must also emit `paths.scanned`/`paths.skipped`. Credential passing is not
 supported yet (see Known limitations) and must be added and reviewed before an authenticated adapter works. The gate's fail-closed handling then applies unchanged.
