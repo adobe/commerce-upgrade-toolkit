@@ -43,7 +43,7 @@ Usage: `/upgrade-assessment <targetVersion>` — the target must match
    `/upgrade-hop`; do not ask again. Never ask for attestation or approval.
    Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
    instance, version pair, individual routine commands (the `next-steps` status helper,
-   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside `.ccua/tools/phpstan/` only; PHPCompatibility likewise via `composer require --dev squizlabs/php_codesniffer phpcompatibility/php-compatibility` inside `.ccua/tools/phpcs/` only, installed automatically when the project has no usable `vendor/bin/phpcs`, with no extra question), one UCT
+   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside `.ccua/tools/phpstan/` only), one UCT
    scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
    read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
    developer mounts (expected, never read, never a blocker), the standing local/dev non-production
@@ -230,25 +230,8 @@ Each section writes one object into the assessment data (Section 5). Every table
 - Target PHP version comes from the platform requirements for the target Commerce version
   (research via the allowlisted Adobe documentation, retrieved through `research_url.py`).
 - Scope: `app/code` and `app/design` only (never `vendor/`).
-- Routine-scope commands, run with the detected `containerPrefix` and typed arguments:
-  PHPCompatibility (see "PHPCompatibility resolution" below) and PHPStan (mandatory; see
-  "PHPStan resolution" below).
-- **PHPCompatibility resolution** (never touches the project's `composer.json`/`composer.lock`).
-  Never rely on the project's `vendor/bin/phpcs`, which is often absent. Install into the
-  isolated, gitignored tool directory `.ccua/tools/phpcs/` inside the verified container (flush
-  the Mutagen session first when a new directory is not yet visible): create a minimal
-  `composer.json` there, then run `composer require --dev squizlabs/php_codesniffer
-  phpcompatibility/php-compatibility --no-interaction --no-plugins --no-scripts` in that
-  directory only; list this exact command in the Step 0 run notice. Register the standard with
-  `php .ccua/tools/phpcs/vendor/bin/phpcs --config-set installed_paths
-  <abs>/.ccua/tools/phpcs/vendor/phpcompatibility/php-compatibility/PHPCompatibility`, then run
-  `php -d memory_limit=-1 .ccua/tools/phpcs/vendor/bin/phpcs --standard=PHPCompatibility
-  --runtime-set testVersion <targetPhp> --extensions=php,phtml --report=json
-  --report-file=.ccua/tools/phpcs/result.json app/code app/design` (exit 1 with findings is
-  expected). Merge results into the PHP section; warnings such as `MaybeASPOpenTagFound` are
-  often false positives, so mark them as review items. Record the resolved phpcs and
-  PHPCompatibility versions. Only if install or run fails record `NOT ASSESSED` with the reason
-  and the human-run commands.
+- Routine-scope commands, run with the detected `containerPrefix` and typed arguments: PHPStan
+  (mandatory; see "PHPStan resolution" below).
 - **PHPStan resolution** (baseline method; never touches the project's `composer.json`/`composer.lock`).
   Two PHP versions are used, each converted to PHPStan's id (`major*10000 + minor*100`, for
   example PHP 8.3 -> `80300`, PHP 8.5 -> `80500`): the **current** PHP (the project's running
@@ -288,8 +271,9 @@ Each section writes one object into the assessment data (Section 5). Every table
      current PHP, so the remaining findings are those introduced by the PHP change.
   6. From the target result, drop every message with `ignorable: false` whose file and message
      text also appear in the current-PHP JSON from step 3 (pre-existing, not caused by the PHP
-     change). Normalize the remaining findings into `upgrade-findings.json` as a separate PHP
-     section (distinct from UCT). PHPCompatibility findings merge into the same PHP section. Do not
+     change). Normalize the remaining findings as a separate PHP section (the `phpCompatibility`
+     assessment section), distinct from UCT and never written into the audit-only raw UCT capture
+     file. Do not
      otherwise filter by message text; the baseline is the filter. Group rows by rule and module and
      record the current/target PHP ids and the baseline message count. State that findings
      are not necessarily critical errors, that analysis emulates the target `phpVersion` on
@@ -401,7 +385,7 @@ release Composer would actually install alongside the target Commerce version:
    `.ccua/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
    Then, through the existing routine procedures, run UCT for the hop's version pair
    against that directory (`uct-install`/`upgrade-uca-scan`; critical-only differential) and
-   PHPStan plus PHPCompatibility with the generated target-`phpVersion` config
+   PHPStan with the generated target-`phpVersion` config
    (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
    `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
    cannot run stays `Not assessed` with its reason; it is never reported as clean.

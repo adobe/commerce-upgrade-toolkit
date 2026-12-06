@@ -194,6 +194,12 @@ or **stop**. An incomplete report shows **UCT: Not assessed**, the reason and fo
 Unavailable counts remain null, not zero. Quarantined records remain visible human-review
 blockers; a roadmap or incomplete report never authorizes remediation.
 
+PHP compatibility uses PHPStan configured for the target PHP version, independently of
+UCT's Commerce findings. Missing PHPStan may be installed only in the explicitly approved
+isolated `.ccua/tools/phpstan/` directory; project Composer files are unchanged.
+Magento2 PHPCS remains a remediation coding-standard/security gate, not the PHP
+compatibility scanner.
+
 ## Safety and limitations
 
 - Approve the environment, hop plan and exact changes before applying fixes.

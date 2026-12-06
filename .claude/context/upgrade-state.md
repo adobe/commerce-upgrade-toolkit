@@ -1,7 +1,7 @@
 # Upgrade state
 
 <!-- This file is written and maintained by the /upgrade-* commands -->
-<!-- Do not edit manually — use /upgrade to initialise -->
+<!-- Do not edit manually — use /upgrade-hop to initialise -->
 
 fromVersion: ~
 toVersion: ~
@@ -26,7 +26,7 @@ sampleData: ~
 # deployed | skipped
 installedVersion: ~
 
-# Environment detection (set by /upgrade-hop Step 1a–1e, environment-detection skill Steps 1-3)
+# Environment detection (set by /upgrade-hop Step 1, environment-detection skill Steps 1-3)
 <!-- This is the only durable store for this data — there is no session key-value "Claude
 memory" cache in this toolkit. /upgrade-hop-execute and /upgrade-deploy-prep read these fields
 directly from this section rather than from any in-session cache. -->

@@ -2,6 +2,13 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- Condense the canonical skills and upgrade workflow commands (about 50% smaller), regenerate Copilot assets, and preserve approval, evidence, quarantine and report-persistence gates. Behavior from 1.0.13 (two-question intake, standing local/dev profile, PHPStan baseline, `--mutagen-flush`) is unchanged.
+- Remove the obsolete PHPCompatibility/PHPCS compatibility scan from `/upgrade-assessment`, including its isolated `.ccua/tools/phpcs` install, `installed_paths` registration and merge step. PHPStan is the only PHP compatibility method; its results stay a separate PHP section and are never written into the audit-only raw UCT capture file. Magento2 PHPCS remains the coding-standard gate.
+- Remove the unused `.github/security` Composer manifest and lock (and its `package.json` files entry), which only carried the compatibility-scanner dependency tree.
+- Replace missing-skill and historical workflow references with current procedures.
+
 ## [1.0.13]
 
 - Consolidate assessment commands into `/upgrade-assessment`, which generates an HTML-only report (no PDF, DOCX or Markdown export). Remove PDF generation from `/upgrade-hop` as well (the pre-hop client PDF skill and `html-to-pdf.mjs` converter); hop reports are HTML only. Setup, updates and Copilot asset generation remove retired workflow assets, including stale skill directories.
