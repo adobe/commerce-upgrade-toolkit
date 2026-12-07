@@ -29,11 +29,45 @@ VERSION = re.compile(r"^\d+\.\d+\.\d+(?:-p\d+)?$")
 LEVELS = {"warning", "error", "critical"}
 OUTPUT = re.compile(r"^(?:\.claude|\.github)/context/\.uct-capture-[0-9a-f]{32}/report\.json$")
 DEFAULT_IMAGE = "commerce-upgrade-uct-runner:php8.4"
+CONTAINER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "DOCKER_HOST", "DOCKER_CONTEXT")
 
 
 def reject(message):
     raise ValueError(message)
+
+
+def docker_query(argv, environment):
+    """One short read-only docker command; returns (exit code, trimmed stdout)."""
+    try:
+        done = subprocess.run(argv, env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=30, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        reject("docker is not available")
+    return done.returncode, done.stdout.decode("utf-8", "replace").strip()
+
+
+def resolve_image(args, environment):
+    """The runner image: --from-container's image, --image, or the default; it must exist locally so
+    `docker run` can never pull an arbitrary image."""
+    if args.image and args.from_container:
+        reject("use either --image or --from-container, not both")
+    if args.from_container:
+        if not CONTAINER.match(args.from_container):
+            reject("container name is not permitted")
+        code, image = docker_query(["docker", "inspect", "--format", "{{.Config.Image}}", args.from_container],
+                                   environment)
+        if code != 0 or not image:
+            reject("container '%s' was not found; check `docker ps`" % args.from_container)
+    else:
+        image = args.image or DEFAULT_IMAGE
+    if not IMAGE.match(image):
+        reject("image name is not permitted")
+    code, _ = docker_query(["docker", "image", "inspect", "--format", "{{.Id}}", image], environment)
+    if code != 0:
+        reject("image '%s' is not available locally. Build it (uct-install Step 3b), or pass "
+               "--from-container <php container> or --image <local image with PHP 8.4+ and Node>" % image)
+    return image
 
 
 def clean_directory(value, label):
@@ -86,7 +120,11 @@ def scan_args(rest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", default=DEFAULT_IMAGE, help="local image with PHP 8.4+ and Node")
+    parser.add_argument("--image", help="local image with PHP 8.4+ and Node "
+                        "(default: " + DEFAULT_IMAGE + ")")
+    parser.add_argument("--from-container", metavar="NAME",
+                        help="use the image of this running container, for example your PHP container "
+                        "(it must provide PHP 8.4+ and Node); instead of --image")
     parser.add_argument("--uct-path", help="host directory of the standalone UCT "
                         "(default: <project root>/var/commerce-upgrade/uct-standalone)")
     parser.add_argument("--project-root", default=".")
@@ -96,7 +134,8 @@ def main():
     parser.add_argument("uct", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     try:
-        if not IMAGE.match(args.image):
+        environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
+        if args.image is not None and not IMAGE.match(args.image):
             reject("image name is not permitted")
         if not re.match(r"^[1-9]\d{0,3}[mg]$", args.memory):
             reject("memory must look like 6g")
@@ -109,6 +148,7 @@ def main():
         rest = args.uct[1:] if args.uct[:1] == ["--"] else args.uct
         uct_args, writes = scan_args(rest)
         context = clean_directory(os.path.join(root, args.context_dir), "context directory") if writes else None
+        image = resolve_image(args, environment)
         command = ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
                    "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
                    "--memory", args.memory, "--user", "%d:%d" % (os.getuid(), os.getgid()),
@@ -116,9 +156,8 @@ def main():
         if context:
             command += ["-v", context + ":" + context]
         # UCT writes an HTML report under its own var/ even when none is requested.
-        command += ["--tmpfs", "/uct/var:rw,mode=1777", "-w", root, args.image,
+        command += ["--tmpfs", "/uct/var:rw,mode=1777", "-w", root, image,
                     "php", "-d", "memory_limit=-1", "/uct/bin/uct"] + uct_args
-        environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
         timeout = max(1, min(args.timeout_seconds, 14400))
     except ValueError as error:
         print("UCT runner rejected: " + str(error), file=sys.stderr)

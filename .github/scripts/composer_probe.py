@@ -6,7 +6,7 @@
 """Run one read-only Composer metadata query inside the approved dev container.
 
 Two further ops, `resolve` and `fetch`, work only in the scratch directory
-`.commerce-upgrade/tools/resolve` and never touch the project's composer.json, composer.lock or vendor/:
+`var/commerce-upgrade/tools/resolve` and never touch the project's composer.json, composer.lock or vendor/:
 `resolve` writes a generated composer.json (target Commerce product, the project's third-party
 requirements and `config.platform.php` set to the target PHP) and runs a lock-only
 `composer update --no-install`; `fetch` runs `composer archive` for one resolved package and
@@ -56,7 +56,10 @@ FAILURES = (
 )
 
 
-SCRATCH = ".commerce-upgrade/tools/resolve"
+# Under var/ because it is the one directory every Docker setup shares between the host and the
+# container, including setups where the container's project directory is a volume. The helper writes
+# the generated manifest here from the host and Composer reads it inside the container.
+SCRATCH = "var/commerce-upgrade/tools/resolve"
 EDITIONS = {"community": "magento/product-community-edition", "enterprise": "magento/product-enterprise-edition"}
 PHP_VERSION = re.compile(r"^[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?$")
 CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|framework|ece-tools|"
@@ -227,9 +230,10 @@ def safe_repositories(manifest, exclude=frozenset()):
 
 
 def scratch_dir(root, create=True):
-    path = os.path.join(root, *SCRATCH.split("/"))
-    parent = os.path.join(root, ".commerce-upgrade")
-    if os.path.islink(parent) or os.path.islink(os.path.join(parent, "tools")) or os.path.islink(path):
+    parts = SCRATCH.split("/")
+    path = os.path.join(root, *parts)
+    chain = [os.path.join(root, *parts[:count]) for count in range(1, len(parts) + 1)]
+    if any(os.path.islink(entry) for entry in chain):
         raise ValueError("scratch path must not be a symlink")
     if create:
         os.makedirs(path, exist_ok=True)

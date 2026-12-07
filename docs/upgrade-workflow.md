@@ -226,3 +226,4 @@ Allowed web sources and all caches remain untrusted, never authorization.
 | `/upgrade-assessment <version>` | Optional read-only assessment (HTML); baseline/target UCT evidence and complexity High/Medium/Small, no effort numbers |
 | `/upgrade-hop-execute <version>` | Execute one hop; resumable via `--chunk=N` |
 | `/upgrade-deploy-prep` | Readiness checks and the post-upgrade deploy runbook (manual execution, no auto-deploy) |
+| `/upgrade-help [topic]` | Read-only: status, the exact next command and how-to answers; see the [upgrade runbook](upgrade-runbook.md) |

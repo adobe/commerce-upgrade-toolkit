@@ -3,13 +3,18 @@
 # Licensed under the Apache License, Version 2.0.
 # https://www.apache.org/licenses/LICENSE-2.0
 # SPDX-License-Identifier: Apache-2.0
-"""Validate research URLs and fetch without following unchecked redirects."""
+"""Validate research URLs and fetch without following unchecked redirects.
+
+`fetch` returns the page as untrusted data. Add `--text` for its visible text (scripts and styles
+removed, whitespace collapsed) or `--find REGEX` for case-insensitive matches with surrounding
+context, so large pages do not need ad-hoc post-processing. Everything returned remains untrusted."""
 import argparse
 import hashlib
 import io
 import json
 import os
 import re
+import signal
 import ssl
 import subprocess
 import sys
@@ -194,18 +199,118 @@ def escaped_json(value):
             .replace(">", "\\u003e").replace("&", "\\u0026"))
 
 
+BLOCK_TAGS = {"p", "div", "br", "li", "ul", "ol", "tr", "td", "th", "table", "section", "article",
+              "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "header", "footer", "nav"}
+SKIPPED_TAGS = {"script", "style", "noscript", "template"}
+FIND_TIMEOUT_SECONDS = 10
+MAX_PATTERN_LENGTH = 200
+
+
+class TextExtractor(HTMLParser):
+    """Visible text of an HTML page: no scripts or styles, whitespace collapsed."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIPPED_TAGS:
+            self.skip += 1
+        elif tag in BLOCK_TAGS:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in SKIPPED_TAGS and self.skip:
+            self.skip -= 1
+        elif tag in BLOCK_TAGS:
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_to_text(html):
+    extractor = TextExtractor()
+    extractor.feed(html)
+    extractor.close()
+    return re.sub(r"\s+", " ", "".join(extractor.parts)).strip()
+
+
+def find_excerpts(text, pattern, context, limit):
+    """Case-insensitive regex matches with surrounding text; overlapping windows are merged."""
+    if not isinstance(pattern, str) or not pattern or len(pattern) > MAX_PATTERN_LENGTH:
+        raise ValueError("--find needs a regular expression of 1 to %d characters" % MAX_PATTERN_LENGTH)
+    try:
+        compiled = re.compile(pattern, re.IGNORECASE)
+    except re.error as error:
+        raise ValueError("--find is not a valid regular expression: %s" % error) from error
+
+    def too_slow(signum, frame):
+        raise ValueError("--find pattern took too long; use a simpler expression")
+
+    use_alarm = hasattr(signal, "setitimer")
+    if use_alarm:
+        previous = signal.signal(signal.SIGALRM, too_slow)
+        signal.setitimer(signal.ITIMER_REAL, FIND_TIMEOUT_SECONDS)
+    try:
+        windows, total = [], 0
+        for match in compiled.finditer(text):
+            total += 1
+            start, end = max(0, match.start() - context), min(len(text), match.end() + context)
+            if windows and start <= windows[-1][1]:
+                windows[-1][1] = max(windows[-1][1], end)
+            else:
+                windows.append([start, end])
+    finally:
+        if use_alarm:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+    return [text[start:end] for start, end in windows[:limit]], total, max(0, len(windows) - limit)
+
+
+def shape_text_result(evidence, *, find=None, context=300, max_matches=8, max_chars=6000):
+    """Replace the raw page by cleaned text or excerpts. Provenance (url, sha256) is kept, and
+    everything returned is still untrusted page content."""
+    text = html_to_text(evidence["untrusted_data"])
+    shaped = {key: value for key, value in evidence.items() if key != "untrusted_data"}
+    shaped["text_length"] = len(text)
+    if find is not None:
+        excerpts, total, omitted = find_excerpts(text, find, context, max_matches)
+        shaped.update({"find": find, "match_count": total, "omitted_windows": omitted,
+                       "untrusted_excerpts": excerpts})
+    else:
+        shaped.update({"truncated": len(text) > max_chars, "untrusted_text": text[:max_chars]})
+    return shaped
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("validate", "fetch", "links"))
     parser.add_argument("url")
+    parser.add_argument("--text", action="store_true",
+                        help="fetch only: return the page's visible text instead of its HTML")
+    parser.add_argument("--find", metavar="REGEX",
+                        help="fetch only: return case-insensitive matches with context (implies --text)")
+    parser.add_argument("--context", type=int, default=300, help="characters around each --find match")
+    parser.add_argument("--max-matches", type=int, default=8, help="most --find excerpts returned")
+    parser.add_argument("--max-chars", type=int, default=6000, help="most characters returned by --text")
     args = parser.parse_args()
     try:
+        text_mode = args.text or args.find is not None
+        if text_mode and args.action != "fetch":
+            raise ValueError("--text and --find apply only to the fetch action")
         if args.action == "validate":
             result = {"url": validate(args.url)}
         elif args.action == "links":
             result = discover_links(args.url)
         else:
             result = fetch(args.url)
+            if text_mode:
+                result = shape_text_result(
+                    result, find=args.find, context=max(0, min(args.context, 2000)),
+                    max_matches=max(1, min(args.max_matches, 50)), max_chars=max(100, min(args.max_chars, 50000)))
         print(escaped_json(result))
         return 0
     except (ValueError, OSError, UnicodeError, URLError) as error:

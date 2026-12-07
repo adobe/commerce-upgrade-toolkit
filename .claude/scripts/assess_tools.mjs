@@ -24,14 +24,16 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
+//   node assess_tools.mjs phpstan-plan --current <X.Y> --target <X.Y>   (prints the exact PHPStan config files and commands; runs nothing)
+//   node assess_tools.mjs phpstan-diff <phpstan-current.json> <phpstan-target.json>   (findings introduced by the PHP change)
 //   node assess_tools.mjs third-party <projectDir> [--php 8.5.0] [--assessment <upgrade-assessment.json>] [--resolution <file>]
 //
 // Exit codes: 0 = ok, 1 = validation errors or unreadable input, 2 = bad usage.
 
 import { readFileSync, statSync, lstatSync, realpathSync, readdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { join, sep, resolve, isAbsolute } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { join, sep, resolve, isAbsolute, relative } from 'node:path'
+import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const MAX_BYTES = 64 * 1024 * 1024
 export const LEVELS = ['Small', 'Medium', 'High', 'UNKNOWN']
@@ -463,6 +465,10 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null,
     const lp = locked.get(name)
     let manifest = null
     try { manifest = readVendorManifest(projectDir, name) } catch { manifest = null }
+    // vendor/ often lives in a Docker volume the host cannot see; composer.lock carries the same
+    // require/conflict/description/abandoned metadata for every installed package.
+    const fromLock = !manifest && lp && typeof lp === 'object'
+    if (fromLock) manifest = { require: lp.require, conflict: lp.conflict, description: lp.description, abandoned: lp.abandoned }
     const req = manifest?.require || {}
     const phpConstraint = req.php || null
     const phpOk = phpConstraint ? satisfies(phpConstraint, php) : null
@@ -481,7 +487,8 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null,
       commerceConstraint: platform.length ? platform.join('; ') : 'not declared',
       conflicts: Object.keys(manifest?.conflict || {}).filter((k) => /^magento\//.test(k)),
       flags,
-      evidence: manifest ? `vendor/${name}/composer.json (installed ${lp?.version || 'unknown'})` : 'vendor manifest not readable'
+      evidence: fromLock ? `composer.lock (installed ${lp?.version || 'unknown'}; vendor manifest not readable on this host)`
+        : manifest ? `vendor/${name}/composer.json (installed ${lp?.version || 'unknown'})` : 'vendor manifest not readable'
     }
     if (!manifest) {
       Object.assign(row, { decision: 'REVIEW', complexity: 'UNKNOWN', reason: 'Vendor manifest not readable; evidence missing.' })
@@ -935,7 +942,7 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
   const limitations = []
   if (!treeDir) limitations.push('No target tree supplied: local patches were NOT dry-run. Supply --tree <upgraded copy> --tree-kind upgraded-project (preferred) or --tree <vanilla install> --tree-kind vanilla.')
   else if (treeKind === 'vanilla') limitations.push('Validated against a vanilla target install only: a clean apply does not guarantee applicability to the customized project.')
-  if (!qptCatalog.byId.size) limitations.push('QPT patches-info.json not found: lifecycle (deprecated/replaced/release listing) is UNKNOWN.')
+  if (!qptCatalog.byId.size) limitations.push('QPT patches-info.json not found: lifecycle (deprecated/replaced/release listing) is UNKNOWN. vendor/ is often a Docker volume the host cannot see: copy the catalog out of the container (for example docker cp <php-container>:<project path in container>/vendor/magento/quality-patches/patches-info.json var/commerce-upgrade/assess/patches-info.json) and pass --qpt-info <that file>.')
   else limitations.push(`QPT metadata is from quality-patches ${qptCatalog.version || 'unknown version'}; IDs newer than that catalog are UNKNOWN, never a pass.`)
   return { target, cloudPatchesVersion: cloudVersion, qptCatalogVersion: qptCatalog.version,
     validationEnvironment: { kind: treeDir ? treeKind : 'none', label: envLabel }, limitations,
@@ -1010,7 +1017,11 @@ export function nextSteps(projectDir, { agent } = {}) {
   try { uct = prereq ? uctPrerequisite(JSON.parse(prereq)) : null } catch { /* invalid record */ }
   let hostUct = false
   try { hostUct = lstatSync(join(root, 'var', 'commerce-upgrade', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
+  const normalized = safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024) !== null
   if (uct?.scanAllowed) add('uct', 'done', `UCT verified (${uct.mode})`, null)
+  // A normalized report can only exist if UCT ran and its output was captured, which is stronger
+  // evidence than a recorded probe; it must not be followed by a stale "verify the runner" suggestion.
+  else if (normalized) add('uct', 'done', 'UCT verified (a scan has produced a normalized report)', null)
   else if (hostUct) add('uct', 'todo', 'UCT found for the external PHP 8.4 runner; verify it',
     'The workflow runs: python3 ' + base + '/scripts/uct_runner.py -- --version (needs the commerce-upgrade-uct-runner:php8.4 Docker image).',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Verify UCT now (version probe)' })
@@ -1018,7 +1029,6 @@ export function nextSteps(projectDir, { agent } = {}) {
     'If the project container runs PHP below 8.4, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Probe for UCT now (in-container, then external runner)' })
 
-  const normalized = safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024) !== null
   if (normalized) add('scan', 'done', 'A normalized UCT report exists', 'Confirm it is for the current version pair; the workflow rechecks this before use.')
   else add('scan', planned ? 'todo' : 'info', 'Run the UCT scan',
     'Run /upgrade-hop with a target version, for example /upgrade-hop 2.4.9. One scan per hop; a single-hop plan needs one. It can take 15+ minutes on a large project.',
@@ -1047,7 +1057,7 @@ function renderSteps(result) {
 
 // Non-executing plan for building the throwaway target-version tree used for patch dry-runs.
 // Returns exact argv arrays for a human/approved exact-action run; never runs anything.
-export function treePlan(projectDir, { target }) {
+export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
   if (!/^\d+\.\d+\.\d+(-p\d+)?$/.test(target || '')) throw new Error('bad target')
   const root = resolve(projectDir)
   const enterprise = existsSync(join(root, 'vendor', 'magento', 'module-staging')) ||
@@ -1062,7 +1072,110 @@ export function treePlan(projectDir, { target }) {
       ['composer', 'create-project', '--repository-url=https://repo.magento.com/', pkg, dir, target, '--no-install', '--no-interaction', '--no-plugins', '--no-scripts'],
       ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--no-interaction', '--no-plugins', '--no-scripts']
     ],
-    thenRun: ['node', '.github/scripts/assess_tools.mjs', 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
+    thenRun: ['node', script, 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
+  }
+}
+
+// Non-executing plan for the PHPStan baseline method (see /upgrade-assessment 3.1). Returns the exact
+// config files and commands for the current-PHP baseline and the target-PHP run; never runs anything.
+// Everything lives under var/commerce-upgrade/tools/phpstan, the one directory every Docker setup
+// shares between host and container, so the files written from the host are visible to the runner.
+const PHPSTAN_DIR = 'var/commerce-upgrade/tools/phpstan'
+const PHP_VERSION_TOKEN = /^(\d{1,2})\.(\d{1,2})(?:\.\d{1,2})?$/
+
+export function phpstanId(version) {
+  const m = PHP_VERSION_TOKEN.exec(String(version || ''))
+  if (!m) throw new Error('bad php version')
+  return Number(m[1]) * 10000 + Number(m[2]) * 100
+}
+
+export function phpstanPlan({ current, target, script = 'assess_tools.mjs' }) {
+  const currentId = phpstanId(current)
+  const targetId = phpstanId(target)
+  if (currentId === targetId) {
+    return { samePhp: true, currentPhpId: currentId, targetPhpId: targetId, files: [], steps: [],
+      note: 'Current and target PHP are equal: there is no PHP change to assess. Report that instead of running PHPStan.' }
+  }
+  const dir = PHPSTAN_DIR
+  const bin = `${dir}/vendor/bin/phpstan`
+  const analyse = (config, extra) => ['php', '-d', 'memory_limit=-1', bin, 'analyse', '-c', `${dir}/${config}`,
+    '--autoload-file=vendor/autoload.php', '--no-progress', ...extra, 'app/code', 'app/design']
+  return {
+    samePhp: false, currentPhpId: currentId, targetPhpId: targetId, toolDir: dir,
+    note: 'Write the files first (the install needs the directory), then run the steps in order through the verified container prefix. PHPStan exits 1 when it finds issues; only a crash or a missing/invalid JSON file is a failed run.',
+    files: [
+      { path: `${dir}/phpstan-current.neon`, content: `parameters:\n    phpVersion: ${currentId}\n    level: 6\n    tmpDir: tmp\n` },
+      { path: `${dir}/phpstan.neon`, content: `includes:\n    - phpstan-baseline.neon\nparameters:\n    phpVersion: ${targetId}\n    level: 6\n    tmpDir: tmp\n    reportUnmatchedIgnoredErrors: false\n` }
+    ],
+    steps: [
+      { id: 'install', run: ['composer', 'require', `--working-dir=${dir}`, '--dev', 'phpstan/phpstan', '--no-interaction', '--no-plugins', '--no-scripts'],
+        note: 'Latest stable release, no version constraint. Run it every time so an outdated copy is updated; name this exact command in the run notice.' },
+      { id: 'version', run: [bin, '--version'], note: 'Record the resolved version in the report. A release too old to emulate the target PHP means NOT ASSESSED.' },
+      { id: 'baseline', run: analyse('phpstan-current.neon', [`--generate-baseline=${dir}/phpstan-baseline.neon`]) },
+      { id: 'current', run: analyse('phpstan-current.neon', ['--error-format=json']), saveStdoutTo: `${dir}/phpstan-current.json`,
+        note: 'Non-ignorable errors cannot be held in a baseline; this run is subtracted from the target run.' },
+      { id: 'target', run: analyse('phpstan.neon', ['--error-format=json']), saveStdoutTo: `${dir}/phpstan-target.json` }
+    ],
+    thenRun: ['node', script, 'phpstan-diff', `${dir}/phpstan-current.json`, `${dir}/phpstan-target.json`]
+  }
+}
+
+// Findings introduced by the PHP change: the target-PHP report minus non-ignorable messages that also
+// occur at the current PHP (a baseline cannot hold those). Inputs are untrusted JSON, parsed only.
+const PHPSTAN_ROW_LIMIT = 500
+
+function phpstanMessages(report) {
+  if (!report || typeof report !== 'object' || Array.isArray(report) || !report.files || typeof report.files !== 'object') {
+    throw new Error('not a PHPStan JSON report')
+  }
+  const out = []
+  for (const [file, entry] of Object.entries(report.files)) {
+    if (!entry || !Array.isArray(entry.messages)) continue
+    for (const m of entry.messages) {
+      if (!m || typeof m.message !== 'string') continue
+      out.push({ file, line: Number.isInteger(m.line) ? m.line : null, message: m.message,
+        rule: typeof m.identifier === 'string' ? m.identifier : null, ignorable: m.ignorable !== false })
+    }
+  }
+  return out
+}
+
+function phpstanModule(file) {
+  const m = /(?:^|\/)(app\/(?:code|design)\/.+)$/.exec(file)
+  const rel = m ? m[1] : file.replace(/^\/+/, '')
+  const code = /^app\/code\/([^/]+)\/([^/]+)\//.exec(rel)
+  if (code) return { rel, module: `${code[1]}_${code[2]}` }
+  const theme = /^app\/design\/(frontend|adminhtml)\/([^/]+)\/([^/]+)\//.exec(rel)
+  if (theme) return { rel, module: `theme ${theme[1]}/${theme[2]}/${theme[3]}` }
+  return { rel, module: rel.split('/').slice(0, 2).join('/') }
+}
+
+export function phpstanDiff(currentReport, targetReport) {
+  const current = phpstanMessages(currentReport)
+  const target = phpstanMessages(targetReport)
+  const preExisting = new Set(current.filter((m) => !m.ignorable).map((m) => `${m.file}\0${m.message}`))
+  let subtracted = 0
+  const introduced = []
+  for (const m of target) {
+    if (!m.ignorable && preExisting.has(`${m.file}\0${m.message}`)) { subtracted++; continue }
+    introduced.push(m)
+  }
+  const tally = (key) => Object.entries(introduced.reduce((acc, m) => {
+    const k = key(m); acc[k] = (acc[k] || 0) + 1; return acc
+  }, {})).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  const rows = introduced.map((m) => ({ ...phpstanModule(m.file), line: m.line, rule: m.rule || 'unclassified',
+    message: m.message.slice(0, 200), ignorable: m.ignorable }))
+    .sort((a, b) => a.rel.localeCompare(b.rel) || (a.line ?? 0) - (b.line ?? 0))
+  const errors = (report) => (Array.isArray(report.errors) ? report.errors.length : 0)
+  return {
+    counts: { currentTotal: current.length, currentNonIgnorable: preExisting.size, targetTotal: target.length,
+      subtractedPreExisting: subtracted, introducedByPhpChange: introduced.length },
+    generalErrors: { current: errors(currentReport), target: errors(targetReport) },
+    byRule: tally((m) => m.rule || 'unclassified').map(([rule, count]) => ({ rule, count })),
+    byModule: tally((m) => phpstanModule(m.file).module).map(([module, count]) => ({ module, count })),
+    rowsTruncated: rows.length > PHPSTAN_ROW_LIMIT,
+    rows: rows.slice(0, PHPSTAN_ROW_LIMIT),
+    note: 'These findings are introduced by the PHP change; they are not necessarily critical errors and do not replace runtime testing on the target PHP.'
   }
 }
 
@@ -1094,9 +1207,16 @@ function main(argv) {
       console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null })))
     } else if (cmd === 'tree-plan' && args.length >= 1) {
       const j = args.indexOf('--target')
-      console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined })))
+      console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined,
+        script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
     } else if (cmd === 'custom-modules' && args.length === 1) {
       console.log(escaped(customModuleEvidence(args[0])))
+    } else if (cmd === 'phpstan-plan') {
+      const opt = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined }
+      console.log(escaped(phpstanPlan({ current: opt('--current'), target: opt('--target'),
+        script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
+    } else if (cmd === 'phpstan-diff' && args.length === 2) {
+      console.log(escaped(phpstanDiff(readJson(args[0]), readJson(args[1]))))
     } else if (cmd === 'third-party' && args.length >= 1) {
       const opt = (flag) => { const i = args.indexOf(flag); return i > 0 ? args[i + 1] : undefined }
       const phpOpt = opt('--php') || '8.5.0'
@@ -1107,7 +1227,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

@@ -1,6 +1,6 @@
 ---
 name: commerce-qa-engineer
-description: "Use for generating unit tests, integration tests, MFTF functional tests, coverage analysis, and regression test planning. Invoke after commerce-developer completes an implementation, or as part of upgrade-validate."
+description: "Use for generating unit tests, integration tests, MFTF functional tests, coverage analysis, and regression test planning. Invoke after commerce-developer completes an implementation, or as part of `/upgrade-hop-execute` validation."
 tools: read, search, edit, execute
 model: claude-sonnet-5
 ---
@@ -37,7 +37,7 @@ Coverage reporting:
 - After running tests: vendor/bin/phpunit --coverage-text {file}
 - Flag any public method with 0% coverage as a gap
 
-For upgrade-validate workflow:
+For `/upgrade-hop-execute` validation:
 - Run full unit suite: vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist
 - Report: total tests, failures, errors, skipped
 - Identify which test failures correspond to upgrade findings

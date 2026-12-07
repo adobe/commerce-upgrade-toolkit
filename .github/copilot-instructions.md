@@ -195,6 +195,7 @@ session commits approved per-finding changes. Deploy checks are self-contained i
 | `/upgrade-hop [version]` | Planning mode (no arg): detect versions, generate multi-hop roadmap, write `upgrade-state.md`. Analysis mode (version arg): run UCT scan, categorise findings by severity across 6 domains. |
 | `/upgrade-hop-execute <version>` | Execute one hop: pre-gate checks, per-chunk fixes with DI compile + PHPCS + PHPUnit validation, resumable via `--chunk=N`. |
 | `/upgrade-deploy-prep` | Prepare an upgraded codebase for deployment. |
+| `/upgrade-help [topic]` | Read-only help: project status, the exact next command and how-to answers from `docs/upgrade-runbook.md`. Never changes anything. |
 | `/upgrade-assessment <version>` | Read-only Upgrade Assessment report: PHP and UCT differential compatibility, platform/cloud services, third-party and custom modules, patches, Composer changes. Complexity is rated High/Medium/Small only (no effort numbers). Writes an HTML report only. |
 
 ### Agents
@@ -209,22 +210,6 @@ session commits approved per-finding changes. Deploy checks are self-contained i
 | `commerce-developer` | Implements per-finding remediation fixes delegated by the current-session orchestrator or optional upgrade analyst. |
 | `commerce-security-reviewer` | Reviews PCI/auth-flagged findings before they're marked done. |
 | `commerce-documentation-engineer` | Produces self-contained interactive HTML reports for upgrade hops and deploy prep (roadmap report, per-hop pre/post reports, deploy-prep runbook, and the generic Output Policy report). Documents only — never edits application code. |
-
----
-
-## Superpowers Skills
-
-Apply the matching superpowers skill **before** any of these operation types.
-If the superpowers plugin is not installed, tell the user:
-> "Run `claude plugins install superpowers` to enable skill-guided workflows."
-
-| Operation type | Skill to invoke |
-|---|---|
-| Writing an implementation plan or technical roadmap | `superpowers:writing-plans` |
-| Executing a multi-task plan | `superpowers:subagent-driven-development` |
-| Code or architecture review | `superpowers:requesting-code-review` |
-| Dispatching parallel sub-agents | `superpowers:dispatching-parallel-agents` |
-| Finalizing and merging a feature branch | `superpowers:finishing-a-development-branch` |
 
 ---
 

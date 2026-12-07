@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence } from '../.claude/scripts/assess_tools.mjs'
+import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -375,6 +375,27 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('next-steps does not ask to verify UCT again once a scan has produced a normalized report', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-uct-'))
+  try {
+    const project = join(root, 'shop')
+    mkdirSync(join(project, '.github/context'), { recursive: true })
+    mkdirSync(join(project, 'var/commerce-upgrade/uct-standalone/bin'), { recursive: true })
+    writeFileSync(join(project, 'var/commerce-upgrade/uct-standalone/bin/uct'), '')
+    writeFileSync(join(project, '.github/context/.commerce-upgrade-version'), '1.0.13')
+    writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: 2.4.8-p5\ntoVersion: 2.4.9\nphase: planned\n')
+    const before = nextSteps(project).steps.find((s) => s.id === 'uct')
+    assert.equal(before.status, 'todo')
+    assert.match(before.title, /external PHP 8.4 runner/, 'without any scan evidence the runner check is still offered')
+
+    writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), '{"accepted":[],"quarantine":[]}')
+    const after = nextSteps(project)
+    const uct = after.steps.find((s) => s.id === 'uct')
+    assert.deepEqual([uct.status, uct.title], ['done', 'UCT verified (a scan has produced a normalized report)'])
+    assert.ok(!after.options.some((o) => o.id === 'uct'), 'no stale uct-prerequisite-probe option remains')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('third-party rows keep Composer, Commerce (UCT) and PHP compatibility separate', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tp-'))
   try {
@@ -397,6 +418,112 @@ test('third-party rows keep Composer, Commerce (UCT) and PHP compatibility separ
     assert.deepEqual([rows['a/major'].decision, rows['a/major'].phpTargetCompat], ['UPGRADE_MAJOR', 'Same PHP'])
     const plain = thirdPartyEvidence(dir).rows[0]
     assert.deepEqual([plain.composerCompat, plain.commerceCompat, plain.targetVersion], ['Not assessed', 'Not assessed', null])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('third-party evidence falls back to composer.lock when vendor/ is not readable on the host', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-lock-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { 'a/modern': '*', 'a/old': '*', 'a/gone': '*', 'a/unlocked': '*' } }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [
+      { name: 'a/modern', version: '2.1.0', description: 'Checkout payment widget', require: { php: '~8.3.0||~8.4.0||~8.5.0', 'magento/framework': '^103' }, conflict: { 'magento/module-quote': '<101' } },
+      { name: 'a/old', version: '1.0.0', require: { php: '~7.4.0||~8.1.0' } },
+      { name: 'a/gone', version: '0.9.0', abandoned: 'b/replacement', require: { php: '>=8.1' } }] }))
+    const rows = Object.fromEntries(thirdPartyEvidence(dir, { php: '8.5.0' }).rows.map((r) => [r.package, r]))
+    assert.equal(rows['a/modern'].phpCompatible, 'Yes')
+    assert.equal(rows['a/modern'].commerceConstraint, 'magento/framework ^103')
+    assert.deepEqual(rows['a/modern'].conflicts, ['magento/module-quote'])
+    assert.match(rows['a/modern'].evidence, /composer\.lock \(installed 2\.1\.0; vendor manifest not readable on this host\)/)
+    assert.equal(rows['a/old'].phpCompatible, 'No')
+    assert.equal(rows['a/old'].decision, 'REVIEW')
+    assert.deepEqual([rows['a/gone'].decision, rows['a/gone'].flags], ['REPLACE', ['ABANDONED']])
+    assert.equal(rows['a/unlocked'].complexity, 'UNKNOWN', 'a package in neither vendor/ nor the lock stays unknown')
+    assert.match(rows['a/unlocked'].reason, /not readable/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('phpstan-plan converts PHP versions to PHPStan ids and prints the baseline method without running it', () => {
+  assert.equal(phpstanId('8.5'), 80500)
+  assert.equal(phpstanId('8.4.27'), 80400)
+  assert.throws(() => phpstanId('eight'), /bad php version/)
+  assert.throws(() => phpstanId('8.5; rm -rf /'), /bad php version/)
+
+  const same = phpstanPlan({ current: '8.4.27', target: '8.4' })
+  assert.deepEqual([same.samePhp, same.steps.length, same.files.length], [true, 0, 0])
+  assert.match(same.note, /no PHP change to assess/)
+
+  const plan = phpstanPlan({ current: '8.4.27', target: '8.5' })
+  const dir = 'var/commerce-upgrade/tools/phpstan'
+  assert.deepEqual([plan.samePhp, plan.currentPhpId, plan.targetPhpId, plan.toolDir], [false, 80400, 80500, dir])
+  const files = Object.fromEntries(plan.files.map((f) => [f.path, f.content]))
+  assert.match(files[`${dir}/phpstan-current.neon`], /phpVersion: 80400\n {4}level: 6\n {4}tmpDir: tmp/)
+  assert.match(files[`${dir}/phpstan.neon`], /includes:\n {4}- phpstan-baseline\.neon\nparameters:\n {4}phpVersion: 80500/)
+  assert.match(files[`${dir}/phpstan.neon`], /reportUnmatchedIgnoredErrors: false/)
+  assert.deepEqual(plan.steps.map((s) => s.id), ['install', 'version', 'baseline', 'current', 'target'])
+  const step = Object.fromEntries(plan.steps.map((s) => [s.id, s]))
+  assert.deepEqual(step.install.run.slice(0, 5), ['composer', 'require', `--working-dir=${dir}`, '--dev', 'phpstan/phpstan'])
+  assert.ok(!step.install.run.some((a) => /phpstan\/phpstan[:^~@]/.test(a)), 'no version constraint: latest stable')
+  assert.ok(step.baseline.run.includes(`--generate-baseline=${dir}/phpstan-baseline.neon`))
+  assert.ok(step.baseline.run.includes(`${dir}/phpstan-current.neon`))
+  for (const id of ['baseline', 'current', 'target']) assert.ok(step[id].run.includes('analyse'), id)
+  for (const id of ['current', 'target']) assert.ok(step[id].run.includes('--error-format=json'), id)
+  assert.equal(step.target.saveStdoutTo, `${dir}/phpstan-target.json`)
+  assert.deepEqual(step.target.run.slice(-2), ['app/code', 'app/design'])
+  for (const s of plan.steps) for (const arg of s.run) assert.ok(!/\.commerce-upgrade\/tools/.test(arg) || arg.includes('var/commerce-upgrade/'), arg)
+  assert.deepEqual(plan.thenRun.slice(2), ['phpstan-diff', `${dir}/phpstan-current.json`, `${dir}/phpstan-target.json`])
+})
+
+function phpstanReport(files, errors = []) {
+  return { totals: { errors: errors.length }, files: Object.fromEntries(Object.entries(files).map(([file, messages]) =>
+    [file, { errors: messages.length, messages }])), errors }
+}
+
+test('phpstan-diff keeps only findings introduced by the PHP change and groups them by rule and module', () => {
+  const ROOT = '/var/www/html/'
+  const pre = { message: 'Class Vendor\\Test\\Case not found.', line: 3, ignorable: false, identifier: 'class.notFound' }
+  const current = phpstanReport({
+    [`${ROOT}app/code/Doe/Shop/Test/Unit/A.php`]: [pre],
+    [`${ROOT}app/code/Doe/Shop/Model/B.php`]: [{ message: 'Old typing issue.', line: 9, ignorable: true, identifier: 'missingType.parameter' }]
+  })
+  const target = phpstanReport({
+    [`${ROOT}app/code/Doe/Shop/Test/Unit/A.php`]: [pre],
+    [`${ROOT}app/code/Doe/Shop/Model/B.php`]: [
+      { message: 'Implicit conversion from float to int loses precision.', line: 20, ignorable: true, identifier: 'cast.deprecated' },
+      { message: 'Implicit conversion from float to int loses precision.', line: 5, ignorable: true, identifier: 'cast.deprecated' }],
+    [`${ROOT}app/code/Doe/Cart/Block/C.php`]: [{ message: 'Parameter #1 is implicitly nullable.', line: 12, ignorable: true, identifier: 'parameter.implicitlyNullable' }],
+    [`${ROOT}app/design/frontend/NSW/doe/templates/x.phtml`]: [{ message: 'Call to removed function.', line: 1, ignorable: false, identifier: 'function.notFound' }],
+    [`${ROOT}app/code/Doe/Shop/Test/Unit/D.php`]: [{ message: 'Class Vendor\\Test\\Case not found.', line: 3, ignorable: false, identifier: 'class.notFound' }]
+  }, ['one general error'])
+  const result = phpstanDiff(current, target)
+  assert.deepEqual(result.counts, { currentTotal: 2, currentNonIgnorable: 1, targetTotal: 6, subtractedPreExisting: 1, introducedByPhpChange: 5 })
+  assert.deepEqual(result.generalErrors, { current: 0, target: 1 })
+  assert.deepEqual(result.byRule[0], { rule: 'cast.deprecated', count: 2 })
+  assert.deepEqual(result.byModule[0], { module: 'Doe_Shop', count: 3 }, 'same message in another file is not subtracted')
+  assert.ok(result.byModule.some((m) => m.module === 'theme frontend/NSW/doe' && m.count === 1))
+  assert.deepEqual(result.rows.map((r) => [r.rel, r.line]).slice(0, 3), [
+    ['app/code/Doe/Cart/Block/C.php', 12], ['app/code/Doe/Shop/Model/B.php', 5], ['app/code/Doe/Shop/Model/B.php', 20]], 'rows are sorted by path then line')
+  assert.ok(result.rows.every((r) => !r.rel.startsWith('/')), 'container prefixes are stripped')
+  assert.match(result.note, /do not replace runtime testing/)
+  assert.throws(() => phpstanDiff({ totals: {} }, target), /not a PHPStan JSON report/)
+  assert.throws(() => phpstanDiff(current, [1, 2]), /not a PHPStan JSON report/)
+})
+
+test('phpstan-plan and phpstan-diff work from the command line and reject bad input', () => {
+  const run = (...args) => spawnSync(process.execPath, [join(process.cwd(), '.claude/scripts/assess_tools.mjs'), ...args], { encoding: 'utf8' })
+  const plan = run('phpstan-plan', '--current', '8.4', '--target', '8.5')
+  assert.equal(plan.status, 0, plan.stderr)
+  assert.equal(JSON.parse(plan.stdout).targetPhpId, 80500)
+  assert.match(JSON.parse(plan.stdout).thenRun[1], /assess_tools\.mjs$/)
+  assert.equal(run('phpstan-plan', '--current', 'x', '--target', '8.5').status, 1)
+  assert.equal(run('phpstan-plan', '--target', '8.5').status, 1)
+  const dir = mkdtempSync(join(tmpdir(), 'phpstan-'))
+  try {
+    writeFileSync(join(dir, 'a.json'), JSON.stringify(phpstanReport({ '/x/app/code/A/B/c.php': [{ message: 'm', line: 1, ignorable: true, identifier: 'r' }] })))
+    writeFileSync(join(dir, 'bad.json'), '[]')
+    const ok = run('phpstan-diff', join(dir, 'a.json'), join(dir, 'a.json'))
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(JSON.parse(ok.stdout).counts.introducedByPhpChange, 1)
+    assert.equal(run('phpstan-diff', join(dir, 'a.json'), join(dir, 'bad.json')).status, 1)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -490,6 +617,8 @@ test('treePlan builds a version-agnostic, non-executing plan and rejects bad tar
   assert.equal(plan.requiresExactActionApproval, true)
   assert.ok(plan.commands[0].includes('2.4.7-p3'))
   assert.ok(plan.thenRun.includes('--tree'))
+  assert.equal(plan.thenRun[1], 'assess_tools.mjs', 'the script path is supplied by the caller, never a fixed flavour path')
+  assert.equal(treePlan('.', { target: '2.4.7', script: '.claude/scripts/assess_tools.mjs' }).thenRun[1], '.claude/scripts/assess_tools.mjs')
   assert.throws(() => treePlan('.', { target: '2.4.9;rm' }))
 })
 

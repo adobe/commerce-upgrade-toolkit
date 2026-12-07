@@ -39,6 +39,9 @@ editionType: ~
 # community | enterprise | cloud
 metapackageVersion: ~
 # magento/magento-cloud-metapackage version, only when editionType is cloud, else "n/a"
+versionDivergence: ~
+# informational: "metapackage {X} vs installed {Y}" when the Cloud metapackage pin and the installed
+# product differ; never an envMismatch, never blocks. none when they agree.
 mysqlVersion: ~
 searchEngine: ~
 # opensearch | elasticsearch | unknown, with version

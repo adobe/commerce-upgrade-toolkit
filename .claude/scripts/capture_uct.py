@@ -207,6 +207,11 @@ def main():
                   "have replaced the capture file (new inode) or not delivered it yet (empty report). "
                   "Retry with --mutagen-flush, exclude " + context + "/.uct-capture-* from sync, or run UCT "
                   "through uct_runner.py on the host; the check is intentional and is not bypassed.", file=sys.stderr)
+            print("If instead the project directory inside the container is a Docker volume that is not "
+                  "shared with the host (only var/ usually is), the file stays empty on the host although "
+                  "the container wrote it; no sync flag helps. Run UCT through uct_runner.py with an image "
+                  "that has PHP 8.4+ and Node, for example --from-container <your PHP container>.",
+                  file=sys.stderr)
         if private and not published:
             print("Private audit capture retained for human review: " + private, file=sys.stderr)
         if published:

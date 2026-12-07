@@ -44,9 +44,8 @@ test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning'
     for (const file of files) assert.doesNotMatch(read(file), retired, file);
     const assessment = read(prefix === '.claude' ? '.claude/commands/upgrade-assessment.md'
       : '.github/skills/upgrade-assessment/SKILL.md');
-    assert.match(assessment, /phpstan analyse/);
+    assert.match(assessment, /phpstan-plan --current/);
     assert.match(assessment, /phpVersion/);
-    assert.match(assessment, /level: 6/);
     assert.match(assessment, /never written into the audit-only raw UCT capture\s+file/);
     assert.match(read(prefix === '.claude' ? '.claude/skills/phpcs-magento2.md'
       : '.github/skills/phpcs-magento2/SKILL.md'), /--standard=Magento2/,
@@ -54,8 +53,97 @@ test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning'
   }
 });
 
+test('Claude-only guidance is not copied into the Copilot instructions', () => {
+  const claude = read('CLAUDE.md')
+  const copilot = read('.github/copilot-instructions.md')
+  assert.match(claude, /## Superpowers Skills/, 'Claude Code keeps its plugin guidance')
+  assert.doesNotMatch(copilot, /superpowers|claude plugins install/i)
+  assert.match(copilot, /\n---\n\n## Output Policy\n/, 'the following section and its separator survive the removal')
+  assert.match(copilot, /GitHub Copilot Instructions/)
+})
+
+test('a Cloud metapackage pin that differs from the installed product is informational and never blocks planning', () => {
+  for (const prefix of ['.claude', '.github']) {
+    const skill = (name) => read(prefix === '.claude' ? `${prefix}/skills/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const command = (name) => read(prefix === '.claude' ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const detection = skill('environment-detection')
+    assert.match(detection, /not an environment\s+mismatch/)
+    assert.match(detection, /never goes in `envMismatches` and never makes `status` incomplete/)
+    assert.match(detection, /versionDivergence: none \| "metapackage \{X\} vs installed \{Y\}"/)
+    const hop = command('upgrade-hop')
+    assert.match(hop, /`versionDivergence` \(informational, with both versions\)/)
+    assert.match(hop, /fromVersion` is the live installed version/)
+    assert.doesNotMatch(hop, /authoritative metapackage version/)
+    assert.match(command('upgrade-deploy-prep'), /not an identity\s+mismatch: list it as an ADVISORY item/)
+    assert.match(read(`${prefix}/context/upgrade-state.md`), /^versionDivergence: ~$/m)
+  }
+})
+
+test('workflows use the helpers added for container-volume setups instead of ad-hoc commands', () => {
+  for (const prefix of ['.claude', '.github']) {
+    const command = (name) => read(prefix === '.claude' ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const skill = (name) => read(prefix === '.claude' ? `${prefix}/skills/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
+    const guardrail = read(prefix === '.claude' ? `${prefix}/guardrails/websearch-scope.md` : `${prefix}/instructions/websearch-scope.instructions.md`)
+    const assessment = command('upgrade-assessment')
+    for (const text of [assessment, command('upgrade-hop')]) {
+      assert.match(text, /phpstan-plan --current <currentPhp> --target <targetPhp>/)
+      assert.match(text, /phpstan-diff <current\.json> <target\.json>/)
+    }
+    assert.match(assessment, /var\/commerce-upgrade\/tools\/phpstan\//)
+    assert.doesNotMatch(assessment, /--generate-baseline=var\/commerce-upgrade/, 'the baseline command now comes from phpstan-plan')
+    assert.match(assessment, /takes the same `require`\/`conflict`\/description\/abandoned metadata from the package's\s+`composer\.lock` entry/)
+    assert.match(guardrail, /`--find REGEX`/)
+    const uct = skill('uct-install')
+    assert.match(uct, /--from-container <php container>/)
+    assert.match(uct, /Capture validation fails \(empty or changed host file\)/)
+    assert.match(uct, /never pulls one/)
+  }
+})
+
+test('upgrade-help is read-only, runs only the next-steps helper and matches the runbook', () => {
+  const runbook = read('docs/upgrade-runbook.md');
+  for (const path of ['.claude/commands/upgrade-help.md', '.github/skills/upgrade-help/SKILL.md']) {
+    const text = read(path);
+    assert.match(text, /This command only reads and explains/, path);
+    assert.match(text, /Its checklist informs and is \*\*not\*\* approval/, path);
+    assert.match(text, /Never open\s+`app\/etc\/env\.php`, `auth\.json`, `\.env`/, path);
+    const helpers = [...text.matchAll(/assess_tools\.mjs\s+(\S+)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(helpers)], ['next-steps'], `${path} may only run the read-only status helper`);
+    assert.doesNotMatch(text, /capture_uct|uct_runner|composer_probe|research_url|review_change_plan|security_gate/, path);
+    assert.match(text, /Read @\.(claude\/guardrails|github\/instructions)\/untrusted-data/, path);
+  }
+  const topics = read('.claude/commands/upgrade-help.md').match(/Topics: ([^.]+)\./)?.[1]
+    .split(',').map((t) => t.replace(/[`\s]|^and/g, '').replace(/^and/, ''));
+  assert.ok(topics?.length >= 8, 'topics are listed');
+  for (const topic of topics) assert.match(runbook, new RegExp(`^## ${topic}: `, 'm'), `runbook section ${topic}`);
+  for (const command of ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute', '/upgrade-deploy-prep', '/upgrade-assessment']) {
+    assert.ok(runbook.includes(command), `runbook mentions ${command}`);
+  }
+  // Only these docs are installed into a project, so the runbook may not link to any other relative file.
+  for (const [, target] of runbook.matchAll(/\]\((?!https?:)([^)#]+)/g)) {
+    assert.ok(['upgrade-workflow.md', 'security-migration.md'].includes(target), `unshipped relative link ${target}`);
+  }
+});
+
+test('every command registered for Copilot skill generation exists', () => {
+  const registry = read('scripts/generate-github-assets.mjs').match(/SKILL_COMMANDS = new Set\(\[([^\]]+)\]/)?.[1];
+  const names = [...registry.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+  assert.ok(names.length >= 5);
+  for (const name of names) {
+    assert.ok(readdirSync(join(root, '.claude/commands')).includes(`${name}.md`), `${name} has no command file`);
+  }
+});
+
+test('retired command names are not referenced as live commands', () => {
+  for (const file of ['.claude/guardrails/deployment-safety.md', '.claude/agents/commerce-qa-engineer.md',
+    '.claude/agents/commerce-devops-engineer.md', '.claude/agents/commerce-security-reviewer.md']) {
+    assert.doesNotMatch(read(file), /upgrade-validate|upgrade-fix\b/, file);
+  }
+  assert.equal(readdirSync(join(root, '.claude')).includes('prompts'), false, 'orphan prompts stay removed');
+});
+
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
-  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment']) {
+  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help']) {
     for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
       const text = read(path);
       assert.match(text, /current Copilot\/Claude session as `orchestrator`/, path);
