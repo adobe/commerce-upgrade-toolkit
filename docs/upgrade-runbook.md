@@ -1,0 +1,81 @@
+# Upgrade runbook
+
+A step-by-step guide for running an Adobe Commerce upgrade with the toolkit. In your agent chat, type `/upgrade-help` at any point: it reads your project status, names the exact next command and answers questions from this page.
+
+Reports and scans are evidence, not approval. Production deployment, backups and encryption-key operations are always done by a person.
+
+## start: Before you begin
+
+1. Work on a **local or development copy**, on a branch you can discard. Never run the workflows against production.
+2. Have your environment running (Warden, Cloud Docker, Markshust, another Docker setup or a plain Linux shell) and Composer access configured for the project. Never paste credentials into chat.
+3. Back up the database and `app/etc/env.php` (including the encryption key) before each hop.
+4. Install the toolkit and open the project in your agent: see [Installation](https://github.com/adobe/commerce-upgrade-toolkit#installation), then restart the agent session.
+
+## status: The path
+
+| Step | Type in agent chat | What you get |
+|---|---|---|
+| 0. Where am I? | `/upgrade-help` | Status, next command, open decisions |
+| 1. Plan | `/upgrade-hop` | Roadmap of hops; asks only for edition and target version |
+| 2. Analyze a hop | `/upgrade-hop <version>` | UCT scan, classified findings, pre-hop report |
+| 3. Fix the hop | `/upgrade-hop-execute <version>` | Approved changes, validation, post-hop report |
+| 4. Next hop | repeat 2 and 3 for each hop | Do not skip to execute without analysing |
+| 5. Finish | `/upgrade-deploy-prep` | Readiness verdict and a runbook you run yourself |
+| Any time | `/upgrade-assessment <version>` | Read-only compatibility report (HTML) |
+
+Use the next version in your approved roadmap, not an arbitrary one. Details: [workflow guide](upgrade-workflow.md).
+
+## approvals: What you will be asked
+
+| Prompt | What it means |
+|---|---|
+| Run notice (local/dev) | Names the instance, version pair and routine commands the run will use. Printed, not a question. A production signal withdraws it. |
+| UCT install | One approval for the project-local install under `var/commerce-upgrade/uct-standalone`. |
+| Exact-diff approval | Every code or config change is shown and approved before it is applied, one finding at a time. |
+| Human-only items | Encryption keys, backups, infrastructure and production deployment. The agent lists them; it never performs them. |
+
+## uct: Compatibility scan
+
+A full assessment needs a working Upgrade Compatibility Tool (UCT), a successful capture and supported normalization. An install or version check alone is not a scan. Anything not assessed is reported as **NOT ASSESSED** with the reason and a human-run command; it is never reported as clean.
+
+## docker: Containers and Warden
+
+The agent runs PHP, Composer, `bin/magento` and UCT inside your existing container (for example through `warden shell --`). Scratch directories live under `var/commerce-upgrade/` because it is the one directory every Docker setup shares with the host. Review plans and the audit log are in `.commerce-upgrade/`.
+
+## reports: Where outputs go
+
+| Output | Location |
+|---|---|
+| Upgrade state and progress | `.claude/context/upgrade-state.md` or `.github/context/upgrade-state.md` |
+| Roadmap | `output/upgrade-roadmap-{date}.html` |
+| Hop, deploy and assessment reports | `.claude/reports/` or `.github/reports/` |
+| Applied-change audit log | `.commerce-upgrade/audit-log.jsonl` (paths and hashes, never source) |
+
+## resume: Stopped part-way
+
+Run `/upgrade-help` first. To continue a hop, run `/upgrade-hop-execute <version>` again; it resumes from the progress table, or from a chunk with `--chunk=N`. Progress is kept in `upgrade-state.md`; do not edit it by hand.
+
+## troubleshoot: Common problems
+
+| Symptom | What to do |
+|---|---|
+| UCT reported missing | Approve the project-local install, or follow the human-run steps it prints. |
+| UCT capture is empty or "capture path changed" | The project directory is probably not shared with the host. Approve the isolated runner on an existing PHP image (`--from-container <php container>`); do not retry the same capture. |
+| Runner image not found | The runner never pulls images. Use `--from-container <php container>` to reuse an existing image, or build the image as described in the `uct-install` skill (Step 3b). |
+| Cloud metapackage version differs from the installed product | Informational (`versionDivergence`), not a blocker. |
+| Findings quarantined or schema rejected | Blockers. Keep the capture as evidence; do not delete or edit it. See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
+| PHP or UCT "NOT ASSESSED" | Read the reason and the human-run follow-up; the report does not authorize fixes. |
+| Setup or update problems | See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
+
+## security: Guarantees
+
+The toolkit never deploys, never touches production, never edits `vendor/` or core code, and treats everything it reads as untrusted data. See [security migration](security-migration.md) before resuming a preserved install.
+
+## update: Getting a newer toolkit
+
+```bash
+aio plugins:update
+aio commerce upgrade tools-setup
+```
+
+Run the second command from the project root and select the same agent, then restart the agent. Project-owned files and state are preserved. Details: [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#updating).

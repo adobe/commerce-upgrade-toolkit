@@ -79,7 +79,8 @@ async function updateClaudeCode(projectRoot, contextPrunable) {
   copied.push(...await copyDirFull(
     path.join(toolRoot, '.claude', 'prompts'),
     path.join(clauDir, 'prompts'),
-    '.claude/prompts/'
+    '.claude/prompts/',
+    { pruneIfSourceMissing: true }
   ));
 
   copied.push(...await copyDirFull(
@@ -276,6 +277,10 @@ async function run() {
     path.join(toolRoot, 'docs', 'upgrade-workflow.md'),
     path.join(projectRoot, 'docs', 'upgrade-workflow.md')
   )) copied.push('docs/upgrade-workflow.md');
+  if (await copyIfExists(
+    path.join(toolRoot, 'docs', 'upgrade-runbook.md'),
+    path.join(projectRoot, 'docs', 'upgrade-runbook.md')
+  )) copied.push('docs/upgrade-runbook.md');
   if (await copyIfExists(
     path.join(toolRoot, 'docs', 'security-migration.md'),
     path.join(projectRoot, 'docs', 'security-migration.md')

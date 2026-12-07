@@ -4,6 +4,10 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [1.0.14]
 
+- Add `/upgrade-help [topic]`, a read-only guide for end users. It runs only the existing `next-steps` status helper, reads `context/upgrade-state.md` as untrusted data, never opens secrets and never starts a workflow: it shows where the project stands, the exact next command, open decisions and blockers, and answers how-to questions. Ships as a Claude command and a Copilot skill.
+- Add `docs/upgrade-runbook.md`, an end-user runbook (start, path, approvals, UCT, Docker/Warden, report locations, resume, troubleshooting, security, updates). Setup and update install it into the project's `docs/`.
+- Remove the orphan `upgrade-scope-estimate` and `upgrade-fix-review` prompts (no command, skill or agent referenced them). Setup and update delete them from existing Claude installs.
+- Remove the stale `upgrade-rollback` entry from the Copilot skill generator and replace references to the retired `/upgrade-validate` and `upgrade-fix` commands with `/upgrade-hop-execute` and `/upgrade-deploy-prep`; the deployment-safety rules keep the same strictness.
 - Align every name with the toolkit's public name, `commerce-upgrade`, in paths, commands, identifiers, prompts and documents:
   - Project directories: `.commerce-upgrade/` (review plans, audit log, isolated PHPStan and resolution tools) and `var/commerce-upgrade/` (standalone UCT, target trees).
   - Installed files in `.claude/context/` and `.github/context/`: `.commerce-upgrade-version`, `.commerce-upgrade-last-notified` and `.commerce-upgrade-manifest.json`; the legal notices live in `commerce-upgrade-legal/`.

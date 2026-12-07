@@ -76,7 +76,8 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
   copied.push(...await copyDirFull(
     path.join(toolRoot, '.claude', 'prompts'),
     path.join(clauDir, 'prompts'),
-    '.claude/prompts/'
+    '.claude/prompts/',
+    { pruneIfSourceMissing: true }
   ));
 
   copied.push(...await copyDirFull(
@@ -137,6 +138,10 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
     path.join(toolRoot, 'docs', 'upgrade-workflow.md'),
     path.join(projectRoot, 'docs', 'upgrade-workflow.md')
   )) copied.push('docs/upgrade-workflow.md');
+  if (await copyIfExists(
+    path.join(toolRoot, 'docs', 'upgrade-runbook.md'),
+    path.join(projectRoot, 'docs', 'upgrade-runbook.md')
+  )) copied.push('docs/upgrade-runbook.md');
 
   // --- .gitignore ---
   const gitignorePath = path.join(projectRoot, '.gitignore');
@@ -178,7 +183,7 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
   console.log('     4. Type /upgrade-hop-execute <version> to implement fixes for that hop.');
   console.log('     5. Type /upgrade-deploy-prep once all hops are complete.');
   console.log('     6. Optional: type /upgrade-assessment <version> for a read-only upgrade assessment report.');
-  console.log('     7. See docs/upgrade-workflow.md for the full upgrade workflow diagram.');
+  console.log('     7. Not sure what to do next? Type /upgrade-help anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
 
   return { projectRoot, agent: 'claude-code', copied };
 }
