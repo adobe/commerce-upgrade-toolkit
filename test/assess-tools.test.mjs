@@ -421,6 +421,35 @@ test('third-party rows keep Composer, Commerce (UCT) and PHP compatibility separ
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('an unresolved package explains why and what to do next, and is never a pass', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-unknown-'))
+  try {
+    const names = ['a/skipped', 'a/creds', 'a/odd', 'a/gone']
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: Object.fromEntries(names.map((n) => [n, '*'])) }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: names.map((name) => ({ name, version: '1.0.0', require: { php: '>=8.1' } })) }))
+    const reasons = { 'a/skipped': 'repository-skipped', 'a/creds': 'repository-credentials-unavailable', 'a/odd': 'something-new' }
+    const targetEvidence = normalizeTargetEvidence({ data: { packages: [
+      ...Object.entries(reasons).map(([name, reason]) => ({ name, status: 'UNKNOWN', reason })),
+      { name: 'a/gone', status: 'UNKNOWN', kind: 'timeout' }] } })
+    const rows = Object.fromEntries(thirdPartyEvidence(dir, { targetEvidence }).rows.map((r) => [r.package, r]))
+    assert.match(rows['a/skipped'].composerDetail[0], /URL embeds credentials/)
+    assert.match(rows['a/skipped'].followUp, /auth\.json/)
+    assert.match(rows['a/skipped'].reason, /^A Composer repository for this package was skipped.*Installed release declares PHP >=8\.1/)
+    assert.match(rows['a/creds'].followUp, /auth\.json or the global Composer auth/)
+    for (const name of ['a/odd', 'a/gone']) {
+      assert.match(rows[name].followUp, /Re-run the resolution/, 'an unknown code gets the generic context, not an empty or unsafe one')
+      assert.match(rows[name].composerDetail[0], /could not be resolved for the target/)
+    }
+    for (const row of Object.values(rows)) {
+      assert.equal(row.decision, 'REVIEW', row.package)
+      assert.equal(row.composerCompat, 'Not assessed')
+      assert.ok(row.followUp)
+      assert.equal(row.complexity, 'UNKNOWN', 'the rating stays UNKNOWN in the data; the report shows it as Human review')
+    }
+    assert.equal(thirdPartyEvidence(dir).rows[0].followUp, undefined, 'rows without resolution evidence are unchanged')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('third-party evidence falls back to composer.lock when vendor/ is not readable on the host', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tp-lock-'))
   try {

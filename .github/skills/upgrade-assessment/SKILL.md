@@ -362,8 +362,8 @@ Composer would actually install alongside the target Commerce version, not the i
    transitive), or `UNKNOWN` (authentication/network/budget; `reason` as above). It then re-resolves all `RESOLVED` packages together
    with the target product (`resolvableSubsetCombined`); `jointBlockers` explains a failure.
    Packages from private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show
-   the reason in the Target column, and go on the client input list with the instruction to supply
-   Composer credentials (never read by the agent) and re-run.
+   the reason in the Target column, and go on the client input list with the row's `followUp` (supply
+   Composer credentials, never read by the agent, and re-run).
 2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
    `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
    package (`composer archive`) and extracts it with strict member validation into
@@ -641,7 +641,10 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
    line; Target (Composer) = version badge or a short `Not resolved` badge with a numbered
    footnote below the table carrying the reason (never the long reason in the cell); Decision and
-   Effort stacked in one cell; Evidence folded under Risk as a small muted line. Hop reports
+   Effort stacked in one cell; Evidence folded under Risk as a small muted line. In this chapter a
+   row rated `UNKNOWN` shows **Human review** (never "Unknown") as both its Effort and its Risk badge;
+   the small text gives the cause (`reason`) and the next step (`followUp`), the footnote is its
+   `composerDetail`, and the badge is never styled as a pass. Hop reports
    repeat the Target table with the same footnote pattern. Composer, Commerce (UCT) and PHP are
    the three separate `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT
    critical and PHP finding counts and, for `Unresolvable`, the resolver blocker); Target is the

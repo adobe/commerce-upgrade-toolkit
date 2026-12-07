@@ -4,6 +4,7 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [1.0.15]
 
+- `assess_tools.mjs third-party` explains why a package could not be resolved instead of leaving a bare "Unknown": unresolved rows carry a readable `composerDetail` footnote, the cause in `reason` and a `followUp`; the row stays `REVIEW`, never a pass. In the report's third-party chapter a row rated `UNKNOWN` is shown as "Human review" (Effort and Risk) instead of "Unknown".
 - Fix the third-party chapter of `/upgrade-assessment` reporting every package as "Not assessed" on Docker projects (feedback from a real Warden run). In `composer_probe.py`:
   - `--composer-bin` now defaults to `auto` and applies to every operation, including the `outdated`/`versions`/`release` lookups that always ran plain `composer` (Composer 1 on stacks pinning `COMPOSER_VERSION=1`, which rejects `--no-scripts`). With no Composer 2 the helper returns `kind: composer-too-old`.
   - `resolve`/`fetch` return `kind: var-not-shared` (and run nothing) when the container cannot see the scratch `var/`, instead of running Composer against a missing manifest and reporting "not found". New `--on-host` runs Composer 2 on the host with no container prefix; `--sync-attempts` sets how long to wait for a lazily synced volume.

@@ -389,6 +389,36 @@ const major = (version) => { const m = /^v?(\d+)\./.exec(String(version || ''));
 // Target-version evidence is supplied separately (composer_probe.py resolve/fetch plus UCT/PHPStan runs on the
 // fetched sources); this reducer only combines it. Composer resolution, Commerce (UCT) code compatibility and
 // target-PHP compatibility stay three independent dimensions: a resolvable package is not a compatible one.
+// Why a package could not be resolved for the target, in words a reviewer can act on: `detail` is the footnote,
+// `followUp` the human-run next step. Codes come from composer_probe.py `resolve`; an unknown code falls back
+// to the generic text, never to a pass.
+const UNRESOLVED_CONTEXT = {
+  'repository-skipped': {
+    detail: 'A Composer repository for this package was skipped because its URL embeds credentials, so the package could not be looked up for the target.',
+    followUp: 'Move the credentials out of the composer.json repository URL into auth.json, then re-run the assessment.' },
+  'repository-credentials-unavailable': {
+    detail: "A repository for this package refused the resolver's credentials (or none were available), so the package could not be looked up for the target.",
+    followUp: "Add the vendor keys to the project's auth.json or the global Composer auth (human-run), then re-run the assessment." },
+  'not-found-in-reachable-repositories': {
+    detail: 'The package was not found in the repositories the resolver could use. A repository was skipped, so this does not prove the package has no release for the target.',
+    followUp: 'Supply the vendor repository and keys (in auth.json) and re-run, or ask the vendor for a release that supports the target.' },
+  'network-unavailable': {
+    detail: 'The package repository could not be reached, so the package could not be looked up for the target.',
+    followUp: 'Check network access to the repository and re-run the assessment.' },
+  'target-product-unresolved': {
+    detail: 'The target Commerce product itself did not resolve, so no package could be checked against it.',
+    followUp: 'Check repo.magento.com access and the target version, then re-run the assessment.' },
+  'isolation-budget-exceeded': {
+    detail: 'Too many packages to check one by one in a single run, so this package was not checked.',
+    followUp: 'Resolve this package in a separate run.' },
+  'absent-from-lock': {
+    detail: 'Composer finished without locking this package for the target.',
+    followUp: 'Resolve this package in a separate run.' }
+}
+const UNRESOLVED_FALLBACK = {
+  detail: 'The package could not be resolved for the target (no reason reported).',
+  followUp: 'Re-run the resolution and check the repository access for this package.' }
+
 export function applyTargetEvidence(row, evidence) {
   const composer = evidence?.composer?.[row.package] || null
   const uct = evidence?.uct?.[row.package] || null
@@ -398,13 +428,17 @@ export function applyTargetEvidence(row, evidence) {
     targetVersion: state === 'RESOLVED' ? String(composer.version || '').slice(0, 40) || null : null,
     composerCompat: state === 'RESOLVED' ? 'Resolved' : state === 'UNRESOLVABLE' ? 'Unresolvable' : 'Not assessed',
     composerDetail: state === 'UNRESOLVABLE' ? (composer.blockers || []).slice(0, 5).map((b) => String(b).slice(0, 300))
-      : state === 'UNKNOWN' ? [[composer.kind, composer.reason].filter(Boolean).map((v) => String(v).slice(0, 80)).join(': ') || 'resolution unavailable'] : [],
+      : state === 'UNKNOWN' ? [(UNRESOLVED_CONTEXT[composer.reason] || UNRESOLVED_FALLBACK).detail] : [],
     commerceCompat: Number.isInteger(uct?.critical) ? (uct.critical === 0 ? 'Compatible' : 'Issues') : 'Not assessed',
     commerceFindings: Number.isInteger(uct?.critical) ? uct.critical : null,
     phpTargetCompat: Number.isInteger(phpRun?.findings) ? (phpRun.findings === 0 ? 'Compatible' : 'Issues')
       : phpRun?.status === 'NOT_NEEDED' ? 'Same PHP' : 'Not assessed',
     phpTargetFindings: Number.isInteger(phpRun?.findings) ? phpRun.findings : null
   })
+  if (state === 'UNKNOWN') {
+    const context = UNRESOLVED_CONTEXT[composer.reason] || UNRESOLVED_FALLBACK
+    Object.assign(row, { followUp: context.followUp, reason: `${context.detail} ${row.reason}` })
+  }
   if (state === 'UNRESOLVABLE') {
     Object.assign(row, { decision: 'BLOCKED', complexity: 'High',
       reason: 'Composer cannot resolve any release of this package alongside the target Commerce version and PHP; vendor release or replacement required.' })
