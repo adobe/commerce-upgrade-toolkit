@@ -38,6 +38,7 @@ body { font-family: var(--report-font); background: var(--report-background); co
 .pill { display: inline-block; padding: 3px 12px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #dbeafe; color: #1d4ed8; margin-left: 10px; vertical-align: middle; }
 .evidence-banner { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 12px 18px; margin: 16px 28px 0 28px; border-radius: 6px; font-size: 13px; }
 .evidence-banner strong { display: block; margin-bottom: 4px; font-size: 13.5px; }
+.note { border-left: 4px solid #eb1000; background: #f7f7f7; padding: 8px 12px; margin: 8px 0; }
 .status-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
 .page { padding: 16px 28px 0 28px; width: 100%; }
 .intro { font-size: 13px; color: var(--report-muted); margin: 0 0 14px 0; }
@@ -117,8 +118,10 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <div class="filters" data-table="php-table">{{PHP_FILTERS}}</div>
     <table id="php-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{PHP_ROWS}}</tbody></table>
     <div class="subhead">1.2 Adobe Commerce target version compatibility (UCT)</div>
+    <div class="note">{{BOUNDARY_NOTE}}</div>
+    <table id="uct-domain-table"><thead><tr><th>Domain</th><th>Findings</th><th>Highest severity</th></tr></thead><tbody>{{UCT_DOMAIN_ROWS}}</tbody></table>
     <div class="filters" data-table="uct-table">{{UCT_FILTERS}}</div>
-    <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
+    <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>UCT Code</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
   </div>
 
   <div class="tab-content">
