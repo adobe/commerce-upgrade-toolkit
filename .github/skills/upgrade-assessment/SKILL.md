@@ -346,18 +346,24 @@ Composer would actually install alongside the target Commerce version, not the i
    credential-free `composer` repositories) and runs a lock-only `composer update --no-install
    --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
    extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
-   are never touched. Resolve and fetch need Composer 2: if the container's `composer --version`
-   is 1.x, pass `--composer-bin composer2` when that binary exists, otherwise report third-party
-   resolution as `Not assessed` with that reason. If a configured repository answers 401/403, the
+   are never touched. Resolve, fetch and the lookups need Composer 2: `--composer-bin auto` (the default)
+   uses `composer2` when `composer` is 1.x; with none the helper returns `kind: composer-too-old` and
+   third-party resolution is `Not assessed` with that reason. The scratch directory must be visible where
+   Composer runs: on `kind: var-not-shared` share `var/` with the container or re-run with `--on-host`
+   (Composer 2 on the host, no container prefix; name it in the approval). While it runs, the scratch
+   directory holds a link to the project's own `auth.json`, so private repositories authenticate with the
+   keys the project already uses; the helper never opens that file and removes the link afterwards. A package
+   that is merely not found while a repository was dropped or skipped is `UNKNOWN` (`reason`:
+   `repository-credentials-unavailable`, `repository-skipped`, `not-found-in-reachable-repositories`,
+   `network-unavailable`), never `UNRESOLVABLE`. If a configured repository answers 401/403, the
    helper drops it (`excludedRepositories` in the output, host names only) and retries. If the
    combined set cannot be installed together, it isolates each package and returns, per package,
    `RESOLVED` + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and
-   transitive), or `UNKNOWN` (authentication/network/budget; `reason: repository-unavailable` when
-   the package needs an excluded repository). It then re-resolves all `RESOLVED` packages together
+   transitive), or `UNKNOWN` (authentication/network/budget; `reason` as above). It then re-resolves all `RESOLVED` packages together
    with the target product (`resolvableSubsetCombined`); `jointBlockers` explains a failure.
    Packages from private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show
-   the reason in the Target column, and go on the client input list with the instruction to supply
-   Composer credentials (never read by the agent) and re-run.
+   the reason in the Target column, and go on the client input list with the row's `followUp` (supply
+   Composer credentials, never read by the agent, and re-run).
 2. **Download and analyse the resolved target release.** For each `RESOLVED` package run
    `composer_probe.py --op fetch --package <p> --version <resolved>`; it archives only that
    package (`composer archive`) and extracts it with strict member validation into
@@ -415,6 +421,20 @@ controllers, plugins, cron, GraphQL schema, DB schema; flagged as derived), decl
 otherwise `Client to confirm (no other module depends on it)`; the business decision itself
 always stays with the client. Never print `Not assessed` in Purpose or Required.
 
+**Module Purpose (AI-generated summary).** The helper's purpose is only structural evidence, not
+the final text. For every module write a 1-3 sentence summary of what the module does and the
+business capabilities it enables, from `composer.json` description, README/docs, `etc/` config
+(module.xml, di.xml, events, webapi, graphql schema, cron, db_schema, system/ACL) and a read-only
+reading of the main source (controllers, plugins, observers, models, services) through
+`read_source.py`. Lead with the module name and what it implements, then the concrete
+behaviours (e.g. "Acme_Checkout implements a custom quick-delivery checkout flow on top of standard
+Magento checkout. It adds age-restricted product checks via an external ID-verification service,
+captures delivery geolocation and generates human-readable order numbers for external POS
+systems."). Describe business capability, not file lists or counts ("Has 3 controllers" is
+rejected). State only what the evidence supports and mark inferred wording as "(inferred)". If
+the source cannot be read, say so and keep the structural purpose labelled as derived; never invent
+behaviour. Write the summary into the row's `purpose` before the data file is written.
+
 One row per module in `app/code` (read via `read_source.py` evidence):
 module, domain, status (enabled/disabled from `module:status` or `config.php`), required by
 the business (client-confirmed; default `not confirmed`), target-version compatible
@@ -455,8 +475,11 @@ and prints a `docker cp` template for `patches-info.json` (fill in the PHP conta
 read-only copies and pass the copied file with `--qpt-info`.
 
 **Purpose.** Every row needs a meaningful purpose for the reader: the issue fixed, the
-functionality affected and the intended behaviour change. Prefer the QPT description. For local
-patches, write an AI summary from `purposeEvidence` and the diff (read-only); state only what the
+functionality affected and the intended behaviour change, written as a 1-3 sentence summary of the
+business capability or defect it addresses (not a list of touched files or line counts). Prefer the
+QPT description. For local
+patches, write an AI summary from `purposeEvidence`, the README reason, the patch header and the
+actual diff hunks (read-only); state only what the
 evidence supports and mark inferred wording as inferred. Replace every helper placeholder ending
 "AI summary required" with that summary before writing the data file; `validate` rejects it and generic "Changes N
 file(s) in ..." purposes.
@@ -635,7 +658,10 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
    line; Target (Composer) = version badge or a short `Not resolved` badge with a numbered
    footnote below the table carrying the reason (never the long reason in the cell); Decision and
-   Effort stacked in one cell; Evidence folded under Risk as a small muted line. Hop reports
+   Effort stacked in one cell; Evidence folded under Risk as a small muted line. In this chapter a
+   row rated `UNKNOWN` shows **Human review** (never "Unknown") as both its Effort and its Risk badge;
+   the small text gives the cause (`reason`) and the next step (`followUp`), the footnote is its
+   `composerDetail`, and the badge is never styled as a pass. Hop reports
    repeat the Target table with the same footnote pattern. Composer, Commerce (UCT) and PHP are
    the three separate `composerCompat`/`commerceCompat`/`phpTargetCompat` values (with UCT
    critical and PHP finding counts and, for `Unresolvable`, the resolver blocker); Target is the
@@ -644,7 +670,7 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    PHPStan), and the decision legend. Never present a resolved version as compatible unless its
    UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
-   Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
+   Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend. Purpose is the AI-generated business-capability summary from 3.6, never a component list.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Effort | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
    per recommendation and validation outcome, the validation environment and limitations, and

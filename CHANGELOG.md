@@ -2,6 +2,16 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [1.0.15]
+
+- `assess_tools.mjs third-party` explains why a package could not be resolved instead of leaving a bare "Unknown": unresolved rows carry a readable `composerDetail` footnote, the cause in `reason` and a `followUp`; the row stays `REVIEW`, never a pass. In the report's third-party chapter a row rated `UNKNOWN` is shown as "Human review" (Effort and Risk) instead of "Unknown".
+- Fix the third-party chapter of `/upgrade-assessment` reporting every package as "Not assessed" on Docker projects (feedback from a real Warden run). In `composer_probe.py`:
+  - `--composer-bin` now defaults to `auto` and applies to every operation, including the `outdated`/`versions`/`release` lookups that always ran plain `composer` (Composer 1 on stacks pinning `COMPOSER_VERSION=1`, which rejects `--no-scripts`). With no Composer 2 the helper returns `kind: composer-too-old`.
+  - `resolve`/`fetch` return `kind: var-not-shared` (and run nothing) when the container cannot see the scratch `var/`, instead of running Composer against a missing manifest and reporting "not found". New `--on-host` runs Composer 2 on the host with no container prefix; `--sync-attempts` sets how long to wait for a lazily synced volume.
+  - While `resolve`/`fetch` run, the scratch directory holds a relative link to the project's own `auth.json`, so private repositories authenticate with the keys the project already uses. The helper never opens, lists or stats the target, never replaces a real file and removes the link afterwards (documented in the `write-scope` guardrail).
+  - `--no-audit` is passed only on Composer 2.4+; Composer 2.2 LTS rejects it and every resolve failed.
+  - A package that is merely not found while a repository was dropped (401/403) or skipped (credentials embedded in its URL) is `UNKNOWN`, not `UNRESOLVABLE`, so it can no longer be marked `BLOCKED`; the `reason` is `repository-credentials-unavailable` (replaces `repository-unavailable`), `repository-skipped` (attributed by vendor name), `not-found-in-reachable-repositories` or `network-unavailable`.
+
 ## [1.0.14]
 
 - Add `/upgrade-help [topic]`, a read-only guide for end users. It runs only the existing `next-steps` status helper, reads `context/upgrade-state.md` as untrusted data, never opens secrets and never starts a workflow: it shows where the project stands, the exact next command, open decisions and blockers, and answers how-to questions. Ships as a Claude command and a Copilot skill.
