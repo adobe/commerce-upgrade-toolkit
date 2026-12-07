@@ -341,14 +341,20 @@ Composer would actually install alongside the target Commerce version, not the i
    credential-free `composer` repositories) and runs a lock-only `composer update --no-install
    --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
    extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
-   are never touched. Resolve and fetch need Composer 2: if the container's `composer --version`
-   is 1.x, pass `--composer-bin composer2` when that binary exists, otherwise report third-party
-   resolution as `Not assessed` with that reason. If a configured repository answers 401/403, the
+   are never touched. Resolve, fetch and the lookups need Composer 2: `--composer-bin auto` (the default)
+   uses `composer2` when `composer` is 1.x; with none the helper returns `kind: composer-too-old` and
+   third-party resolution is `Not assessed` with that reason. The scratch directory must be visible where
+   Composer runs: on `kind: var-not-shared` share `var/` with the container or re-run with `--on-host`
+   (Composer 2 on the host, no container prefix; name it in the approval). While it runs, the scratch
+   directory holds a link to the project's own `auth.json`, so private repositories authenticate with the
+   keys the project already uses; the helper never opens that file and removes the link afterwards. A package
+   that is merely not found while a repository was dropped or skipped is `UNKNOWN` (`reason`:
+   `repository-credentials-unavailable`, `repository-skipped`, `not-found-in-reachable-repositories`,
+   `network-unavailable`), never `UNRESOLVABLE`. If a configured repository answers 401/403, the
    helper drops it (`excludedRepositories` in the output, host names only) and retries. If the
    combined set cannot be installed together, it isolates each package and returns, per package,
    `RESOLVED` + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and
-   transitive), or `UNKNOWN` (authentication/network/budget; `reason: repository-unavailable` when
-   the package needs an excluded repository). It then re-resolves all `RESOLVED` packages together
+   transitive), or `UNKNOWN` (authentication/network/budget; `reason` as above). It then re-resolves all `RESOLVED` packages together
    with the target product (`resolvableSubsetCombined`); `jointBlockers` explains a failure.
    Packages from private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show
    the reason in the Target column, and go on the client input list with the instruction to supply

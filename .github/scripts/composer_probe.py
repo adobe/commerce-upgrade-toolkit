@@ -18,8 +18,18 @@ holds repo.magento.com and vendor license keys) authenticate the query implicitl
 never reads, lists, forwards or prints any credential: it builds a fixed Composer argv from
 validated tokens, runs it with a filtered host environment, and returns only whitelisted,
 escaped metadata fields. Raw Composer output and stderr are never returned.
+
+`--composer-bin auto` (the default) picks `composer`, or `composer2` when the default is Composer 1;
+`resolve`/`fetch`/lookups need Composer 2. `--on-host` runs Composer on the host with no container
+prefix, for stacks whose project directory is a Docker volume that does not share `var/` with the host
+(the helper then reports `var-not-shared` instead of a misleading "not found"). While `resolve`/`fetch`
+run, the scratch directory holds a link to the project's own `auth.json` so private repositories
+authenticate with the keys the project already uses; the link target is never opened, listed or
+stat'ed here and the link is removed afterwards.
 """
 import argparse
+import collections
+import contextlib
 import json
 import os
 import re
@@ -28,6 +38,7 @@ import subprocess
 import sys
 import time
 import tarfile
+from urllib.parse import urlsplit
 
 sys.dont_write_bytecode = True
 from normalize_uct import unique_object, reject_constant, escaped
@@ -56,8 +67,9 @@ FAILURES = (
 )
 
 
-# Under var/ because it is the one directory every Docker setup shares between the host and the
-# container, including setups where the container's project directory is a volume. The helper writes
+# Under var/ because it is normally shared between the host and the container, including setups where
+# the container's project directory is a volume with a sync session (otherwise: var-not-shared, or
+# --on-host). The helper writes
 # the generated manifest here from the host and Composer reads it inside the container.
 SCRATCH = "var/commerce-upgrade/tools/resolve"
 EDITIONS = {"community": "magento/product-community-edition", "enterprise": "magento/product-enterprise-edition"}
@@ -66,6 +78,11 @@ CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|fra
                           r"magento-composer-installer|composer-root-update-plugin|"
                           r"composer-dependency-version-audit-plugin|inventory-composer-installer)")
 STABILITY = ("stable", "RC", "beta", "alpha", "dev")
+COMPOSER_VERSION = re.compile(rb"Composer(?: version)? (\d+)\.(\d+)")
+NO_AUDIT_FROM = (2, 4)
+# Everything one helper invocation needs to run Composer: container prefix (empty on the host),
+# the detected Composer (binary, (major, minor) or None), project root, filtered environment, timeout.
+Run = collections.namedtuple("Run", "prefix composer root environment timeout attempts")
 AUTH_FAILED_URL = re.compile(r"https?://([A-Za-z0-9.-]+)[^\s\"']*[\"']?[\s\S]{0,120}?(?:\b(?:401|403)\b|required authentication)", re.I)
 AUTH_FAILED_HOST = re.compile(r"(?:authenticate against|credentials for|authentication required for)\s+([A-Za-z0-9.-]+)", re.I)
 MAX_REPO_EXCLUSION_ROUNDS = 6
@@ -78,6 +95,10 @@ MAX_MEMBERS, MAX_MEMBER_BYTES, MAX_TOTAL_BYTES, MAX_MANIFEST = 50_000, 20_000_00
 
 class Withheld(ValueError):
     pass
+
+
+class VarNotShared(ValueError):
+    """The scratch directory written on the host is not visible where Composer runs."""
 
 
 def text(value, limit=200):
@@ -143,7 +164,11 @@ def classify(raw):
     return "failed"
 
 
-def prefix_argv(tokens):
+def prefix_argv(tokens, on_host=False):
+    if on_host:
+        if tokens:
+            raise ValueError("--on-host takes no container prefix")
+        return []
     if not tokens:
         raise ValueError("missing live-verified container prefix argv")
     for token in tokens:
@@ -155,21 +180,21 @@ def prefix_argv(tokens):
     return ["-i" if token in ("-it", "-ti") else token for token in tokens if token != "-t"]
 
 
-def composer_argv(args):
+def composer_argv(args, binary):
     if args.op == "outdated":
         if args.package or args.version:
             raise ValueError("outdated takes no package or version")
-        return ["composer", "outdated", "--direct", "--format=json"] + FIXED
+        return [binary, "outdated", "--direct", "--format=json"] + FIXED
     if not args.package or not PACKAGE.match(args.package):
         raise ValueError("package must be a lowercase vendor/name")
     if args.op == "versions":
         if args.version:
             raise ValueError("versions takes no version")
-        return ["composer", "show", "--all", "--format=json", args.package] + FIXED
+        return [binary, "show", "--all", "--format=json", args.package] + FIXED
     if not args.version or not VERSION.match(args.version):
         raise ValueError("release requires a validated version token")
     # --all is required: without it Composer only finds versions that are already installed.
-    return ["composer", "show", "--all", "--format=json", args.package, args.version] + FIXED
+    return [binary, "show", "--all", "--format=json", args.package, args.version] + FIXED
 
 
 def read_manifest(root):
@@ -213,17 +238,41 @@ def failed_auth_hosts(stderr, manifest):
     return seen & manifest_repository_hosts(manifest)
 
 
+def manifest_repositories(manifest):
+    value = manifest.get("repositories")
+    return list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []
+
+
+def plain_repository(repo):
+    """A plain https Composer repository without credentials in its URL: the only kind the scratch copies."""
+    url = repo.get("url") if isinstance(repo, dict) else None
+    return bool(isinstance(repo, dict) and repo.get("type") == "composer" and isinstance(url, str)
+                and re.match(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$", url)
+                and not CREDENTIAL.search(url))
+
+
+def skipped_repository_hosts(manifest):
+    """Host names of the repositories that were not copied, used only to attribute a package to one of
+    them by vendor name; never printed (a URL may embed credentials, urlsplit drops the userinfo)."""
+    hosts = set()
+    for repo in manifest_repositories(manifest):
+        if not plain_repository(repo) and isinstance(repo, dict) and isinstance(repo.get("url"), str):
+            try:
+                host = urlsplit(repo["url"]).hostname
+            except ValueError:
+                host = None
+            if host:
+                hosts.add(host.lower())
+    return hosts
+
+
 def safe_repositories(manifest, exclude=frozenset()):
     repos, skipped = [], 0
-    value = manifest.get("repositories")
-    for repo in (list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else []):
-        url = repo.get("url") if isinstance(repo, dict) else None
-        if (isinstance(repo, dict) and repo.get("type") == "composer" and isinstance(url, str)
-                and re.match(r"^https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~/-]*)?$", url)
-                and not CREDENTIAL.search(url)):
-            if repository_host(url) in exclude:
+    for repo in manifest_repositories(manifest):
+        if plain_repository(repo):
+            if repository_host(repo["url"]) in exclude:
                 continue
-            repos.append({"type": "composer", "url": url})
+            repos.append({"type": "composer", "url": repo["url"]})
         else:
             skipped += 1
     return repos, skipped
@@ -262,16 +311,66 @@ def write_scratch_manifest(root, manifest, requirements, edition, target_version
     return skipped
 
 
-COMPOSER_BIN = "composer"
+def composer_scratch_argv(binary, verb, extra=()):
+    return [binary, verb, "--working-dir=" + SCRATCH] + list(extra) + FIXED
 
 
-def composer_scratch_argv(verb, extra=()):
-    return [COMPOSER_BIN, verb, "--working-dir=" + SCRATCH] + list(extra) + FIXED
+def run_composer(run, argv, timeout=None):
+    return subprocess.run(run.prefix + argv, cwd=run.root, env=run.environment, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=timeout or run.timeout, check=False)
 
 
-def run_composer(prefix, argv, root, environment, timeout):
-    return subprocess.run(prefix + argv, cwd=root, env=environment, stdin=subprocess.DEVNULL,
-                          capture_output=True, timeout=timeout, check=False)
+def detect_composer(prefix, root, environment, requested):
+    """Pick the Composer binary and read its version once. `auto` falls back from `composer` to
+    `composer2` only when the default is Composer 1; an unreadable version stays None (assume nothing)."""
+    order = {"auto": ("composer", "composer2"), "composer": ("composer",), "composer2": ("composer2",)}[requested]
+    probe = Run(prefix, None, root, environment, 30, 1)
+    fallback = None
+    for binary in order:
+        try:
+            done = run_composer(probe, [binary, "--version", "--no-ansi"])
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        match = COMPOSER_VERSION.search(done.stdout[:2000]) if done.returncode == 0 else None
+        if not match:
+            continue
+        found = (binary, (int(match.group(1)), int(match.group(2))))
+        if found[1][0] >= 2:
+            return found
+        fallback = fallback or found
+    return fallback or ("composer" if requested == "auto" else requested, None)
+
+
+def composer_too_old(op, version):
+    print(escaped({"op": op, "status": "failed", "kind": "composer-too-old", "exit": None,
+                   "detail": "Composer %d.%d found; Composer 2 is required (install composer2 or pass "
+                             "--composer-bin composer2)" % version}))
+    return 1
+
+
+@contextlib.contextmanager
+def project_auth_link(root):
+    """Link the project's own auth.json into the scratch directory so Composer authenticates private
+    repositories with the keys the project already uses. Created blindly: the target is never opened,
+    listed or stat'ed (a dangling link is ignored by Composer) and the link is removed afterwards."""
+    link = os.path.join(scratch_dir(root), "auth.json")
+    if os.path.islink(link):
+        os.remove(link)
+    created = False
+    if not os.path.lexists(link):
+        try:
+            os.symlink("../" * len(SCRATCH.split("/")) + "auth.json", link)
+            created = True
+        except OSError:
+            pass
+    try:
+        yield
+    finally:
+        if created:
+            try:
+                os.remove(link)
+            except OSError:
+                pass
 
 
 def resolver_blockers(stderr):
@@ -318,19 +417,19 @@ def read_lock(root, requested):
     return found
 
 
-def wait_for_manifest_sync(prefix, root, environment):
+def wait_for_manifest_sync(run):
     """Warden/mutagen volumes sync lazily: wait until the container reads the manifest just written."""
-    path = os.path.join(scratch_dir(root, create=False), "composer.json")
+    path = os.path.join(scratch_dir(run.root, create=False), "composer.json")
     with open(path, "rb") as handle:
         expected = handle.read()
-    for attempt in range(SYNC_ATTEMPTS):
+    for attempt in range(run.attempts):
         try:
-            seen = run_composer(prefix, ["cat", SCRATCH + "/composer.json"], root, environment, 20)
+            seen = run_composer(run, ["cat", SCRATCH + "/composer.json"], 20)
         except subprocess.TimeoutExpired:
             seen = None
         if seen is not None and seen.returncode == 0 and seen.stdout == expected:
             try:
-                stale = run_composer(prefix, ["cat", SCRATCH + "/composer.lock"], root, environment, 20)
+                stale = run_composer(run, ["cat", SCRATCH + "/composer.lock"], 20)
             except subprocess.TimeoutExpired:
                 stale = None
             if stale is not None and stale.returncode != 0:
@@ -339,27 +438,38 @@ def wait_for_manifest_sync(prefix, root, environment):
     return False
 
 
-def resolve_once(prefix, root, environment, timeout, manifest, names, args, exclude=frozenset()):
-    skipped = write_scratch_manifest(root, manifest, {name: "*" for name in names},
+def resolve_once(run, manifest, names, args, exclude=frozenset()):
+    skipped = write_scratch_manifest(run.root, manifest, {name: "*" for name in names},
                                      args.edition, args.target_version, args.target_php, exclude)
-    wait_for_manifest_sync(prefix, root, environment)
-    result = run_composer(prefix, composer_scratch_argv("update", [
-        "--no-install", "--no-audit", "--ignore-platform-req=ext-*", "--ignore-platform-req=lib-*"]),
-        root, environment, timeout)
+    if run.prefix and not wait_for_manifest_sync(run):
+        raise VarNotShared("the container does not see var/commerce-upgrade/tools/resolve; share var/ with "
+                           "the container (Mutagen/bind mount) or pass --on-host")
+    # --no-audit exists from Composer 2.4; older releases have no audit step and reject the flag.
+    audit = ["--no-audit"] if run.composer[1] and run.composer[1] >= NO_AUDIT_FROM else []
+    result = run_composer(run, composer_scratch_argv(run.composer[0], "update", [
+        "--no-install", *audit, "--ignore-platform-req=ext-*", "--ignore-platform-req=lib-*"]))
     return result, skipped
 
 
-def main_resolve(args, tokens):
-    if args.edition not in EDITIONS or not args.target_version or not VERSION.match(args.target_version) \
-            or not args.target_php or not PHP_VERSION.match(args.target_php):
+def failure(op, kind, detail=None, exit=None):
+    print(escaped(dict({"op": op, "status": "failed", "kind": kind, "exit": exit},
+                       **({"detail": detail[:160]} if detail else {}))))
+    return 1
+
+
+def validate_scratch_args(args):
+    """Reject malformed resolve/fetch arguments before anything is launched."""
+    if args.op == "resolve" and (args.edition not in EDITIONS or not args.target_version
+                                 or not VERSION.match(args.target_version) or not args.target_php
+                                 or not PHP_VERSION.match(args.target_php)):
         raise ValueError("resolve requires --edition, a validated --target-version and --target-php")
-    root = os.path.abspath(args.project_root)
-    if not os.path.isdir(root):
-        raise ValueError("project root is not a directory")
-    prefix = prefix_argv(tokens)
-    environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
-    timeout = max(1, min(args.timeout_seconds, 900))
-    manifest = read_manifest(root)
+    if args.op == "fetch" and (not args.package or not PACKAGE.match(args.package) or not args.version
+                               or not VERSION.match(args.version)):
+        raise ValueError("fetch requires a validated --package and --version")
+
+
+def main_resolve(args, run, on_host):
+    manifest = read_manifest(run.root)
     names = third_party_requirements(manifest)
     if not names:
         print(escaped({"op": "resolve", "status": "ok", "data": {"product": None, "packages": [], "skippedRepositories": 0}}))
@@ -367,16 +477,42 @@ def main_resolve(args, tokens):
     rows, skipped, product = {}, 0, None
     excluded = set()
     subset = None
+    edition_package = EDITIONS[args.edition]
 
     def attempt(selected):
-        return resolve_once(prefix, root, environment, timeout, manifest, selected, args, excluded)
+        return resolve_once(run, manifest, selected, args, excluded)
 
     def unavailable(kind):
-        return kind in ("authentication", "network") or (excluded and kind == "not-found")
+        # A repository that was dropped (401/403) or skipped (credentials in its URL, not a plain https
+        # composer repository) may hold the package, so "not found" is unknown, never unresolvable.
+        return kind in ("authentication", "network") or (kind == "not-found" and bool(excluded or skipped))
+
+    skipped_hosts = skipped_repository_hosts(manifest)
+
+    def reason_for(kind, name):
+        if kind == "not-found":
+            vendor = name.split("/")[0]
+            if len(vendor) >= 3 and any(vendor in host for host in skipped_hosts):
+                return "repository-skipped"  # the package's vendor matches a repository that was not copied
+            if excluded:
+                return "repository-credentials-unavailable"
+            if skipped:
+                return "not-found-in-reachable-repositories"  # a skipped repository may hold it: not proof
+        if kind == "authentication":
+            return "repository-credentials-unavailable"
+        return "network-unavailable" if kind == "network" else None
+
+    def lock_rows(selected):
+        nonlocal product
+        found = read_lock(run.root, set(selected) | {edition_package})
+        product = found.pop(edition_package, None) or product
+        return found
 
     def emit(extra):
+        version = run.composer[1]
         print(escaped({"op": "resolve", "status": "ok", "data": dict({
             "targetPhp": args.target_php, "targetVersion": args.target_version, "edition": args.edition,
+            "composer": {"binary": run.composer[0], "version": "%d.%d" % version if version else None, "onHost": on_host},
             "skippedRepositories": skipped, "excludedRepositories": sorted(excluded)}, **extra)}))
 
     try:
@@ -391,8 +527,7 @@ def main_resolve(args, tokens):
             excluded |= hosts
             result, skipped = attempt(names)
         if result.returncode == 0:
-            found = read_lock(root, set(names) | {EDITIONS[args.edition]})
-            product = found.pop(EDITIONS[args.edition], None)
+            found = lock_rows(names)
             for name in names:
                 rows[name] = ({"status": "RESOLVED", **found[name]} if name in found else
                               {"status": "UNKNOWN", "name": name, "reason": "absent-from-lock"})
@@ -412,8 +547,7 @@ def main_resolve(args, tokens):
             for name in names[:MAX_ISOLATED_RUNS]:
                 single, skipped = attempt([name])
                 if single.returncode == 0:
-                    found = read_lock(root, {name, EDITIONS[args.edition]})
-                    product = product or found.pop(EDITIONS[args.edition], None)
+                    found = lock_rows([name])
                     rows[name] = {"status": "RESOLVED", **found[name]} if name in found else \
                         {"status": "UNKNOWN", "name": name, "reason": "absent-from-lock"}
                 else:
@@ -422,8 +556,8 @@ def main_resolve(args, tokens):
                     rows[name] = {"status": "UNKNOWN" if unavailable(kind) else "UNRESOLVABLE",
                                   "name": name, "kind": kind, "blockers": resolver_blockers(single.stderr),
                                   "diagnostic": diagnostic_lines(single.stderr)}
-                    if excluded and kind in ("authentication", "not-found"):
-                        rows[name]["reason"] = "repository-unavailable"
+                    if reason_for(kind, name):
+                        rows[name]["reason"] = reason_for(kind, name)
             for name in names[MAX_ISOLATED_RUNS:]:
                 rows[name] = {"status": "UNKNOWN", "name": name, "reason": "isolation-budget-exceeded"}
             # Each package fits alongside the product on its own; confirm the resolvable ones also fit together
@@ -433,8 +567,7 @@ def main_resolve(args, tokens):
                 joint, skipped = attempt(resolvable)
                 subset = joint.returncode == 0
                 if subset:
-                    found = read_lock(root, set(resolvable) | {EDITIONS[args.edition]})
-                    product = found.pop(EDITIONS[args.edition], None) or product
+                    found = lock_rows(resolvable)
                     for name in resolvable:
                         if name in found:
                             rows[name] = {"status": "RESOLVED", **found[name]}
@@ -442,13 +575,12 @@ def main_resolve(args, tokens):
                     rows_joint = resolver_blockers(joint.stderr)
                     for name in resolvable:
                         rows[name]["jointBlockers"] = rows_joint
+    except VarNotShared as error:
+        return failure("resolve", "var-not-shared", str(error))
     except subprocess.TimeoutExpired:
-        print(escaped({"op": "resolve", "status": "failed", "kind": "timeout", "exit": None}))
-        return 1
+        return failure("resolve", "timeout")
     except (OSError, ValueError, RecursionError) as error:
-        print(escaped({"op": "resolve", "status": "failed", "kind": "execution-failed", "exit": None,
-                       "detail": str(error)[:120] if isinstance(error, ValueError) else None}))
-        return 1
+        return failure("resolve", "execution-failed", str(error) if isinstance(error, ValueError) else None)
     combined = all(row["status"] == "RESOLVED" for row in rows.values())
     extra = {"combined": combined, "product": product, "packages": [rows[name] for name in names]}
     if subset is not None:
@@ -484,39 +616,32 @@ def extract_archive(archive, destination):
     return count, total
 
 
-def main_fetch(args, tokens):
-    if not args.package or not PACKAGE.match(args.package) or not args.version or not VERSION.match(args.version):
-        raise ValueError("fetch requires a validated --package and --version")
-    root = os.path.abspath(args.project_root)
-    directory = scratch_dir(root)
+def main_fetch(args, run):
+    directory = scratch_dir(run.root)
     if not os.path.isfile(os.path.join(directory, "composer.json")):
         raise ValueError("run resolve first: the scratch composer.json is missing")
-    prefix = prefix_argv(tokens)
-    environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
-    timeout = max(1, min(args.timeout_seconds, DEFAULT_TIMEOUT))
     stem = args.package.replace("/", "__") + "-" + args.version
     os.makedirs(os.path.join(directory, "targets"), exist_ok=True)
     archive = os.path.join(directory, "targets", stem + ".tar")
     if os.path.lexists(archive):
         os.remove(archive)
     try:
-        result = run_composer(prefix, composer_scratch_argv("archive", [
-            "--format=tar", "--dir=targets", "--file=" + stem, args.package, args.version]), root, environment, timeout)
+        result = run_composer(run, composer_scratch_argv(run.composer[0], "archive", [
+            "--format=tar", "--dir=targets", "--file=" + stem, args.package, args.version]))
     except subprocess.TimeoutExpired:
-        print(escaped({"op": "fetch", "status": "failed", "kind": "timeout", "exit": None}))
-        return 1
+        return failure("fetch", "timeout")
+    if result.returncode == 0 and not os.path.isfile(archive) and run.prefix:
+        return failure("fetch", "var-not-shared", "the archive written in the container is not visible on the host; "
+                       "share var/ with the container or pass --on-host", 0)
     if result.returncode != 0 or not os.path.isfile(archive) or os.path.islink(archive):
         raw = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace")[:200_000]
-        print(escaped({"op": "fetch", "status": "failed", "kind": classify(raw), "exit": result.returncode}))
-        return 1
+        return failure("fetch", classify(raw), None, result.returncode)
     destination = os.path.join(directory, "src", *args.package.split("/"))
     try:
         files, size = extract_archive(archive, destination)
     except (ValueError, tarfile.TarError, OSError) as error:
         shutil.rmtree(destination, ignore_errors=True)
-        print(escaped({"op": "fetch", "status": "failed", "kind": "unsafe-archive", "exit": 0,
-                       "detail": str(error)[:120] if isinstance(error, ValueError) else None}))
-        return 1
+        return failure("fetch", "unsafe-archive", str(error) if isinstance(error, ValueError) else None, 0)
     print(escaped({"op": "fetch", "status": "ok", "package": args.package, "data": {
         "version": args.version, "path": SCRATCH + "/src/" + args.package, "files": files, "bytes": size}}))
     return 0
@@ -531,22 +656,37 @@ def main():
     parser.add_argument("--target-php")
     parser.add_argument("--package")
     parser.add_argument("--version")
-    parser.add_argument("--composer-bin", choices=("composer", "composer2"), default="composer")
+    parser.add_argument("--composer-bin", choices=("auto", "composer", "composer2"), default="auto")
+    parser.add_argument("--on-host", action="store_true",
+                        help="run Composer on the host (no container prefix), for projects whose var/ is not "
+                             "shared with the container")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--sync-attempts", type=int, default=SYNC_ATTEMPTS,
+                        help="seconds to wait for a lazily synced volume to show the scratch manifest")
     parser.add_argument("prefix", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    global COMPOSER_BIN
-    COMPOSER_BIN = args.composer_bin
     try:
         tokens = args.prefix[1:] if args.prefix[:1] == ["--"] else args.prefix
-        if args.op in ("resolve", "fetch"):
-            return main_resolve(args, tokens) if args.op == "resolve" else main_fetch(args, tokens)
-        command = prefix_argv(tokens) + composer_argv(args)
+        prefix = prefix_argv(tokens, args.on_host)
         root = os.path.abspath(args.project_root)
         if not os.path.isdir(root):
             raise ValueError("project root is not a directory")
         environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
-        timeout = max(1, min(args.timeout_seconds, DEFAULT_TIMEOUT))
+        scratch_op = args.op in ("resolve", "fetch")
+        timeout = max(1, min(args.timeout_seconds, 900 if args.op == "resolve" else DEFAULT_TIMEOUT))
+        if scratch_op:
+            validate_scratch_args(args)
+        else:
+            composer_argv(args, "composer")  # validate the arguments before launching anything
+        link = project_auth_link(root) if scratch_op else contextlib.nullcontext()
+        with link:
+            composer = detect_composer(prefix, root, environment, args.composer_bin)
+            if composer[1] and composer[1][0] < 2:
+                return composer_too_old(args.op, composer[1])
+            run = Run(prefix, composer, root, environment, timeout, max(1, min(args.sync_attempts, 120)))
+            if scratch_op:
+                return main_resolve(args, run, args.on_host) if args.op == "resolve" else main_fetch(args, run)
+            command = prefix + composer_argv(args, composer[0])
     except ValueError as error:
         print("Composer probe rejected: " + str(error), file=sys.stderr)
         return 1
@@ -554,23 +694,18 @@ def main():
         result = subprocess.run(command, cwd=root, env=environment, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
-        kind = "timeout" if isinstance(error, subprocess.TimeoutExpired) else "execution-failed"
-        print(escaped({"op": args.op, "status": "failed", "kind": kind, "exit": None}))
-        return 1
+        return failure(args.op, "timeout" if isinstance(error, subprocess.TimeoutExpired) else "execution-failed")
     raw_out, raw_err = result.stdout[:LIMIT + 1], result.stderr[:LIMIT + 1]
     if result.returncode != 0 or len(raw_out) > LIMIT:
         kind = classify((raw_out + b"\n" + raw_err).decode("utf-8", "replace")[:200_000])
-        print(escaped({"op": args.op, "status": "failed", "kind": kind, "exit": result.returncode}))
-        return 1
+        return failure(args.op, kind, None, result.returncode)
     try:
         data = json.loads(raw_out, object_pairs_hook=unique_object, parse_constant=reject_constant)
         rows = project(args.op, data)
     except Withheld:
-        print(escaped({"op": args.op, "status": "failed", "kind": "output-withheld", "exit": 0}))
-        return 1
+        return failure(args.op, "output-withheld", None, 0)
     except (ValueError, RecursionError):
-        print(escaped({"op": args.op, "status": "failed", "kind": "unsupported-output", "exit": 0}))
-        return 1
+        return failure(args.op, "unsupported-output", None, 0)
     print(escaped({"op": args.op, "status": "ok", "package": args.package, "data": rows}))
     return 0
 
