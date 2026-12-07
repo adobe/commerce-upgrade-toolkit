@@ -76,6 +76,7 @@ as `not attempted`, never fabricate results.
 |---|---|
 | Tool missing | Check relevant installed modes, then offer approved Step 3 install/human setup, explicit incomplete report, or stop. |
 | `execution-failed` | Surface non-secret probe/scan/capture exit/error; review PHP, mapping, permissions and configuration. Re-run only approved commands after repair; no stale report or automatic reinstall. |
+| Capture validation fails (empty or changed host file) | Diagnose once: compare the capture file's size/inode on the host and in the container, and `mutagen sync list`. Empty on the host but present in the container, or no Mutagen session, means the directory is not shared (only `var/` usually is): do not retry the same capture. Offer one approval for the isolated runner on an existing image (Step 3b, `--from-container <php container>`) and retry through `capture_uct.py` around it. The failed private capture stays for human review. |
 | `normalization-unsupported` | Successful capture but rejected schema/adapter: raw bytes remain audit-only. Request human-sanitized reviewed fixtures and a separately reviewed supported adapter; reinstall is not the remedy. |
 | Other normalization/quarantine blockers | Preserve accepted evidence and fixed rejection reasons/counts; unknown records remain human-review blockers, never passes. |
 
@@ -120,6 +121,17 @@ human repair, no retry. Only live verification permits approved mode/path state 
 
 ## Step 3b: External PHP 8.4 runner
 
+Use this runner when the project container's PHP is below UCT's requirement (3.x: 8.4) **or** when
+a container-run file capture cannot reach the host: the capture file is empty on the host although
+the container wrote it, because the project directory in the container is a Docker volume that only
+shares `var/` with the host. The runner mounts the host project read-only at its own host path, so
+it needs the project source on the host and UCT under `var/commerce-upgrade/uct-standalone`.
+
+Prefer an image that already exists: `--from-container <php container>` runs UCT in that container's
+own image (read-only `docker inspect`; the image must provide PHP 8.4+ and Node, which UCT's
+JavaScript checks need). Build a dedicated image only when no local image qualifies. The runner
+refuses an image that is not present locally, so `docker run` never pulls one.
+
 Ignore-current-version flag cannot bypass UCT PHP requirement. Human builds outside assessment:
 ```bash
 printf 'FROM node:22-slim AS node\nFROM php:8.4-cli\nCOPY --from=node /usr/local/bin/node /usr/local/bin/node\n' \
@@ -128,7 +140,7 @@ printf 'FROM node:22-slim AS node\nFROM php:8.4-cli\nCOPY --from=node /usr/local
 Human resolves absent bind mount/copy to project destination before runner use.
 
 Only runner helper entry point: defaults commerce-upgrade-uct-runner:php8.4, var/commerce-upgrade/uct-standalone,
-6g memory/3600s timeout. --image/--uct-path need user-confirmed review; missing defaults
+6g memory/3600s timeout. --image/--from-container/--uct-path need user-confirmed review; missing defaults
 trigger Step 3, not home searches. Set --context-dir .github/context (default .github/context).
 --memory/--timeout-seconds changes need resource approval.
 

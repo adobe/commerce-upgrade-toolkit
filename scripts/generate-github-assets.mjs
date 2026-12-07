@@ -33,7 +33,7 @@ const githubDir = path.join(root, '.github')
 // report assets, so all become Skills rather than Prompts — there is no simple one-shot command
 // in this toolkit that maps cleanly to a Copilot .prompt.md file.
 const SKILL_COMMANDS = new Set([
-  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-rollback'
+  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help'
 ])
 
 // context/*.html templates that move under their owning skill's assets/ folder.
@@ -354,6 +354,9 @@ async function generateCopilotInstructions () {
   if (!await fs.pathExists(srcFile)) return
   let raw = await fs.readFile(srcFile, 'utf8')
   raw = portClaudePaths(raw)
+  // The Superpowers plugin (and its `claude plugins install` command) exists only for Claude Code,
+  // so Copilot users must not be told to install it.
+  raw = raw.replace(/\n---\n\n## Superpowers Skills\b[\s\S]*?(?=\n---\n\n## )/, '')
   raw = raw.replace(
     /Adobe Commerce Upgrade Toolkit — Claude Code Instructions/,
     'Adobe Commerce Upgrade Toolkit — GitHub Copilot Instructions'

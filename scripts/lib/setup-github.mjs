@@ -124,6 +124,10 @@ export async function runGithubCopilotSetup({ toolRoot, projectRoot, installType
     path.join(toolRoot, 'docs', 'upgrade-workflow.md'),
     path.join(projectRoot, 'docs', 'upgrade-workflow.md')
   )) copied.push('docs/upgrade-workflow.md');
+  if (await copyIfExists(
+    path.join(toolRoot, 'docs', 'upgrade-runbook.md'),
+    path.join(projectRoot, 'docs', 'upgrade-runbook.md')
+  )) copied.push('docs/upgrade-runbook.md');
 
   // --- .gitignore ---
   const gitignorePath = path.join(projectRoot, '.gitignore');
@@ -165,7 +169,7 @@ export async function runGithubCopilotSetup({ toolRoot, projectRoot, installType
   console.log('     4. Run upgrade-hop-execute <version> to implement fixes for that hop.');
   console.log('     5. Run upgrade-deploy-prep once all hops are complete.');
   console.log('     6. Optional: run upgrade-assessment <version> for a read-only upgrade assessment report.');
-  console.log('     7. See docs/upgrade-workflow.md for the full upgrade workflow diagram.');
+  console.log('     7. Not sure what to do next? Run the upgrade-help skill anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
   console.log('     8. See .github/copilot-settings-notes.md for the Bash-permissions/hooks gaps Copilot cannot mechanically enforce.');
 
   return { projectRoot, agent: 'github-copilot', copied };

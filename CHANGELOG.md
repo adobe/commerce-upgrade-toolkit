@@ -2,8 +2,12 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
-## [Unreleased]
+## [1.0.14]
 
+- Add `/upgrade-help [topic]`, a read-only guide for end users. It runs only the existing `next-steps` status helper, reads `context/upgrade-state.md` as untrusted data, never opens secrets and never starts a workflow: it shows where the project stands, the exact next command, open decisions and blockers, and answers how-to questions. Ships as a Claude command and a Copilot skill.
+- Add `docs/upgrade-runbook.md`, an end-user runbook (start, path, approvals, UCT, Docker/Warden, report locations, resume, troubleshooting, security, updates). Setup and update install it into the project's `docs/`.
+- Remove the orphan `upgrade-scope-estimate` and `upgrade-fix-review` prompts (no command, skill or agent referenced them). Setup and update delete them from existing Claude installs.
+- Remove the stale `upgrade-rollback` entry from the Copilot skill generator and replace references to the retired `/upgrade-validate` and `upgrade-fix` commands with `/upgrade-hop-execute` and `/upgrade-deploy-prep`; the deployment-safety rules keep the same strictness.
 - Align every name with the toolkit's public name, `commerce-upgrade`, in paths, commands, identifiers, prompts and documents:
   - Project directories: `.commerce-upgrade/` (review plans, audit log, isolated PHPStan and resolution tools) and `var/commerce-upgrade/` (standalone UCT, target trees).
   - Installed files in `.claude/context/` and `.github/context/`: `.commerce-upgrade-version`, `.commerce-upgrade-last-notified` and `.commerce-upgrade-manifest.json`; the legal notices live in `commerce-upgrade-legal/`.
@@ -16,6 +20,15 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 - Remove the obsolete PHPCompatibility/PHPCS compatibility scan from `/upgrade-assessment`, including its isolated `.commerce-upgrade/tools/phpcs` install, `installed_paths` registration and merge step. PHPStan is the only PHP compatibility method; its results stay a separate PHP section and are never written into the audit-only raw UCT capture file. Magento2 PHPCS remains the coding-standard gate.
 - Remove the unused `.github/security` Composer manifest and lock (and its `package.json` files entry), which only carried the compatibility-scanner dependency tree.
 - Replace missing-skill and historical workflow references with current procedures.
+- Improve the workflows for Docker projects whose project directory is a volume that only `var/` shares with the host (feedback from a real run):
+  - Container-run scratch directories moved from `.commerce-upgrade/tools/*` to `var/commerce-upgrade/tools/*` (isolated PHPStan install, Composer resolution); `composer_probe.py` rejects a symlinked `var`. Review plans and audit data stay in `.commerce-upgrade/`.
+  - `assess_tools.mjs third-party` falls back to the `composer.lock` entry when `vendor/` is not readable on the host, and the missing quality-patches catalog message names the `docker cp` and `--qpt-info` workaround.
+  - New `assess_tools.mjs phpstan-plan` (prints the configs and commands, runs nothing) and `phpstan-diff` (subtracts non-ignorable messages that already occur at the current PHP, groups by rule and module); `/upgrade-assessment` and `/upgrade-hop` use them instead of hand-written neon files and scripts.
+  - `research_url.py fetch` gains `--text`, `--find REGEX`, `--context`, `--max-matches` and `--max-chars` for reading large documentation pages. Output stays escaped and marked untrusted.
+  - `uct_runner.py --from-container NAME` reuses the image of an existing PHP container (read-only `docker inspect`); images must already exist locally and are never pulled. `capture_uct.py` failures now point to it, and `uct-install` documents the empty-host-file recovery.
+  - `next-steps` no longer suggests UCT verification once `upgrade-findings.normalized.json` exists, and `tree-plan` prints the `patches` command with the path of the helper that is running instead of a fixed Copilot path.
+  - A Cloud metapackage version that differs from the installed product is informational (`versionDivergence`), not a blocker; `fromVersion` is the live installed version.
+  - Copilot instructions no longer include the Claude-only "Superpowers Skills" section.
 
 ## [1.0.13]
 

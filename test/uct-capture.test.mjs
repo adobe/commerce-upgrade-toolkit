@@ -230,6 +230,8 @@ if (process.argv[3] === 'list') {
     const rejected = run(false);
     assert.equal(rejected.status, 1);
     assert.match(rejected.stderr, /--mutagen-flush/);
+    assert.match(rejected.stderr, /not\s+shared with the host/, 'the Docker-volume case is named, not just Mutagen');
+    assert.match(rejected.stderr, /--from-container <your PHP container>/);
     assert.equal(existsSync(raw), false);
     for (const name of readdirSync(join(dir, prefix, 'context'))) rmSync(join(dir, prefix, 'context', name), { recursive: true, force: true });
     const adopted = run(true);

@@ -54,6 +54,9 @@ blocking results, not only environment/patch checks.
 Apply `environment-detection` Step 4 (current-session verified evidence may be reused):
 cloudRuntimeDetected/name/type, envDetectionStatus and envMismatches must identify the
 actual environment, not just Cloud packaging. Unknown/incomplete/mismatch is BLOCKING.
+A recorded `versionDivergence` (Cloud metapackage pin vs installed product) is not an identity
+mismatch: list it as an ADVISORY item, "reconcile the pin in `composer.lock` before deploying", and
+include it in the runbook.
 Apply `ece-tools-config` **Patch Verification** against current installed tree.
 Missing/partially-applied-or-conflicted patches are BLOCKING; successful build/Composer
 exit alone is not proof. Stop before Step 3 while any blocker remains.

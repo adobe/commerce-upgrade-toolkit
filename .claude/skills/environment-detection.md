@@ -85,6 +85,13 @@ enterprise licensing; unresolved edition stays unknown.
 Cloud retains separate `metapackageVersion`, `magentoVersion`/`editionVersion`, and divergence.
 Live versions override tags/path guesses; preserve discrepancies, no silent merging.
 
+**A Cloud metapackage pin that differs from the installed product is not an environment
+mismatch.** The `composer.lock` metapackage version and the installed product/CLI version can
+legitimately differ (for example 2.4.8-p2 vs 2.4.8-p5). Record it as
+`versionDivergence: metapackage {X} vs installed {Y}` (informational), take the installed version
+from the live `bin/magento --version`, and list reconciling the pin as a follow-up for the
+human. It never goes in `envMismatches` and never makes `status` incomplete or blocks planning.
+
 ## Step 4 — Cloud runtime and template (live, not just composer.json)
 
 Cloud package is not hosting evidence. Approved named identity vars only, no broad env dump:
@@ -109,7 +116,7 @@ https://experienceleague.adobe.com/en/docs/commerce-cloud-service/user-guide/con
 ## Fallback and validity rule
 
 Unverified = unknown, not default/cache. Required unknowns/mismatches → incomplete, block
-readiness pending human resolution. Optional service/Cloud detail may be omitted by narrower
+readiness pending human resolution (`versionDivergence` is informational and excluded). Optional service/Cloud detail may be omitted by narrower
 callers, never required identity. Legitimate local Cloud absence is n/a, not creation instruction.
 
 ## Output schema
@@ -124,6 +131,7 @@ magentoVersion: resolved installed | unknown
 editionVersion: resolved edition version | unknown
 editionType: community | enterprise | cloud | unknown
 metapackageVersion: resolved Cloud version | unknown | n/a
+versionDivergence: none | "metapackage {X} vs installed {Y}" (informational, never blocks)
 mysqlVersion: verified server version | unknown
 searchEngine: opensearch | elasticsearch | unknown, with verified version
 rabbitMQVersion: detected | unknown

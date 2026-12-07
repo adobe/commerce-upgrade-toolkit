@@ -3,7 +3,7 @@ name: commerce-security-reviewer
 model: opus
 description: Invoke before any PR that touches authentication, payment,
   customer data, API endpoints, admin controllers, or SSO/identity-provider
-  integration. Also invoked automatically by upgrade-fix when a finding is PCI/auth-flagged.
+  integration. Also invoked automatically during hop remediation when a finding is PCI/auth-flagged.
   Returns CRITICAL (blocking) or ADVISORY findings only — no noise.
 tools: Read, Grep, Glob, WebSearch, WebFetch
 ---

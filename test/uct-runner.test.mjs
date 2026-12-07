@@ -102,6 +102,64 @@ test('runner rejects unsafe images, paths and UCT arguments before launching doc
   }
 }));
 
+function imageFixture(run) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'uct-runner-image-')));
+  try {
+    const project = join(dir, 'project'), bin = join(dir, 'bin');
+    mkdirSync(join(project, 'var/commerce-upgrade/uct-standalone/bin'), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(project, 'var/commerce-upgrade/uct-standalone/bin/uct'), '');
+    // Distinguishes the read-only queries (`inspect`, `image inspect`) from `run`, and logs every call.
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh
+printf '%s\\n' "$*" >> "${dir}/calls.log"
+if [ "$1" = run ]; then printf '%s\\n' "$@" > "${dir}/run.txt"; exit 0; fi
+if [ "$1" = inspect ]; then [ -f "${dir}/no-container" ] && exit 1; printf 'markshust/magento-php:8.4-fpm-3\\n'; exit 0; fi
+if [ "$1" = image ]; then [ -f "${dir}/no-image" ] && exit 1; printf 'sha256:abc\\n'; exit 0; fi
+exit 0
+`);
+    chmodSync(join(bin, 'docker'), 0o755);
+    const call = (args) => {
+      const result = spawnSync('python3', ['-B', join(root, '.claude/scripts/uct_runner.py'), '--project-root', project, ...args],
+        { cwd: project, encoding: 'utf8', timeout: 20000, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+      const read = (name) => { try { return readFileSync(join(dir, name), 'utf8').trim().split('\n'); } catch { return []; } };
+      return { result, run: read('run.txt'), calls: read('calls.log') };
+    };
+    run({ dir, call });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('--from-container runs UCT in the image of an existing container', () => imageFixture(({ call }) => {
+  const { result, run, calls } = call(['--from-container', 'nsw-phpfpm-1', '--', '--version']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(calls.slice(0, 2), ['inspect --format {{.Config.Image}} nsw-phpfpm-1', 'image inspect --format {{.Id}} markshust/magento-php:8.4-fpm-3']);
+  assert.ok(run.includes('markshust/magento-php:8.4-fpm-3'));
+  assert.ok(run.includes('--network') && run.includes('none'), 'the hardened argv is unchanged');
+}));
+
+test('a missing image is refused with guidance and docker run is never launched', () => imageFixture(({ dir, call }) => {
+  writeFileSync(join(dir, 'no-image'), '');
+  for (const args of [['--', '--version'], ['--image', 'registry.example/other:1', '--', '--version']]) {
+    const { result, run } = call(args);
+    assert.equal(result.status, 1, args.join(' '));
+    assert.match(result.stderr, /not available locally.*--from-container/s);
+    assert.deepEqual(run, [], 'no implicit pull of an arbitrary image');
+  }
+}));
+
+test('--from-container rejects unknown containers, unsafe names and a combination with --image', () => imageFixture(({ dir, call }) => {
+  writeFileSync(join(dir, 'no-container'), '');
+  const unknown = call(['--from-container', 'missing', '--', '--version']);
+  assert.equal(unknown.result.status, 1);
+  assert.match(unknown.result.stderr, /container 'missing' was not found/);
+  rmSync(join(dir, 'no-container'));
+  const unsafe = call(['--from-container', 'a;rm -rf /', '--', '--version']);
+  assert.match(unsafe.result.stderr, /container name is not permitted/);
+  assert.ok(!unsafe.calls.some((c) => c.includes('rm -rf')), 'an unsafe name never reaches docker');
+  const both = call(['--from-container', 'nsw-phpfpm-1', '--image', 'x/y:1', '--', '--version']);
+  assert.match(both.result.stderr, /either --image or --from-container/);
+  assert.deepEqual(both.run, []);
+}));
+
 test('runner is mirrored exactly for both agent flavours', () => {
   assert.equal(readFileSync(join(root, '.claude/scripts/uct_runner.py'), 'utf8'),
     readFileSync(join(root, '.github/scripts/uct_runner.py'), 'utf8'));

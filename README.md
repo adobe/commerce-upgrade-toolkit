@@ -164,6 +164,7 @@ for different tasks, not a script to paste as a mandatory sequence.
 | `/upgrade-hop <version>` | Analyze compatibility and blockers for the next approved hop. |
 | `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
 | `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
+| `/upgrade-help [topic]` | Read-only guide: shows where your upgrade stands, the exact next command, and answers how-to questions from the [runbook](docs/upgrade-runbook.md). |
 
 Complete and validate each approved hop separately. The current agent session runs approved
 scans and normalization; the documentation agent composes reports. See the
@@ -196,7 +197,7 @@ blockers; a roadmap or incomplete report never authorizes remediation.
 
 PHP compatibility uses PHPStan configured for the target PHP version, independently of
 UCT's Commerce findings. Missing PHPStan may be installed only in the explicitly approved
-isolated `.commerce-upgrade/tools/phpstan/` directory; project Composer files are unchanged.
+isolated `var/commerce-upgrade/tools/phpstan/` directory; project Composer files are unchanged.
 Magento2 PHPCS remains a remediation coding-standard/security gate, not the PHP
 compatibility scanner.
 
@@ -213,6 +214,7 @@ before using the toolkit or resuming a preserved installation.
 
 ## Documentation and support
 
+- [Upgrade runbook (step-by-step guide for end users)](docs/upgrade-runbook.md)
 - [Detailed setup, updates and troubleshooting](docs/setup-guide.md)
 - [Upgrade workflows and reports](docs/upgrade-workflow.md)
 - [Commerce upgrade guide](https://experienceleague.adobe.com/en/docs/commerce-operations/upgrade-guide/overview)
