@@ -301,7 +301,8 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
         const retired = base === '.claude'
           ? ['commands/upgrade-assess.md', 'skills/upgrade-assessment.md',
             'skills/upgrade-assessment-pdf.md',
-            'skills/upgrade-hop-client-pdf.md', 'scripts/html-to-pdf.mjs']
+            'skills/upgrade-hop-client-pdf.md', 'scripts/html-to-pdf.mjs',
+            'prompts/upgrade-scope-estimate.md', 'prompts/upgrade-fix-review.md']
           : ['skills/upgrade-assess/SKILL.md', 'skills/upgrade-assess/assets/old.html',
             'skills/upgrade-assessment-pdf/SKILL.md', 'skills/upgrade-hop-client-pdf/SKILL.md',
             'scripts/html-to-pdf.mjs', 'prompts/upgrade-assess.prompt.md'];

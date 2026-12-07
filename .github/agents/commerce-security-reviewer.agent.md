@@ -1,6 +1,6 @@
 ---
 name: commerce-security-reviewer
-description: "Invoke before any PR that touches authentication, payment, customer data, API endpoints, admin controllers, or SSO/identity-provider integration. Also invoked automatically by upgrade-fix when a finding is PCI/auth-flagged. Returns CRITICAL (blocking) or ADVISORY findings only — no noise."
+description: "Invoke before any PR that touches authentication, payment, customer data, API endpoints, admin controllers, or SSO/identity-provider integration. Also invoked automatically during hop remediation when a finding is PCI/auth-flagged. Returns CRITICAL (blocking) or ADVISORY findings only — no noise."
 tools: read, search, web
 model: claude-opus-5
 ---

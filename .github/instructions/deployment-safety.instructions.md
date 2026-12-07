@@ -94,6 +94,6 @@ Check @.github/context/integrations.md for which of these actually apply to this
 
 ## Upgrade-specific safety
 During upgrade workflow:
-- One finding fixed per commit (upgrade-fix enforces this)
+- One finding fixed per commit (`/upgrade-hop-execute` enforces this)
 - DI compile after every fix (catches cascade failures early)
-- No production deploy until /upgrade-validate passes completely
+- No production deploy until `/upgrade-hop-execute` validation and the `/upgrade-deploy-prep` readiness verdict pass completely

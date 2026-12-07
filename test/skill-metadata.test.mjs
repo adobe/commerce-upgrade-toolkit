@@ -100,8 +100,50 @@ test('workflows use the helpers added for container-volume setups instead of ad-
   }
 })
 
+test('upgrade-help is read-only, runs only the next-steps helper and matches the runbook', () => {
+  const runbook = read('docs/upgrade-runbook.md');
+  for (const path of ['.claude/commands/upgrade-help.md', '.github/skills/upgrade-help/SKILL.md']) {
+    const text = read(path);
+    assert.match(text, /This command only reads and explains/, path);
+    assert.match(text, /Its checklist informs and is \*\*not\*\* approval/, path);
+    assert.match(text, /Never open\s+`app\/etc\/env\.php`, `auth\.json`, `\.env`/, path);
+    const helpers = [...text.matchAll(/assess_tools\.mjs\s+(\S+)/g)].map((m) => m[1]);
+    assert.deepEqual([...new Set(helpers)], ['next-steps'], `${path} may only run the read-only status helper`);
+    assert.doesNotMatch(text, /capture_uct|uct_runner|composer_probe|research_url|review_change_plan|security_gate/, path);
+    assert.match(text, /Read @\.(claude\/guardrails|github\/instructions)\/untrusted-data/, path);
+  }
+  const topics = read('.claude/commands/upgrade-help.md').match(/Topics: ([^.]+)\./)?.[1]
+    .split(',').map((t) => t.replace(/[`\s]|^and/g, '').replace(/^and/, ''));
+  assert.ok(topics?.length >= 8, 'topics are listed');
+  for (const topic of topics) assert.match(runbook, new RegExp(`^## ${topic}: `, 'm'), `runbook section ${topic}`);
+  for (const command of ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute', '/upgrade-deploy-prep', '/upgrade-assessment']) {
+    assert.ok(runbook.includes(command), `runbook mentions ${command}`);
+  }
+  // Only these docs are installed into a project, so the runbook may not link to any other relative file.
+  for (const [, target] of runbook.matchAll(/\]\((?!https?:)([^)#]+)/g)) {
+    assert.ok(['upgrade-workflow.md', 'security-migration.md'].includes(target), `unshipped relative link ${target}`);
+  }
+});
+
+test('every command registered for Copilot skill generation exists', () => {
+  const registry = read('scripts/generate-github-assets.mjs').match(/SKILL_COMMANDS = new Set\(\[([^\]]+)\]/)?.[1];
+  const names = [...registry.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
+  assert.ok(names.length >= 5);
+  for (const name of names) {
+    assert.ok(readdirSync(join(root, '.claude/commands')).includes(`${name}.md`), `${name} has no command file`);
+  }
+});
+
+test('retired command names are not referenced as live commands', () => {
+  for (const file of ['.claude/guardrails/deployment-safety.md', '.claude/agents/commerce-qa-engineer.md',
+    '.claude/agents/commerce-devops-engineer.md', '.claude/agents/commerce-security-reviewer.md']) {
+    assert.doesNotMatch(read(file), /upgrade-validate|upgrade-fix\b/, file);
+  }
+  assert.equal(readdirSync(join(root, '.claude')).includes('prompts'), false, 'orphan prompts stay removed');
+});
+
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
-  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment']) {
+  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help']) {
     for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
       const text = read(path);
       assert.match(text, /current Copilot\/Claude session as `orchestrator`/, path);
