@@ -416,6 +416,20 @@ controllers, plugins, cron, GraphQL schema, DB schema; flagged as derived), decl
 otherwise `Client to confirm (no other module depends on it)`; the business decision itself
 always stays with the client. Never print `Not assessed` in Purpose or Required.
 
+**Module Purpose (AI-generated summary).** The helper's purpose is only structural evidence, not
+the final text. For every module write a 1-3 sentence summary of what the module does and the
+business capabilities it enables, from `composer.json` description, README/docs, `etc/` config
+(module.xml, di.xml, events, webapi, graphql schema, cron, db_schema, system/ACL) and a read-only
+reading of the main source (controllers, plugins, observers, models, services) through
+`read_source.py`. Lead with the module name and what it implements, then the concrete
+behaviours (e.g. "Acme_Checkout implements a custom quick-delivery checkout flow on top of standard
+Magento checkout. It adds age-restricted product checks via an external ID-verification service,
+captures delivery geolocation and generates human-readable order numbers for external POS
+systems."). Describe business capability, not file lists or counts ("Has 3 controllers" is
+rejected). State only what the evidence supports and mark inferred wording as "(inferred)". If
+the source cannot be read, say so and keep the structural purpose labelled as derived; never invent
+behaviour. Write the summary into the row's `purpose` before the data file is written.
+
 One row per module in `app/code` (read via `read_source.py` evidence):
 module, domain, status (enabled/disabled from `module:status` or `config.php`), required by
 the business (client-confirmed; default `not confirmed`), target-version compatible
@@ -456,8 +470,11 @@ and prints a `docker cp` template for `patches-info.json` (fill in the PHP conta
 read-only copies and pass the copied file with `--qpt-info`.
 
 **Purpose.** Every row needs a meaningful purpose for the reader: the issue fixed, the
-functionality affected and the intended behaviour change. Prefer the QPT description. For local
-patches, write an AI summary from `purposeEvidence` and the diff (read-only); state only what the
+functionality affected and the intended behaviour change, written as a 1-3 sentence summary of the
+business capability or defect it addresses (not a list of touched files or line counts). Prefer the
+QPT description. For local
+patches, write an AI summary from `purposeEvidence`, the README reason, the patch header and the
+actual diff hunks (read-only); state only what the
 evidence supports and mark inferred wording as inferred. Replace every helper placeholder ending
 "AI summary required" with that summary before writing the data file; `validate` rejects it and generic "Changes N
 file(s) in ..." purposes.
@@ -648,7 +665,7 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    PHPStan), and the decision legend. Never present a resolved version as compatible unless its
    UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
-   Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend.
+   Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend. Purpose is the AI-generated business-capability summary from 3.6, never a component list.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Effort | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
    per recommendation and validation outcome, the validation environment and limitations, and
