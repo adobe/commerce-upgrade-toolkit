@@ -43,7 +43,7 @@ export const PATCH_RECOMMENDATIONS = ['RETAIN', 'REMOVE', 'REPLACE', 'ADAPT', 'M
 export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
 const ACTION_TO_RECOMMENDATION = { KEEP: 'RETAIN', KEEP_AND_REBASE: 'ADAPT', REWORK: 'ADAPT', DROP: 'REMOVE',
   REPLACE_WITH_VENDOR_RELEASE: 'REPLACE', REPLACE_WITH_NEWER_PATCH: 'REPLACE', UPGRADE_PACKAGE: 'RETAIN', REVIEW: 'MANUAL_REVIEW' }
-const GENERIC_PURPOSE = /^Changes \d+ file\(s\) in\b/i
+const GENERIC_PURPOSE = /^Changes \d+ file\(s\) in\b|AI summary required/i
 const MODULE_DECISIONS = ['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR', 'REPLACE', 'REMOVE', 'BLOCKED', 'REVIEW']
 const SCAN_MODES = ['ignore-current-flag', 'baseline-target-diff']
 const SECTIONS = ['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
@@ -1070,7 +1070,7 @@ export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
     note: 'Dependency installation is never automatic. Run these only after separate exact-action approval (uses Composer keys implicitly, never read). Remove the directory afterwards.',
     commands: [
       ['composer', 'create-project', '--repository-url=https://repo.magento.com/', pkg, dir, target, '--no-install', '--no-interaction', '--no-plugins', '--no-scripts'],
-      ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--no-interaction', '--no-plugins', '--no-scripts']
+      ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--ignore-platform-reqs', '--no-interaction', '--no-plugins', '--no-scripts']
     ],
     thenRun: ['node', script, 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
   }

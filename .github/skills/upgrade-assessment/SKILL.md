@@ -457,14 +457,15 @@ read-only copies and pass the copied file with `--qpt-info`.
 **Purpose.** Every row needs a meaningful purpose for the reader: the issue fixed, the
 functionality affected and the intended behaviour change. Prefer the QPT description. For local
 patches, write an AI summary from `purposeEvidence` and the diff (read-only); state only what the
-evidence supports and mark inferred wording as inferred. `validate` rejects generic "Changes N
+evidence supports and mark inferred wording as inferred. Replace every helper placeholder ending
+"AI summary required" with that summary before writing the data file; `validate` rejects it and generic "Changes N
 file(s) in ..." purposes.
 
 **Dry-run validation.** `--tree` dry-runs every local patch with `git apply --check` (read-only;
 never writes to the tree; part of the approved scope) against, in order of preference: (1) an
 isolated, upgraded copy of the project (`upgraded-project`), (2) a vanilla install of the target
 (`vanilla`). With no tree, build the throwaway vanilla tree under `var/commerce-upgrade/` via
-`assess_tools.mjs tree-plan` as in Step 2.6 (dependency installation is never automatic; its
+`assess_tools.mjs tree-plan` as in Step 2.6 (its install ignores platform requirements, so it works on a container whose PHP is older than the target; only patch sources are needed, nothing is executed; dependency installation is never automatic; its
 exact-action approval is collected once, inside the single Step 0 approval, with no second prompt),
 then run `patches` with the returned `thenRun` arguments and remove the tree afterwards. A declined
 or failed build leaves `UNABLE_TO_VALIDATE`. Outcomes per patch:
@@ -615,8 +616,10 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
 
 1. **Code Compatibility Assessment** — 1.1 PHP target version compatibility
    (`# | Severity | Module | File:Line | Effort | Issue`); 1.2 Adobe Commerce target version
-   compatibility, UCT critical-only differential (`# | Severity | Module | Domain |
-   File:Line | Effort | Issue`) with a short legend of critical codes.
+   compatibility, UCT critical-only differential (`# | Severity | UCT Code | Module | Domain |
+   File:Line | Effort | Issue`) with a short legend of critical codes. Precede it with a boundary
+   note (version pair, scan mode, critical-only scope) and a domain summary table
+   (`Domain | Findings | Highest severity`), counted from the same rows.
 2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
    profile) — `Service | Current Version | Upgrade Version | Comments`, a brief per-service
    list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
