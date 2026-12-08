@@ -67,6 +67,7 @@ Run `/upgrade-help` first. To continue a hop, run `/upgrade-hop-execute <version
 | Findings quarantined or schema rejected | Blockers. Keep the capture as evidence; do not delete or edit it. See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 | PHP or UCT "NOT ASSESSED" | Read the reason and the human-run follow-up; the report does not authorize fixes. |
 | `scanner-unavailable`, or a review rejected with `php-tokenizer-unavailable` | The tool was not found on the `PATH` of the shell running the helpers (Homebrew tools often live only in `/opt/homebrew/bin`). The output lists the `PATH` searched and any copy found in a standard location. Add that directory to `PATH`, then re-run; nothing is run from the other location for you. The same applies to `node` and `php`. |
+| Security gate shows `[baseline: pre-existing, not blocking]` | The finding already existed, on identical lines, before your change. It stays visible but does not block an unrelated edit; fix it in its own reviewed change. Critical findings and new or edited code always block. |
 | `review-missing` from the security gate | Run `review_change_plan.py review` on the exact plan first. Any change to the plan or the write policy needs a new review. |
 | Setup or update problems | See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 

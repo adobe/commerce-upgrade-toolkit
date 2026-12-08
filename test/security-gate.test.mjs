@@ -614,3 +614,74 @@ test('a missing scanner explains the searched PATH and reports an install found 
   const onPath = run(['ghost-semgrep'], { HOME: home, PATH: `${join(home, '.local/bin')}:/usr/bin` });
   assert.doesNotMatch(onPath.stdout, /HINT: found/, 'an install already on PATH is not reported as elsewhere');
 }));
+
+// Content-sensitive stand-in: flags every line containing DANGEROUS (HIGH) or VERYBAD (CRITICAL).
+const LINE_SCANNER = `
+import json, os, sys
+seen = sorted(os.path.relpath(os.path.join(d, f), ".") for d, _, fs in os.walk(".") for f in fs if f != ".semgrepignore")
+results = []
+for name in seen:
+    for number, line in enumerate(open(name, encoding="utf-8").read().splitlines(), 1):
+        for word, sev in (("DANGEROUS", "HIGH"), ("VERYBAD", "CRITICAL")):
+            if word in line:
+                results.append({"check_id": "x.commerce-upgrade.sim-" + word.lower(), "path": name,
+                                "start": {"line": number}, "end": {"line": number},
+                                "extra": {"severity": "ERROR", "message": "simulated",
+                                          "metadata": {"commerce_upgrade_severity": sev, "remediation": "fix it"}}})
+print(json.dumps({"results": results, "errors": [], "paths": {"scanned": seen, "skipped": []}}))
+`;
+
+function lineScanner(dir) {
+  const script = join(dir, 'line_scanner.py');
+  writeFileSync(script, LINE_SCANNER);
+  return JSON.stringify(['python3', script]);
+}
+
+test('findings that already existed unchanged in the before-state do not block an unrelated edit', () => fixture((dir) => {
+  const before = '<?php\n$a = DANGEROUS(1);\n$b = 1;\n$c = DANGEROUS(2);\n';
+  const run = (changes, action = 'gate', extra = {}) => {
+    const plan = makePlan(dir, { chunk: 3, ...extra, changes });
+    return { plan, result: spawnSync('python3', ['-B', gateScript, action, plan.rel, '--project-root', dir,
+      '--scanner-cmd', lineScanner(dir)], { encoding: 'utf8' }) };
+  };
+
+  const unrelated = run([{ path: PLAIN, before, after: before.replace('$b = 1;', '$b = 2;') }], 'gate', { name: 'u', hop: 2 });
+  assert.equal(unrelated.result.status, OK, unrelated.result.stdout);
+  assert.match(unrelated.result.stdout, /\[baseline: pre-existing, not blocking\]/);
+  const record = JSON.parse(readFileSync(join(dir, `.commerce-upgrade/review/security-gate-hop2-chunk3-${unrelated.plan.sha.slice(0, 12)}.json`), 'utf8'));
+  assert.equal(record.baselined, 2);
+  assert.equal(record.counts.HIGH, 2, 'baseline findings stay visible in the counts');
+
+  const added = run([{ path: PLAIN, before, after: before + '$d = DANGEROUS(3);\n' }], 'gate', { name: 'n', hop: 3 });
+  assert.equal(added.result.status, BLOCKED, 'a new finding blocks');
+  assert.match(added.result.stdout, /BLOCKER: blocking-findings/);
+
+  const edited = run([{ path: PLAIN, before, after: before.replace('DANGEROUS(1)', 'DANGEROUS(1, 9)') }], 'gate', { name: 'e', hop: 4 });
+  assert.equal(edited.result.status, BLOCKED, 'an edited vulnerable line is new code');
+
+  const moved = run([{ path: PLAIN, before, after: '<?php\n$x = 0;\n' + before.slice(6) }], 'gate', { name: 'm', hop: 5 });
+  assert.equal(moved.result.status, OK, 'unchanged lines that only moved are still pre-existing');
+
+  const duplicated = run([{ path: PLAIN, before: '<?php\n$a = DANGEROUS(1);\n', after: '<?php\n$a = DANGEROUS(1);\n$a = DANGEROUS(1);\n' }], 'gate', { name: 'd', hop: 6 });
+  assert.equal(duplicated.result.status, BLOCKED, 'each old finding excuses only one current finding');
+
+  const created = run([{ path: PLAIN, before: null, after: before }], 'gate', { name: 'c', hop: 7 });
+  assert.equal(created.result.status, BLOCKED, 'a new file has no baseline');
+
+  const critical = '<?php\n$a = VERYBAD(1);\n$b = 1;\n';
+  const crit = run([{ path: PLAIN, before: critical, after: critical.replace('$b = 1;', '$b = 2;') }], 'gate', { name: 'k', hop: 8 });
+  assert.equal(crit.result.status, BLOCKED, 'CRITICAL findings are never baselined');
+}));
+
+test('the post-upgrade scan honours the original before-state across chunks', () => fixture((dir) => {
+  const original = '<?php\n$a = DANGEROUS(1);\n$b = 1;\n';
+  const next = original.replace('$b = 1;', '$b = 2;');
+  const plan = makePlan(dir, { chunk: 3, changes: [{ path: PLAIN, before: original, after: next }] });
+  const scan = lineScanner(dir);
+  const accepted = spawnSync('python3', ['-B', gateScript, 'gate', plan.rel, '--project-root', dir, '--scanner-cmd', scan], { encoding: 'utf8' });
+  assert.equal(accepted.status, OK, accepted.stdout);
+  put(dir, PLAIN, next);
+  const final = spawnSync('python3', ['-B', gateScript, 'final', '--plans', plan.rel, '--project-root', dir, '--scanner-cmd', scan], { encoding: 'utf8' });
+  assert.equal(final.status, OK, final.stdout);
+  assert.match(final.stdout, /baseline/);
+}));

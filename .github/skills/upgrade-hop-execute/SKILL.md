@@ -112,7 +112,10 @@ python3 .github/scripts/security_gate.py verify <plan> --applied --project-root 
 The `approve` step is human-operated through its live TTY challenge, never agent-fed.
 `gate` blocks with `review-missing` unless `review_change_plan.py review` completed for this exact
 plan under the current write policy (re-run the review after any plan or policy change).
-Missing scanners, scanner failures, High/Critical findings or pending approval block.
+Missing scanners, scanner failures, High/Critical findings or pending approval block. A High finding
+that fires on source lines identical to the file's reviewed before-state is shown as `[baseline]` and does
+not block (one old finding excuses one current finding); new or edited code, new files and every
+Critical finding still block.
 Scanner pass is not permission. Verify applied bytes before changed-code execution, plus
 changed-file/tokenizer/installed Security-sniff checks and hash-only audit.
 After all hops run approved `security_gate.py final --plans <all-hop-plans> --project-root .`;
