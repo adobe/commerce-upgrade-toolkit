@@ -893,7 +893,7 @@ test('checking a recorded fingerprint reports match, what changed, or that nothi
 test('a real git repository is identified by HEAD and tracked changes, and the CLI checks the recorded fingerprint', () => {
   const root = mkdtempSync(join(tmpdir(), 'fingerprint-git-'))
   try {
-    const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' })
+    const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8' })
     assert.equal(git('init', '-q').status, 0)
     mkdirSync(join(root, '.github/context'), { recursive: true })
     writeFileSync(join(root, '.github/context/.commerce-upgrade-version'), '1.0.15')
@@ -924,7 +924,10 @@ test('a real git repository is identified by HEAD and tracked changes, and the C
     assert.equal(dirty.status, 2)
     assert.equal(JSON.parse(dirty.stdout).reusable, false)
     assert.equal(spawnSync(process.execPath, [tool, 'fingerprint', root, '--target', 'x', '--uct-version', '3.0.1', '--target-php', '8.4'], { encoding: 'utf8' }).status, 1)
-  } finally { rmSync(root, { recursive: true, force: true }) }
+  } finally {
+    // A machine-level git wrapper may still be writing under .git when the test ends; a leftover temp directory is harmless.
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (error) { if (error.code !== 'ENOTEMPTY') throw error }
+  }
 })
 
 test('next-steps treats evidence as stale once the project changed after it was recorded', () => {
