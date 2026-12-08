@@ -22,6 +22,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
+//   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
@@ -1072,6 +1073,71 @@ export function installedCommerceVersion(projectDir, { cliVersion = null } = {})
     metapackageVersion: meta, versionDivergence: divergence, reasons }
 }
 
+// Which Composer method can carry the core upgrade? `require-commerce` is not Composer itself: it is
+// added by magento/composer-root-update-plugin, so what matters is whether the project has it. Chooses
+// deterministically from probed facts and returns exact argv for an approved run; it executes nothing.
+const RELEASE = /^(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?$/
+function releaseKey(v) {
+  const m = RELEASE.exec(v || '')
+  if (!m) throw new Error(`bad release version: ${v}`)
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 0 : Number(m[4])]
+}
+function releaseCmp(a, b) {
+  const x = releaseKey(a), y = releaseKey(b)
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
+  return 0
+}
+
+export function upgradeMethod({ from, target, edition, composer, requireCommerce, pluginUnavailable = false, metapackageCurrent = null, metapackageUpper = null }) {
+  if (!['cloud', 'enterprise', 'community'].includes(edition)) throw new Error('bad edition')
+  const composerMajor = Number(/^(\d+)\./.exec(composer || '')?.[1])
+  if (!Number.isInteger(composerMajor)) throw new Error('bad composer version')
+  if (releaseCmp(from, target) >= 0) throw new Error('target must be newer than the installed version')
+  const pkg = edition === 'cloud' ? 'magento/magento-cloud-metapackage'
+    : edition === 'enterprise' ? 'magento/product-enterprise-edition' : 'magento/product-community-edition'
+  const reasons = []
+  const base = { edition, package: pkg, from, target, composer, requireCommerce: !!requireCommerce }
+  const done = (method, risk, extra = {}) => ({ ...base, method, risk, reasons, requiresExactActionApproval: method !== 'blocked', ...extra })
+
+  // Adobe's upgrade guide: below 2.4.1 the project must first reach a Composer 2-compatible release (2.4.2).
+  if (releaseCmp(from, '2.4.1') < 0 && releaseCmp(target, '2.4.2') > 0) {
+    reasons.push('Installed version is older than 2.4.1. Adobe requires upgrading to 2.4.2 with Composer 1 before moving to Composer 2 for later releases.')
+    return done('intermediate-first', 'high', { suggestedIntermediate: '2.4.2', requiresExactActionApproval: false })
+  }
+  if (composerMajor < 2 && releaseCmp(target, '2.4.2') > 0) {
+    reasons.push('Composer 2 is required for targets after 2.4.2 (Adobe upgrade guide). Upgrade Composer first; a human-run step.')
+    return done('blocked', 'high', { requiresExactActionApproval: false })
+  }
+  const constraint = edition === 'cloud'
+    ? (metapackageCurrent && metapackageUpper ? `>=${metapackageCurrent} <${metapackageUpper}` : null)
+    : target
+  if (edition === 'cloud' && !constraint) reasons.push('Resolve the real published metapackage versions first (composer_probe.py --op versions); a plain release such as 2.4.9 may not exist as a metapackage version.')
+  const pin = constraint ?? '<resolve first>'
+  // Adobe's forms: on-premises `require-commerce <package> <version>`; Cloud `require-commerce "<package>":"<constraint>"`.
+  const requireArgs = edition === 'cloud' ? [`${pkg}:${pin}`] : [pkg, pin]
+  const preview = ['composer', 'update', '--with-all-dependencies', '--dry-run']
+  const apply = ['composer', 'update', '--with-all-dependencies', '--no-interaction']
+  if (requireCommerce) {
+    reasons.push('The project already provides composer require-commerce.')
+    return done('require-commerce', 'standard', { constraint, commands: [
+      ['composer', 'require-commerce', ...requireArgs, '--no-update'], preview, apply] })
+  }
+  if (composerMajor < 2 && !pluginUnavailable) {
+    pluginUnavailable = true
+    reasons.push('Composer 1 is in use and the plugin has not been verified to work with it, so it is not installed automatically.')
+  }
+  if (!pluginUnavailable) {
+    reasons.push('composer require-commerce is added by magento/composer-root-update-plugin, which this project does not provide yet. Install it (exact-action approval; it changes composer.json), then probe again.')
+    return done('install-plugin-first', 'standard', { constraint, commands: [
+      ['composer', 'require', 'magento/composer-root-update-plugin', '^2.0.3', '--no-update'],
+      ['composer', 'update', 'magento/composer-root-update-plugin', '--no-interaction']] })
+  }
+  reasons.push('The Composer update plugin cannot be used here, so the legacy path applies: it does not sync the root composer.json for you. Human-run, higher risk.')
+  return done('legacy-human', 'higher', { constraint, humanRun: true, commands: [
+    ['composer', 'require', `${pkg}:${pin}`, '--no-update'], preview, apply],
+    followUp: 'Sync the root composer.json with the project template for the target tag by hand (see the template-sync step).' })
+}
+
 // Pre-execution gates in the order they must pass. Each is recorded in upgrade-state.md as a flat
 // key (~ | passed | blocked); the overall status is always derived here, never trusted from the file.
 export const GATES = [
@@ -1387,6 +1453,15 @@ function main(argv) {
       const result = installedCommerceVersion(args[0], { cliVersion: cli })
       console.log(escaped(result))
       return result.status === 'resolved' ? 0 : 2
+    } else if (cmd === 'upgrade-method') {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const rc = opt('--require-commerce')
+      if (!['yes', 'no'].includes(rc)) throw new Error('--require-commerce yes|no required')
+      const result = upgradeMethod({ from: opt('--from'), target: opt('--target'), edition: opt('--edition'), composer: opt('--composer'),
+        requireCommerce: rc === 'yes', pluginUnavailable: args.includes('--plugin-unavailable'),
+        metapackageCurrent: opt('--metapackage-current') || null, metapackageUpper: opt('--metapackage-upper') || null })
+      console.log(escaped(result))
+      return ['blocked', 'intermediate-first'].includes(result.method) ? 2 : 0
     } else if (cmd === 'gates' && args.length >= 1) {
       const i = args.indexOf('--agent')
       const agent = i > 0 ? args[i + 1] : undefined
@@ -1425,7 +1500,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

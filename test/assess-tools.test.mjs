@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -545,6 +545,42 @@ test('a UCT report only counts as evidence when it is well formed, current and f
     assert.match(steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
     assert.equal(nextSteps(root).options.find((o) => o.id === 'scan').target, '2.4.9')
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the Composer upgrade method follows what the project can actually do', () => {
+  const base = { from: '2.4.7-p3', target: '2.4.8', edition: 'enterprise', composer: '2.7.1', requireCommerce: true }
+  const m = upgradeMethod(base)
+  assert.equal(m.method, 'require-commerce')
+  assert.deepEqual(m.commands[0], ['composer', 'require-commerce', 'magento/product-enterprise-edition', '2.4.8', '--no-update'])
+  assert.ok(m.commands[1].includes('--dry-run') && !m.commands[2].includes('--dry-run'), 'a dry-run preview precedes the real update')
+  assert.equal(m.requiresExactActionApproval, true)
+
+  const noPlugin = upgradeMethod({ ...base, requireCommerce: false })
+  assert.equal(noPlugin.method, 'install-plugin-first')
+  assert.match(noPlugin.reasons[0], /magento\/composer-root-update-plugin/)
+  assert.deepEqual(noPlugin.commands[0].slice(0, 3), ['composer', 'require', 'magento/composer-root-update-plugin'])
+
+  const legacy = upgradeMethod({ ...base, requireCommerce: false, pluginUnavailable: true })
+  assert.deepEqual([legacy.method, legacy.risk, legacy.humanRun], ['legacy-human', 'higher', true])
+  assert.match(legacy.followUp, /template/)
+
+  const cloud = upgradeMethod({ ...base, edition: 'cloud', target: '2.4.9-p1' })
+  assert.equal(cloud.constraint, null)
+  assert.match(cloud.reasons.join(' '), /real published metapackage versions/)
+  const pinned = upgradeMethod({ ...base, edition: 'cloud', target: '2.4.9-p1', metapackageCurrent: '2.4.8', metapackageUpper: '2.4.10' })
+  assert.deepEqual(pinned.commands[0], ['composer', 'require-commerce', 'magento/magento-cloud-metapackage:>=2.4.8 <2.4.10', '--no-update'])
+
+  const old = upgradeMethod({ ...base, from: '2.3.7', composer: '1.10.26', requireCommerce: false })
+  assert.deepEqual([old.method, old.suggestedIntermediate, old.requiresExactActionApproval], ['intermediate-first', '2.4.2', false])
+  assert.equal(upgradeMethod({ ...base, from: '2.4.2', composer: '1.10.26' }).method, 'blocked')
+  const c1 = upgradeMethod({ ...base, from: '2.4.1', target: '2.4.2', composer: '1.10.26', requireCommerce: false })
+  assert.equal(c1.method, 'legacy-human', 'a Composer 1 project up to 2.4.2 is not blocked, but the plugin is not assumed to work')
+  assert.match(c1.reasons[0], /Composer 1/)
+
+  assert.throws(() => upgradeMethod({ ...base, target: '2.4.7' }), /newer/)
+  assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
+  assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
+  assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
 })
 
 test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is derived, not trusted', () => {

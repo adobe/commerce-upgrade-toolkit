@@ -154,18 +154,44 @@ complete. Verified no-change is a no-op, needs no backup for unchanged infrastru
 
 Mandatory after services floors, before code chunks; resolving on old PHP can select
 unsupported/prerelease dependencies. Map edition to product-community-edition,
-product-enterprise-edition or magento-cloud-metapackage; use reviewed Cloud resolution.
-Preview:
+product-enterprise-edition or magento-cloud-metapackage.
+
+**Resolve the real target first.** For Cloud there may be no plain `2.4.9` metapackage, only `-p1`, `-p2`:
+run `composer_probe.py --op versions` for the package and use a published version; never assume the
+target equals a metapackage version. Check PHP claims against the resolved lock's constraints:
+"documented and tested" is not "required by Composer".
+
+**Choose the Composer method from probed facts** (`composer --version`, whether `composer list` shows
+`require-commerce`):
 ```bash
-{containerPrefix} composer require magento/{editionType-package}={targetVersion} --with-all-dependencies --dry-run
+node .github/scripts/assess_tools.mjs upgrade-method --from {from} --target {target} --edition {cloud|enterprise|community} --composer {composerVersion} --require-commerce {yes|no} [--metapackage-current X --metapackage-upper Y] [--plugin-unavailable]
 ```
-Present package count/blast radius and obtain separate exact-action confirmation.
-If approved:
+It prints exact commands and runs nothing. `require-commerce` comes from `magento/composer-root-update-plugin`,
+not Composer itself:
+
+| Method | Meaning |
+|---|---|
+| `require-commerce` | Plugin present. Run the printed `require-commerce ... --no-update`, then the `composer update --dry-run` preview, then the real update. |
+| `install-plugin-first` | Plugin missing. Adding it changes `composer.json`: separate exact-action approval, then probe again. |
+| `legacy-human` | Plugin unusable. Plain `composer require --no-update` path, human-run, higher risk; the root `composer.json` is not synced for you. |
+| `intermediate-first` | Installed older than 2.4.1: Adobe requires 2.4.2 first. Show it, ask once, never force. |
+| `blocked` | Composer 1 for a target after 2.4.2: a human upgrades Composer first. |
+
+Back up `composer.json` first. Present the preview's package count/blast radius and obtain separate
+exact-action confirmation, then run the printed commands one at a time:
 ```bash
-{containerPrefix} composer require magento/{editionType-package}={targetVersion} --no-update
-{containerPrefix} composer update --with-all-dependencies --no-interaction
 {containerPrefix} bin/magento --version
 ```
+**Cloud template sync.** `require-commerce` skips the root update for Cloud metapackages, so the root
+`composer.json` must be synced to `magento/magento-cloud` at the target tag. Diff the two, and keep the two
+groups apart: template-owned sections (`require` of Magento packages, `config.allow-plugins`, `extra`
+component paths, scripts) follow the template; project-owned sections (your own `require` entries,
+repositories, patches) stay. Present the diff as a proposal for exact-diff approval; never overwrite.
+
+**Side effects.** With `magento-deploystrategy: copy`, the plugin rewrites root files and the host tree can
+show many files deleted or modified for a minute or more before it settles. Wait for it to settle, then
+re-record Gate 3 (`gateGit`) against a fresh `git status --porcelain` baseline: the earlier baseline is
+no longer valid after the update.
 Every failure stops; failed Composer may have effects, never infer unchanged dependencies.
 Require installed target identity (Cloud package/product distinction per environment skill),
 record verified platform step, then proceed. `--chunk=N` never skips an unverified update.
