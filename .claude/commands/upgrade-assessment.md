@@ -330,6 +330,18 @@ only shows the installed release does not exclude the target PHP, not that the v
 it. Packages that cannot be evaluated stay `REVIEW`/`UNKNOWN` and are listed for client
 or vendor confirmation (never "Not assessed" without a stated reason).
 
+**Third-party Purpose (plain-language summary).** The composer description is only evidence, not
+the final text. For every package write a 1-2 sentence summary a non-technical reader can
+understand: what the extension does for the store and the business capability it enables (for
+example "Adds a mega menu to the storefront navigation so shoppers can browse large catalogs
+through grouped category columns"). Base it on the composer description, the installed package's
+README and `etc/` config (GraphQL schema, events, cron, admin settings), read through
+`read_source.py`. Never repeat the package name or vendor ("Base by Amasty" is rejected), never
+use jargon-only wording, and mark inferred wording "(inferred)". For a library/SDK or
+metapackage say what it provides and which extension needs it. If nothing documents the purpose,
+write "Purpose not documented by vendor - client to confirm"; never "Not declared". Write the
+summary into the row's `purpose` before the data file is written.
+
 **Target-version resolution and analysis (required).** Compatibility is judged on the release
 Composer would actually install alongside the target Commerce version, not the installed one:
 
