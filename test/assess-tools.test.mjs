@@ -8,10 +8,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -388,13 +389,18 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
     assert.equal(before.status, 'todo')
     assert.match(before.title, /external PHP 8.4 runner/, 'without any scan evidence the runner check is still offered')
 
-    writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), '{"accepted":[],"quarantine":[]}')
+    writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), validNormalized('2.4.9', 0))
     const after = nextSteps(project)
     const uct = after.steps.find((s) => s.id === 'uct')
     assert.deepEqual([uct.status, uct.title], ['done', 'UCT verified (a scan has produced a normalized report)'])
     assert.ok(!after.options.some((o) => o.id === 'uct'), 'no stale uct-prerequisite-probe option remains')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.stringify({
+  normalizerVersion: 1, targetVersion: target, accepted: [],
+  quarantine: Array.from({ length: quarantined }, (_, i) => ({ id: i + 1 })),
+  counts: { accepted: 0, quarantined, total: quarantined }, blocked: quarantined > 0, rawSha256: raw })
 
 const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
   .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
@@ -410,7 +416,7 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
     writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
     writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n' + ALL_PASSED)
     writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
-    const normalized = (q) => JSON.stringify({ accepted: [], quarantine: [], counts: { accepted: 0, quarantined: q, total: q }, blocked: q > 0 })
+    const normalized = (q) => validNormalized('2.4.9', q)
     writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
     const render = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)), 'next-steps', project, '--agent', 'github-copilot', '--text'], { encoding: 'utf8' }).stdout
     const clean = nextSteps(project)
@@ -488,6 +494,56 @@ test('the installed Commerce version comes from the locked product, never the Cl
     assert.equal(cli.status, 0)
     assert.equal(JSON.parse(cli.stdout).version, '2.4.7-p3')
     assert.equal(spawnSync(process.execPath, [tool, 'installed-version', root, '--cli', 'abc'], { encoding: 'utf8' }).status, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a UCT report only counts as evidence when it is well formed, current and for the target', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scan-evidence-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    const state = 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n'
+    writeFileSync(join(ctx, 'upgrade-state.md'), state)
+    const put = (text) => writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), text)
+    const status = () => scanEvidence(ctx, state).status
+    assert.equal(status(), 'none')
+
+    put(validNormalized('2.4.9'))
+    assert.equal(status(), 'valid')
+    put(validNormalized('2.4.9', 3))
+    assert.deepEqual([status(), scanEvidence(ctx, state).quarantined], ['quarantined', 3])
+
+    for (const [text, reason] of [
+      ['not json', /not valid JSON/],
+      ['{"accepted":[],"quarantine":[]}', /expected fields/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9')), normalizerVersion: 2 }), /normalizer version/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9')), counts: { accepted: 5, quarantined: 0, total: 5 } }), /counts do not match/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9', 2)), blocked: false }), /blocked flag/],
+    ]) {
+      put(text)
+      const evidence = scanEvidence(ctx, state)
+      assert.equal(evidence.status, 'invalid', text)
+      assert.match(evidence.reasons[0], reason)
+    }
+
+    put(validNormalized('2.4.8'))
+    const wrong = scanEvidence(ctx, state)
+    assert.equal(wrong.status, 'stale')
+    assert.match(wrong.reasons[0], /for 2\.4\.8, but the target is 2\.4\.9/)
+
+    const raw = '{"issues":[]}'
+    const digest = createHash('sha256').update(raw).digest('hex')
+    writeFileSync(join(ctx, 'upgrade-findings.json'), raw)
+    put(validNormalized('2.4.9', 0, digest))
+    assert.equal(status(), 'valid')
+    writeFileSync(join(ctx, 'upgrade-findings.json'), raw + ' ')
+    assert.match(scanEvidence(ctx, state).reasons[0], /raw UCT capture changed/)
+
+    const steps = nextSteps(root).steps
+    assert.equal(steps.find((x) => x.id === 'scan').status, 'todo')
+    assert.match(steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
+    assert.equal(nextSteps(root).options.find((o) => o.id === 'scan').target, '2.4.9')
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

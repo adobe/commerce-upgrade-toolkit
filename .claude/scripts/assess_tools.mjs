@@ -34,6 +34,7 @@ SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, statSync, lstatSync, realpathSync, readdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { join, sep, resolve, isAbsolute, relative } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
@@ -1000,6 +1001,38 @@ function stateField(text, name) {
   return value === '' || value === '~' ? null : value
 }
 
+// Is the normalized UCT report on disk usable evidence for the current target? Existence alone is not
+// enough: a malformed, wrong-version or out-of-date report must never count as a finished scan.
+// status: none | valid | quarantined | invalid | stale
+const NORMALIZED_KEYS = ['accepted', 'blocked', 'counts', 'normalizerVersion', 'quarantine', 'rawSha256', 'targetVersion']
+
+export function scanEvidence(contextDir, stateText) {
+  const file = join(contextDir, 'upgrade-findings.normalized.json')
+  const text = safeFile(file, 64 * 1024 * 1024)
+  if (text === null) return { status: 'none', reasons: [], quarantined: 0 }
+  let report
+  try { report = JSON.parse(text) } catch { return { status: 'invalid', reasons: ['the normalized report is not valid JSON'], quarantined: 0 } }
+  const bad = (why) => ({ status: 'invalid', reasons: [why], quarantined: 0 })
+  if (!report || typeof report !== 'object' || Array.isArray(report)
+    || JSON.stringify(Object.keys(report).sort()) !== JSON.stringify(NORMALIZED_KEYS)) return bad('the normalized report does not have the expected fields')
+  if (report.normalizerVersion !== 1) return bad('unsupported normalizer version')
+  if (!Array.isArray(report.accepted) || !Array.isArray(report.quarantine) || typeof report.blocked !== 'boolean') return bad('the normalized report has malformed finding lists')
+  const c = report.counts
+  if (!c || c.accepted !== report.accepted.length || c.quarantined !== report.quarantine.length
+    || c.total !== report.accepted.length + report.quarantine.length) return bad('the finding counts do not match the finding lists')
+  if (report.blocked !== (report.quarantine.length > 0)) return bad('the blocked flag does not match the quarantine list')
+  const quarantined = report.quarantine.length
+  const target = stateField(stateText, 'toVersion')
+  if (target && report.targetVersion !== target) {
+    return { status: 'stale', quarantined, reasons: [`the report is for ${report.targetVersion}, but the target is ${target}`] }
+  }
+  const raw = safeFile(join(contextDir, 'upgrade-findings.json'), 64 * 1024 * 1024)
+  if (raw !== null && createHash('sha256').update(raw).digest('hex') !== report.rawSha256) {
+    return { status: 'stale', quarantined, reasons: ['the raw UCT capture changed after this report was normalized'] }
+  }
+  return { status: quarantined ? 'quarantined' : 'valid', reasons: [], quarantined }
+}
+
 // Installed Adobe Commerce / Magento Open Source version, taken from the product package locked in
 // composer.lock. The Cloud metapackage pins a supported range (for example 2.4.7 while the product is
 // 2.4.7-p3), so it is reported separately and is never used as the installed version.
@@ -1123,7 +1156,8 @@ export function nextSteps(projectDir, { agent } = {}) {
   try { uct = prereq ? uctPrerequisite(JSON.parse(prereq)) : null } catch { /* invalid record */ }
   let hostUct = false
   try { hostUct = lstatSync(join(root, 'var', 'commerce-upgrade', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
-  const normalized = safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024) !== null
+  const evidence = scanEvidence(contextDir, stateText)
+  const normalized = evidence.status === 'valid' || evidence.status === 'quarantined'
   if (uct?.scanAllowed) add('uct', 'done', `UCT verified (${uct.mode})`, null)
   // A normalized report can only exist if UCT ran and its output was captured, which is stronger
   // evidence than a recorded probe; it must not be followed by a stale "verify the runner" suggestion.
@@ -1135,20 +1169,18 @@ export function nextSteps(projectDir, { agent } = {}) {
     'If the project container runs PHP below 8.4, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Probe for UCT now (in-container, then external runner)' })
 
-  if (normalized) add('scan', 'done', 'A normalized UCT report exists', 'Confirm it is for the current version pair; the workflow rechecks this before use.')
+  const scanTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null
+  if (normalized) add('scan', 'done', `A normalized UCT report exists for ${evidence.status === 'quarantined' ? 'the target, with quarantined records' : 'the target'}`, null)
+  else if (evidence.status === 'invalid' || evidence.status === 'stale') add('scan', 'todo', `The UCT report cannot be used (${evidence.status})`,
+    evidence.reasons.join('; ') + '. Re-run the scan with /upgrade-hop <version> --rescan; the old report is not evidence.',
+    { mode: 'agent', invoke: 'analysis-mode', label: 'Re-run the UCT scan now (can take 15+ minutes)', target: scanTarget })
   else add('scan', planned ? 'todo' : 'info', 'Run the UCT scan',
     'Run /upgrade-hop with a target version, for example /upgrade-hop 2.4.9. One scan per hop; a single-hop plan needs one. It can take 15+ minutes on a large project.',
-    { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)',
-      target: /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null })
+    { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)', target: scanTarget })
 
   // Open review items the helper can verify from fixed, non-secret files. A scan that finished
   // is not a clean result while quarantined records or an unapproved/blocked gate remain.
-  let quarantined = 0
-  try {
-    const report = normalized ? JSON.parse(safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024)) : null
-    const count = report?.counts?.quarantined
-    quarantined = Number.isInteger(count) && count > 0 ? count : 0
-  } catch { /* unreadable report: the evidence-validity check owns this case */ }
+  const quarantined = normalized ? evidence.quarantined : 0
   if (quarantined) add('quarantine', 'blocked', `${quarantined} quarantined UCT record(s) need human review`,
     'Each is a counted blocker, not a pass. Review them with the quarantine reasons, then re-scan or record the human decision; never delete the capture.',
     { mode: 'human' })
@@ -1172,7 +1204,7 @@ export function nextSteps(projectDir, { agent } = {}) {
   if (blockedGate) add('security-gate', 'blocked', `${blockedGate} change plan(s) blocked by the security gate`,
     'Read the blockers in the gate record, correct the plan, review it again and re-run the gate.', { mode: 'human' })
   // Gates matter once a scan exists or execution has started; before that they are not yet due.
-  const executionStarted = normalized || ['install-ready', 'fixing', 'validated', 'regression'].includes(stateField(stateText, 'phase'))
+  const executionStarted = evidence.status !== 'none' || ['install-ready', 'fixing', 'validated', 'regression'].includes(stateField(stateText, 'phase'))
   if (executionStarted) {
     const g = evaluateGates(stateText)
     const open = g.gates.filter((x) => x.status !== 'passed').map((x) => `${x.title} (${x.status})`)
