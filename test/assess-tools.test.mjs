@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -396,6 +396,9 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
+  .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
+
 test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
   const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
   try {
@@ -405,7 +408,7 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
     mkdirSync(ctx, { recursive: true })
     mkdirSync(review, { recursive: true })
     writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
-    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\nencryptionGate: ~\n')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n' + ALL_PASSED)
     writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
     const normalized = (q) => JSON.stringify({ accepted: [], quarantine: [], counts: { accepted: 0, quarantined: q, total: q }, blocked: q > 0 })
     writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
@@ -413,7 +416,7 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
     const clean = nextSteps(project)
     assert.equal(clean.next, null)
     assert.match(render(), /Nothing outstanding among the items this helper checks/)
-    assert.match(render(), /Not checked here: backups and git cleanliness/)
+    assert.match(render(), /Not checked here: service versions/)
 
     writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(13))
     const quarantined = nextSteps(project)
@@ -436,8 +439,48 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
     assert.equal(byId.approvals.mode, 'human')
     assert.ok(!open.options.some((o) => o.id === 'approvals'), 'approval is never an agent action')
 
-    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\nencryptionGate: blocked\n')
-    assert.equal(nextSteps(project).steps.find((x) => x.id === 'encryption-gate').status, 'blocked')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\ngateEncryption: blocked\n')
+    assert.equal(nextSteps(project).steps.find((x) => x.id === 'pre-execution-gates').status, 'blocked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is derived, not trusted', () => {
+  const state = (lines) => lines.join('\n') + '\n'
+  assert.deepEqual(evaluateGates(state([])).overall, 'open')
+  assert.equal(evaluateGates(null).overall, 'open')
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateConfigBackup: passed',
+    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed'])).overall, 'passed')
+
+  const early = evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateEncryption: passed']))
+  assert.equal(early.overall, 'blocked')
+  assert.match(early.violations[0], /Gate 4: encryption is recorded as passed while Gate 1: configuration\/key backup is open/)
+
+  const gap = evaluateGates(state(['gateScope: passed', 'gateConfigBackup: passed']))
+  assert.match(gap.violations[0], /Gate 1.* passed while Frontend type is open/)
+
+  const stale = evaluateGates(state(['preExecutionGates: passed', 'gateScope: passed']))
+  assert.equal(stale.overall, 'blocked')
+  assert.match(stale.violations[0], /preExecutionGates is recorded as passed/)
+
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: blocked'])).overall, 'blocked')
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: yes'])).gates[1].status, 'open', 'unknown values are not a pass')
+  assert.equal(evaluateGates(state(['encryptionGate: passed'])).gates[5].status, 'passed', 'legacy key still read')
+  assert.match(evaluateGates(state(['encryptionGate: passed'])).violations[0], /Gate 4/)
+})
+
+test('the gates command exits 0 only when every gate passed in order', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gates-cli-'))
+  try {
+    mkdirSync(join(root, '.github/context'), { recursive: true })
+    writeFileSync(join(root, '.github/context/.commerce-upgrade-version'), '1.0.15')
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const run = () => spawnSync(process.execPath, [tool, 'gates', root], { encoding: 'utf8' })
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), 'gateEncryption: passed\n')
+    const bad = run()
+    assert.equal(bad.status, 2)
+    assert.equal(JSON.parse(bad.stdout).overall, 'blocked')
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), ALL_PASSED)
+    assert.equal(run().status, 0)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

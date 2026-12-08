@@ -65,9 +65,16 @@ envMismatches: []
 envDetectionStatus: ~
 # complete | incomplete
 
-# Safety gates (set by Gate 4 of /upgrade-hop-execute's Pre-Execution Gate)
-encryptionGate: ~
-# passed | blocked
+# Pre-execution gates (recorded by /upgrade-hop-execute Step 2, strictly in this order).
+# Each is ~ (not confirmed) | passed | blocked. A later gate must not be passed while an earlier one is not.
+# `assess_tools.mjs gates .` derives the overall status; preExecutionGates is only a record of it.
+preExecutionGates: ~
+gateScope: ~
+gateFrontend: ~
+gateConfigBackup: ~
+gateDbMedia: ~
+gateGit: ~
+gateEncryption: ~
 
 ## Hop plan
 hopStrategy: ~

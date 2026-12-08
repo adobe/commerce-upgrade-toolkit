@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json>
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
+//   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
@@ -998,6 +999,37 @@ function stateField(text, name) {
   return value === '' || value === '~' ? null : value
 }
 
+// Pre-execution gates in the order they must pass. Each is recorded in upgrade-state.md as a flat
+// key (~ | passed | blocked); the overall status is always derived here, never trusted from the file.
+export const GATES = [
+  { id: 'scope', key: 'gateScope', title: 'Scope and identity' },
+  { id: 'frontend', key: 'gateFrontend', title: 'Frontend type' },
+  { id: 'config-backup', key: 'gateConfigBackup', title: 'Gate 1: configuration/key backup' },
+  { id: 'db-media', key: 'gateDbMedia', title: 'Gate 2: database and media backup' },
+  { id: 'git', key: 'gateGit', title: 'Gate 3: git working tree' },
+  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' }
+]
+
+export function evaluateGates(stateText) {
+  const gates = GATES.map((g) => {
+    const raw = stateField(stateText, g.key) ?? (g.legacyKey ? stateField(stateText, g.legacyKey) : null)
+    return { id: g.id, title: g.title, status: raw === 'passed' || raw === 'blocked' ? raw : 'open' }
+  })
+  // A later gate may not be recorded as passed while an earlier one has not passed.
+  const violations = []
+  let firstUnpassed = null
+  for (const g of gates) {
+    if (g.status !== 'passed') { firstUnpassed ??= g; continue }
+    if (firstUnpassed) violations.push(`${g.title} is recorded as passed while ${firstUnpassed.title} is ${firstUnpassed.status}`)
+  }
+  const recorded = stateField(stateText, 'preExecutionGates')
+  const allPassed = gates.every((g) => g.status === 'passed')
+  if (recorded === 'passed' && !allPassed) violations.push('preExecutionGates is recorded as passed but not every gate passed')
+  const overall = violations.length || gates.some((g) => g.status === 'blocked') ? 'blocked'
+    : allPassed ? 'passed' : 'open'
+  return { overall, gates, violations }
+}
+
 /**
  * Read-only guided status: inspects fixed, non-secret project paths and returns ordered next
  * actions. It never runs commands, probes containers or reads credentials; "todo" items are
@@ -1099,8 +1131,17 @@ export function nextSteps(projectDir, { agent } = {}) {
     { mode: 'human' })
   if (blockedGate) add('security-gate', 'blocked', `${blockedGate} change plan(s) blocked by the security gate`,
     'Read the blockers in the gate record, correct the plan, review it again and re-run the gate.', { mode: 'human' })
-  if (stateField(stateText, 'encryptionGate') === 'blocked') add('encryption-gate', 'blocked', 'Encryption gate is blocked',
-    'Resolve the encryption decision with a human review at the pre-execution gate.', { mode: 'human' })
+  // Gates matter once a scan exists or execution has started; before that they are not yet due.
+  const executionStarted = normalized || ['install-ready', 'fixing', 'validated', 'regression'].includes(stateField(stateText, 'phase'))
+  if (executionStarted) {
+    const g = evaluateGates(stateText)
+    const open = g.gates.filter((x) => x.status !== 'passed').map((x) => `${x.title} (${x.status})`)
+    if (g.violations.length) add('pre-execution-gates', 'blocked', 'Pre-execution gate record is inconsistent',
+      g.violations.join('; ') + '. Re-run the gates in order with the human; a later gate cannot pass first.', { mode: 'human' })
+    else if (g.overall === 'blocked') add('pre-execution-gates', 'blocked', 'A pre-execution gate is blocked', open.join('; '), { mode: 'human' })
+    else if (g.overall === 'open') add('pre-execution-gates', 'todo', 'Pre-execution gates are not all confirmed', open.join('; '), { mode: 'human' })
+    else add('pre-execution-gates', 'done', 'All pre-execution gates passed', null)
+  }
 
   const first = steps.find((s) => s.status === 'todo' || s.status === 'blocked') || null
   // Ready-made choices for the structured "what next" question, in dependency order. Choosing
@@ -1119,7 +1160,7 @@ function renderSteps(result) {
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
     result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding among the items this helper checks.',
-    '\nNot checked here: backups and git cleanliness (pre-execution Gates 1-3), service versions. Confirm them in the execution gate.',
+    '\nNot checked here: service versions. Pre-execution gates are tracked once a scan exists.',
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
 }
 
@@ -1267,6 +1308,16 @@ function main(argv) {
       const result = nextSteps(args[0], { agent })
       // Text mode prints only fixed strings and regex-validated names (no free text from files).
       console.log(args.includes('--text') ? renderSteps(result) : escaped(result))
+    } else if (cmd === 'gates' && args.length >= 1) {
+      const i = args.indexOf('--agent')
+      const agent = i > 0 ? args[i + 1] : undefined
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+        safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+      if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+      const result = evaluateGates(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')))
+      console.log(escaped(result))
+      return result.overall === 'passed' ? 0 : 2
     } else if (cmd === 'patches' && args.length >= 1) {
       const i = args.indexOf('--target')
       const target = i > 0 ? args[i + 1] : undefined
@@ -1295,7 +1346,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | gates <projectDir> [--agent A] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

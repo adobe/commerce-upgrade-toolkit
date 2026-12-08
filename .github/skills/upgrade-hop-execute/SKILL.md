@@ -70,6 +70,15 @@ Unknown required answers block execution, not the explanatory review/runbook.
 | Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
 
+Record each gate in `upgrade-state.md` as `gateScope`, `gateFrontend`, `gateConfigBackup`, `gateDbMedia`,
+`gateGit`, `gateEncryption` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
+is recorded only after the helper reports Gates 1-3 passed:
+```bash
+node .github/scripts/assess_tools.mjs gates . --agent github-copilot
+```
+It derives the overall status (exit 0 only when every gate passed, in order) and reports out-of-order
+records; set `preExecutionGates: passed` only when it exits 0. Never set a gate to satisfy the helper.
+
 Bare yes is not backup/rotation evidence. Hold `configKeyRef`, `dbBackupRef`,
 `mediaBackupRef` for the hop's `dev-prehop` checkpoint. An advisory media gap requires explicit acknowledgement;
 unanswered remains unknown. Frontend type must be resolved before selecting/skipping chunks/tests.
