@@ -396,6 +396,51 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
+  try {
+    const project = join(root, 'shop')
+    const ctx = join(project, '.github/context')
+    const review = join(project, '.commerce-upgrade/review')
+    mkdirSync(ctx, { recursive: true })
+    mkdirSync(review, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\nencryptionGate: ~\n')
+    writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
+    const normalized = (q) => JSON.stringify({ accepted: [], quarantine: [], counts: { accepted: 0, quarantined: q, total: q }, blocked: q > 0 })
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
+    const render = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)), 'next-steps', project, '--agent', 'github-copilot', '--text'], { encoding: 'utf8' }).stdout
+    const clean = nextSteps(project)
+    assert.equal(clean.next, null)
+    assert.match(render(), /Nothing outstanding among the items this helper checks/)
+    assert.match(render(), /Not checked here: backups and git cleanliness/)
+
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(13))
+    const quarantined = nextSteps(project)
+    assert.equal(quarantined.next.id, 'quarantine')
+    assert.equal(quarantined.steps.find((x) => x.id === 'quarantine').status, 'blocked')
+    assert.match(quarantined.next.title, /13 quarantined UCT record/)
+    assert.doesNotMatch(render(), /Nothing outstanding/)
+
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
+    const gate = (name, status, recordedAt, finding) => writeFileSync(join(review, name),
+      JSON.stringify({ status, recordedAt, finding }))
+    gate('security-gate-hop1-chunk3-aaaaaaaaaaaa.json', 'pending-approval', '2026-01-01T00:00:00Z', 'issue:uct:1')
+    gate('security-gate-hop1-chunk3-bbbbbbbbbbbb.json', 'blocked', '2026-01-01T00:00:00Z', 'issue:uct:2')
+    gate('security-gate-hop1-chunk3-cccccccccccc.json', 'blocked', '2026-01-01T00:00:00Z', 'issue:uct:3')
+    gate('security-gate-hop1-chunk3-dddddddddddd.json', 'accepted', '2026-01-02T00:00:00Z', 'issue:uct:3')
+    const open = nextSteps(project)
+    const byId = Object.fromEntries(open.steps.map((x) => [x.id, x]))
+    assert.match(byId.approvals.title, /^1 change plan/)
+    assert.match(byId['security-gate'].title, /^1 change plan/, 'a retry that was accepted supersedes its blocked record')
+    assert.equal(byId.approvals.mode, 'human')
+    assert.ok(!open.options.some((o) => o.id === 'approvals'), 'approval is never an agent action')
+
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\nencryptionGate: blocked\n')
+    assert.equal(nextSteps(project).steps.find((x) => x.id === 'encryption-gate').status, 'blocked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('third-party rows keep Composer, Commerce (UCT) and PHP compatibility separate', () => {
   const dir = mkdtempSync(join(tmpdir(), 'tp-'))
   try {

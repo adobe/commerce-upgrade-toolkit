@@ -1069,6 +1069,39 @@ export function nextSteps(projectDir, { agent } = {}) {
     { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)',
       target: /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null })
 
+  // Open review items the helper can verify from fixed, non-secret files. A scan that finished
+  // is not a clean result while quarantined records or an unapproved/blocked gate remain.
+  let quarantined = 0
+  try {
+    const report = normalized ? JSON.parse(safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024)) : null
+    const count = report?.counts?.quarantined
+    quarantined = Number.isInteger(count) && count > 0 ? count : 0
+  } catch { /* unreadable report: the evidence-validity check owns this case */ }
+  if (quarantined) add('quarantine', 'blocked', `${quarantined} quarantined UCT record(s) need human review`,
+    'Each is a counted blocker, not a pass. Review them with the quarantine reasons, then re-scan or record the human decision; never delete the capture.',
+    { mode: 'human' })
+
+  const latestByFinding = new Map()
+  for (const entry of listDir(join(root, '.commerce-upgrade', 'review'))) {
+    if (!entry.isFile() || !/^security-gate-hop\d+-chunk\d+-[0-9a-f]{12}\.json$/.test(entry.name)) continue
+    try {
+      const record = JSON.parse(safeFile(join(root, '.commerce-upgrade', 'review', entry.name), 4 * 1024 * 1024))
+      const key = typeof record.finding === 'string' ? record.finding : entry.name
+      const seen = latestByFinding.get(key)
+      if (!seen || String(record.recordedAt) > String(seen.recordedAt)) latestByFinding.set(key, record)
+    } catch { /* ignore unreadable record */ }
+  }
+  const gateOpen = [...latestByFinding.values()].filter((r) => r.status === 'blocked' || r.status === 'pending-approval')
+  const pendingApproval = gateOpen.filter((r) => r.status === 'pending-approval').length
+  const blockedGate = gateOpen.length - pendingApproval
+  if (pendingApproval) add('approvals', 'todo', `${pendingApproval} change plan(s) wait for your typed approval`,
+    'Run security_gate.py approve in your own terminal for each plan and type the exact phrase it prints (APPROVE <12 hex>). An agent cannot do this for you.',
+    { mode: 'human' })
+  if (blockedGate) add('security-gate', 'blocked', `${blockedGate} change plan(s) blocked by the security gate`,
+    'Read the blockers in the gate record, correct the plan, review it again and re-run the gate.', { mode: 'human' })
+  if (stateField(stateText, 'encryptionGate') === 'blocked') add('encryption-gate', 'blocked', 'Encryption gate is blocked',
+    'Resolve the encryption decision with a human review at the pre-execution gate.', { mode: 'human' })
+
   const first = steps.find((s) => s.status === 'todo' || s.status === 'blocked') || null
   // Ready-made choices for the structured "what next" question, in dependency order. Choosing
   // one only selects what the workflow does next; it is not approval for commands or writes.
@@ -1085,7 +1118,8 @@ function renderSteps(result) {
   const modes = { agent: 'I do it', decision: 'you decide', human: 'you run it' }
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
-    result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding.',
+    result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding among the items this helper checks.',
+    '\nNot checked here: backups and git cleanliness (pre-execution Gates 1-3), service versions. Confirm them in the execution gate.',
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
 }
 
