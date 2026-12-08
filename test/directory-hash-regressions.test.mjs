@@ -131,7 +131,7 @@ with tempfile.TemporaryDirectory(prefix="commerce-upgrade-hash-binding-") as fix
     assert emitted["policySha256"] == hashlib.sha256(encode(policy_fixture)).hexdigest()
     assert counts == {"plan.json": 1, "write-policy.json": 1}
     directory = root / ".commerce-upgrade/review"
-    directory.mkdir(parents=True)
+    directory.mkdir(parents=True, exist_ok=True)
     allowed = directory / "allowed.json"
     allowed.write_bytes(b"{}")
     fixed_policy = {"denied": [r".*/auth\\.json"]}

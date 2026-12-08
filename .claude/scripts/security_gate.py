@@ -392,9 +392,22 @@ def render(report):
     return "\n".join(lines)
 
 
+def review_receipt_valid(root, plan_sha):
+    """True only when review_change_plan.py finished a review of this exact plan under the current write policy."""
+    record = read_json(root / ".commerce-upgrade" / "review" / ("review-receipt-%s.json" % plan_sha[:12]))
+    try:
+        write_policy = digest(read_file_bytes(HERE / "write-policy.json", MAX_BYTES))
+    except (ValueError, OSError):
+        return False
+    return (type(record) is dict and record.get("schemaVersion") == 1 and record.get("event") == "reviewed"
+            and record.get("planSha256") == plan_sha and record.get("reviewPolicySha256") == write_policy)
+
+
 def scan_plan(root, plan, plan_sha, policy, override):
     files, deleted, changes = proposed_files(root, plan)
     blockers, findings = [], []
+    if not review_receipt_valid(root, plan_sha):
+        blockers.append("review-missing")
     try:
         findings = scan_files(policy, files, override)
         if blocking(policy, findings):

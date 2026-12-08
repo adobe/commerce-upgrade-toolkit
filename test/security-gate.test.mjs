@@ -69,7 +69,16 @@ function fixture(run) {
 }
 
 // changes: [{ path, after (string|null), before (string|null), sensitive? }]
-function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue }) {
+const writePolicySha = sha(readFileSync(join(root, '.claude/scripts/write-policy.json')));
+
+// Mirrors the receipt review_change_plan.py writes after a completed review of this exact plan.
+function writeReceipt(dir, planSha, overrides = {}) {
+  put(dir, `.commerce-upgrade/review/review-receipt-${planSha.slice(0, 12)}.json`, JSON.stringify({
+    schemaVersion: 1, event: 'reviewed', planSha256: planSha, reviewPolicySha256: writePolicySha,
+    blockers: [], ...overrides }));
+}
+
+function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue, reviewed = true }) {
   const entries = changes.map((c, i) => {
     const entry = { path: c.path, before: null, after: null, beforeSha256: null, afterSha256: null,
       diffSha256: sha(`diff-${c.path}`), sensitive: Boolean(c.sensitive), ...(issue ? { issue } : {}) };
@@ -89,6 +98,7 @@ function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue }) {
   const rel = `.commerce-upgrade/review/${name ?? `plan-h${hop}c${chunk}`}.json`;
   const text = JSON.stringify(plan);
   put(dir, rel, text);
+  if (reviewed) writeReceipt(dir, sha(text));
   return { rel, sha: sha(text) };
 }
 
@@ -476,7 +486,7 @@ test('editing the rule pack invalidates an accepted gate record', () => fixture(
   const copy = join(dir, 'gate-copy');
   mkdirSync(copy);
   for (const file of ['security_gate.py', 'normalize_uct.py', 'security-gate-policy.json',
-    'semgrep-magento-security.yml']) {
+    'semgrep-magento-security.yml', 'write-policy.json']) {
     writeFileSync(join(copy, file), readFileSync(join(root, '.claude/scripts', file)));
   }
   const run = (action, rel) => spawnSync('python3', ['-B', join(copy, 'security_gate.py'), action, rel,
@@ -558,4 +568,27 @@ test('a rule-targeted PHP file missing from the scanned inventory still fails cl
   const result = gate(dir, 'gate', [plan.rel], 'emptyscan');
   assert.equal(result.status, BLOCKED);
   assert.match(result.stdout, /scanner-coverage-empty/);
+}));
+
+test('the gate never accepts a plan whose review did not complete', () => fixture((dir) => {
+  const none = makePlan(dir, { name: 'a', changes: [{ path: PLAIN, after: php }], reviewed: false });
+  const missing = gate(dir, 'gate', [none.rel]);
+  assert.equal(missing.status, BLOCKED, missing.stdout);
+  assert.match(missing.stdout, /BLOCKER: review-missing/);
+  assert.doesNotMatch(missing.stdout, /ACCEPTED/i);
+
+  const other = makePlan(dir, { name: 'b', chunk: 2, changes: [{ path: PLAIN, after: php }], reviewed: false });
+  writeReceipt(dir, none.sha);
+  writeFileSync(join(dir, `.commerce-upgrade/review/review-receipt-${other.sha.slice(0, 12)}.json`),
+    readFileSync(join(dir, `.commerce-upgrade/review/review-receipt-${none.sha.slice(0, 12)}.json`)));
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'receipt for another plan');
+
+  writeReceipt(dir, other.sha, { reviewPolicySha256: sha('older policy') });
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'stale write policy');
+
+  writeReceipt(dir, other.sha, { event: 'rejected' });
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'failed review');
+
+  writeReceipt(dir, other.sha);
+  assert.equal(gate(dir, 'gate', [other.rel]).status, OK);
 }));

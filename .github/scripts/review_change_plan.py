@@ -13,6 +13,7 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 
@@ -279,6 +280,29 @@ def check(root, policy, plan, action, changed, sniffs):
     return reviews, metadata, sorted(set(blockers)), security_listing
 
 
+def write_receipt(root, plan_hash, policy_hash, blockers):
+    """Record that a review finished for this exact plan, so the security gate can require it.
+
+    The receipt is an ordering and integrity check, not a security boundary: approval of
+    sensitive changes stays a live human act in security_gate.py.
+    """
+    directory = contained(root, ".commerce-upgrade/review", must_exist=False)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / ("review-receipt-%s.json" % plan_hash[:12])
+    require(not path.is_symlink())
+    handle, temporary = tempfile.mkstemp(dir=directory, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps({"schemaVersion": 1, "event": "reviewed", "planSha256": plan_hash,
+                                     "reviewPolicySha256": policy_hash, "blockers": blockers},
+                                    indent=2, sort_keys=True) + "\n")
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        raise
+
+
 def audit(root, entry):
     entry = {**entry, "recordedAt": datetime.now(timezone.utc).isoformat()}
     raw = (json.dumps(entry, ensure_ascii=True, separators=(",", ":"))
@@ -372,6 +396,8 @@ def main():
                          "fromVersion": plan["fromVersion"], "toVersion": plan["toVersion"],
                          "hop": plan["hop"], "chunk": plan["chunk"], "kind": plan["kind"],
                          "files": files, "blockers": blockers, "securityListing": security_listing})
+        if args.action == "review":
+            write_receipt(root, plan_hash, policy_hash, blockers)
         print(escaped({"action": args.action, "planSha256": plan_hash,
                        "policySha256": policy_hash, "consent": "not-recorded",
                        "group": {key: plan[key] for key in

@@ -105,6 +105,22 @@ test('ordinary scoped review emits exact escaped diff and cannot apply it or gra
     assert.equal(existsSync(join(dir, '.commerce-upgrade/audit-log.jsonl')), false);
   }));
 
+test('a completed review leaves a plan-bound receipt and a rejected one does not', () =>
+  fixture((dir, plan) => {
+    const receipt = (content) =>
+      join(dir, `.commerce-upgrade/review/review-receipt-${sha(content).slice(0, 12)}.json`);
+    const ok = run(dir, plan);
+    assert.equal(ok.status, 0, ok.stderr);
+    const saved = JSON.parse(readFileSync(receipt(JSON.stringify(plan)), 'utf8'));
+    assert.deepEqual([saved.event, saved.planSha256], ['reviewed', ok.data.planSha256]);
+    assert.equal(saved.reviewPolicySha256, ok.data.policySha256);
+
+    plan.changes[0].path = 'vendor/x.php';
+    const rejected = run(dir, plan);
+    assert.equal(rejected.status, 1);
+    assert.equal(existsSync(receipt(JSON.stringify(plan))), false);
+  }));
+
 test('QA, DevOps, documentation and orchestrator legitimate scopes remain usable', () =>
   fixture((dir, plan) => {
     for (const [agent, path] of [
