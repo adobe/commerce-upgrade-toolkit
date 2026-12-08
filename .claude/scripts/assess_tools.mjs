@@ -24,6 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
+//   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
 //   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
 //   node assess_tools.mjs validate-tasks <upgrade-tasks.json> [--assessment <upgrade-assessment.json>]   (checks the task list; exit 2 on errors)
 //   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
@@ -1300,6 +1301,151 @@ export function validateState(stateText, projectRoot) {
   return { valid: errors.length === 0, errors }
 }
 
+// ---- Target recommendation (direct-path policy) ----
+// The agent supplies VERIFIED facts (published releases from the probe, the supported-services matrix and
+// documented path restrictions from official pages); this decides deterministically which version to
+// recommend. It fetches nothing, never selects a target for the user, and never pre-selects an option
+// that rests on unverified evidence. A smaller jump wins every tie.
+const SERVICE_COMPONENTS = ['php', 'composer', 'mariadb', 'mysql', 'opensearch', 'elasticsearch', 'rabbitmq', 'redis', 'valkey']
+const DOTTED = /^\d+(?:\.\d+){0,2}$/
+
+function cmpDotted(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1
+  return 0
+}
+// A release line is the base release (2.4.7 for 2.4.7, 2.4.7-p3 and 2.4.7-p4): -pN are patches on it.
+const line = (v) => v.replace(/-p\d+$/, '')
+
+export function recommendTarget(facts) {
+  const need = (cond, msg) => { if (!cond) throw new Error(`facts: ${msg}`) }
+  need(facts && typeof facts === 'object', 'must be an object')
+  const { installed, requested = null, published, matrix = {}, constraints = [], blockers = [], edition = 'enterprise' } = facts
+  need(RELEASE.test(installed || ''), 'installed must be a release version')
+  need(requested === null || RELEASE.test(requested), 'requested must be a release version')
+  need(Array.isArray(published) && published.every((v) => RELEASE.test(v)), 'published must be a list of release versions')
+  for (const [version, entry] of Object.entries(matrix)) {
+    need(RELEASE.test(version), `matrix key ${version} is not a release version`)
+    for (const [component, value] of Object.entries(entry?.services || {})) {
+      need(SERVICE_COMPONENTS.includes(component) && DOTTED.test(String(value)), `matrix ${version}.${component} is invalid`)
+    }
+  }
+  for (const c of constraints) {
+    need(c && (SERVICE_COMPONENTS.includes(c.component) || c.component === 'security-patch' || c.component === 'other'), 'unknown constraint component')
+    need(c.component === 'other' || (c.component === 'security-patch' ? RELEASE.test(c.minimum || '') : DOTTED.test(String(c.minimum))), `constraint ${c.component} needs a valid minimum`)
+  }
+  for (const b of blockers) need(b && typeof b.reason === 'string' && b.reason && typeof b.source === 'string' && b.source && (b.fromBefore || b.toAfter), 'a path restriction needs a reason, a source and a boundary')
+
+  const sorted = [...new Set(published)].sort(releaseCmp)
+  const candidates = sorted.filter((v) => releaseCmp(v, installed) > 0)
+  const blocking = (target) => blockers.find((b) => (!b.fromBefore || releaseCmp(installed, b.fromBefore) < 0) && (!b.toAfter || releaseCmp(target, b.toAfter) > 0))
+  const supported = (v) => matrix[v]?.supported !== false
+  const svc = (v, c) => matrix[v]?.services?.[c]
+
+  // Per-constraint evidence for one release: satisfied | unmet | unverified
+  const checkConstraints = (version) => constraints.map((c) => {
+    if (c.component === 'other') return { c, state: 'unverified', why: `${text(c.description || 'other constraint')} cannot be checked automatically` }
+    if (c.component === 'security-patch') return { c, state: releaseCmp(version, c.minimum) >= 0 ? 'satisfied' : 'unmet' }
+    const have = svc(version, c.component)
+    if (have === undefined) return { c, state: 'unverified', why: `no verified ${c.component} version for ${version}` }
+    return { c, state: cmpDotted(have, c.minimum) >= 0 ? 'satisfied' : 'unmet', have }
+  })
+  const states = (version) => {
+    const r = checkConstraints(version)
+    return { all: r, satisfied: r.every((x) => x.state === 'satisfied'), unmet: r.some((x) => x.state === 'unmet'), unverified: r.filter((x) => x.state === 'unverified').map((x) => x.why) }
+  }
+  const prerequisites = (version) => {
+    const out = []
+    for (const c of SERVICE_COMPONENTS) {
+      const from = svc(installed, c), to = svc(version, c)
+      if (from !== undefined && to !== undefined && cmpDotted(from, to) !== 0) out.push(`${c}: ${from} to ${to}`)
+    }
+    return out
+  }
+  const unverifiedFor = (version) => {
+    const out = [...states(version).unverified]
+    if (!matrix[version]) out.push(`no supported-services data for ${version}`)
+    return out
+  }
+  const option = (kind, version, reasons, extra = {}) => ({ kind, version, reasons, prerequisites: prerequisites(version),
+    unverified: unverifiedFor(version), source: matrix[version]?.source ?? null, recommended: false, ...extra })
+
+  const out = { installed, requested, options: [], services_only: null, notes: [], status: 'ok' }
+  if (!candidates.length && !requested) { out.status = 'no-candidate'; out.notes.push('no published release is newer than the installed version'); return out }
+
+  // Requested target: validate first; it is respected unless unpublished or blocked.
+  if (requested) {
+    if (releaseCmp(requested, installed) <= 0) { out.status = 'invalid-target'; out.notes.push('the target must be newer than the installed version'); return out }
+    const exact = sorted.includes(requested)
+    let target = requested
+    if (!exact) {
+      const next = candidates.find((v) => releaseCmp(v, requested) >= 0) ?? [...candidates].reverse().find((v) => releaseCmp(v, requested) < 0)
+      out.notes.push(`${requested} is not a published release`)
+      if (!next) { out.status = 'no-candidate'; return out }
+      out.options.push(option('nearest-published', next, [`${requested} is not published; ${next} is the nearest published release`]))
+      target = next
+    }
+    const block = blocking(target)
+    if (block) {
+      const reachable = candidates.filter((v) => (!block.toAfter || releaseCmp(v, block.toAfter) <= 0) && supported(v))
+      const byLine = []
+      for (const v of [...reachable].reverse()) if (!byLine.some((x) => line(x) === line(v))) byLine.push(v)
+      out.status = 'direct-blocked'
+      out.blocker = { reason: block.reason, source: block.source, target }
+      out.options = byLine.slice(0, 3).map((v, i) => option(i === 0 ? 'intermediate' : 'alternative', v,
+        i === 0 ? [`highest supported release reachable directly from ${installed} (${block.reason})`] : ['alternative stopping point']))
+      const first = out.options.find((o) => o.unverified.length === 0)
+      if (first) first.recommended = true
+      else if (out.options.length) out.notes.push('no intermediate has verified supporting evidence, so none is pre-selected')
+      if (!out.options.length) out.status = 'no-candidate'
+      return out
+    }
+    if (exact) out.options.push(option('requested', requested, ['the version you asked for; no documented restriction blocks a direct upgrade']))
+    const only = out.options[out.options.length - 1]
+    if (only && only.unverified.length === 0) only.recommended = true
+    return out
+  }
+
+  // No target given: build up to three comparable options.
+  const latest = candidates[candidates.length - 1]
+  const patchOnLine = [...candidates].reverse().find((v) => line(v) === line(installed))
+  const compliant = constraints.length ? candidates.find((v) => states(v).satisfied && supported(v) && !blocking(v)) : null
+  const installedStates = constraints.length ? states(installed) : null
+
+  if (constraints.length && installedStates.satisfied && matrix[installed]) {
+    out.services_only = { reason: 'the installed release already supports versions that satisfy every constraint', source: matrix[installed].source ?? null }
+    out.status = 'services-only'
+    out.notes.push('only a services upgrade is needed; no Commerce upgrade')
+    return out
+  }
+  if (compliant) out.options.push(option('nearest-compliant', compliant, [`lowest published release whose verified services satisfy every constraint`]))
+  else if (constraints.length) out.notes.push('no published release satisfies every verified constraint')
+  const lowestSupported = !supported(installed) && matrix[installed] ? candidates.find((v) => supported(v) && !blocking(v)) : null
+  if (lowestSupported) out.options.push(option('lowest-supported', lowestSupported, ['the installed release is out of support; this is the smallest jump to a supported release']))
+  if (patchOnLine && !out.options.some((o) => o.version === patchOnLine)) out.options.push(option('latest-patch-on-line', patchOnLine, ['newest patch on your current minor line: no framework or runtime floor change expected']))
+  if (!out.options.some((o) => o.version === latest)) out.options.push(option('latest-stable', latest, ['newest published release']))
+  out.options.splice(3)
+
+  // Ordered rule for the one recommended option; unverified options are never pre-selected.
+  const eligible = (o) => o.unverified.length === 0 && supported(o.version)
+  const pick = (kind) => out.options.find((o) => o.kind === kind && eligible(o))
+  let chosen = null
+  if (constraints.length) chosen = pick('nearest-compliant')
+  else if (lowestSupported) chosen = pick('lowest-supported')
+  else if (patchOnLine) chosen = pick('latest-patch-on-line')
+  if (!chosen && !constraints.length) {
+    const lat = pick('latest-stable')
+    const pat = pick('latest-patch-on-line')
+    chosen = lat && pat && lat.prerequisites.length > pat.prerequisites.length ? pat : (lat ?? pat)
+  }
+  if (chosen) {
+    chosen.recommended = true
+    if (constraints.length && !chosen.reasons.includes('smaller jump')) chosen.reasons.push('smaller jump wins')
+  } else out.notes.push('no option is fully verified, so none is pre-selected; gather the missing evidence first')
+  if (!chosen) out.status = 'needs-evidence'
+  return out
+}
+
 // ---- Upgrade task list derived from the assessment (Plan phase) ----
 // Deterministic: the same assessment always yields the same ordered tasks with the same ids. Tasks come
 // only from assessment rows and gaps, carry the assessment's own complexity, and never hold effort or
@@ -1822,6 +1968,10 @@ function main(argv) {
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
         wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
       console.log(escaped(result))
+    } else if (cmd === 'recommend-target' && args.length === 1) {
+      const result = recommendTarget(readJson(args[0]))
+      console.log(escaped(result))
+      return result.options.some((o) => o.recommended) || result.status === 'services-only' ? 0 : 2
     } else if (cmd === 'plan-tasks' && args.length >= 1) {
       const i = args.indexOf('--fingerprint')
       const fp = i > 0 ? args[i + 1] : null
@@ -1896,7 +2046,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | plan-tasks <assessment.json> [--fingerprint H] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

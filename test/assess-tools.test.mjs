@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -601,6 +601,127 @@ test('the Composer upgrade method follows what the project can actually do', () 
   assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
   assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
   assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
+})
+
+const svc = (mariadb, php, opensearch = '2.19') => ({ supported: true, source: 'https://docs.example/requirements', services: { mariadb, php, opensearch } })
+const targetFacts = (over = {}) => ({
+  installed: '2.4.7-p3', edition: 'cloud',
+  published: ['2.4.7-p3', '2.4.7-p4', '2.4.8', '2.4.8-p1', '2.4.9-p1'],
+  matrix: { '2.4.7-p3': svc('10.4', '8.3'), '2.4.7-p4': svc('10.4', '8.3'), '2.4.8': svc('10.6', '8.4'),
+    '2.4.8-p1': svc('10.6', '8.4'), '2.4.9-p1': svc('11.4', '8.4') },
+  constraints: [], blockers: [], ...over })
+
+test('with no target the recommendation is the smaller jump unless the newest release adds nothing riskier', () => {
+  const r = recommendTarget(targetFacts())
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]), [['latest-patch-on-line', '2.4.7-p4'], ['latest-stable', '2.4.9-p1']])
+  assert.deepEqual(r.options.filter((o) => o.recommended).map((o) => o.version), ['2.4.7-p4'], 'the patch line avoids the mariadb and php changes')
+  assert.ok(r.options[1].prerequisites.includes('mariadb: 10.4 to 11.4') && r.options[1].prerequisites.includes('php: 8.3 to 8.4'))
+  assert.deepEqual(r.options[0].prerequisites, [])
+
+  const noPatch = recommendTarget(targetFacts({ published: ['2.4.7-p3', '2.4.8', '2.4.9-p1'] }))
+  assert.deepEqual(noPatch.options.map((o) => o.kind), ['latest-stable'])
+  assert.equal(noPatch.options[0].recommended, true)
+  assert.equal(recommendTarget(targetFacts({ published: ['2.4.7-p3'] })).status, 'no-candidate')
+})
+
+test('a compliance constraint picks the lowest release that verifiably satisfies it, or needs only a services upgrade', () => {
+  const need = (minimum) => ({ constraints: [{ component: 'mariadb', minimum }] })
+  const r = recommendTarget(targetFacts(need('10.6')))
+  assert.equal(r.options[0].kind, 'nearest-compliant')
+  assert.deepEqual([r.options[0].version, r.options[0].recommended], ['2.4.8', true], 'the lowest compliant release, not the latest')
+  assert.match(r.options[0].reasons.join(' '), /smaller jump wins/)
+
+  const already = recommendTarget(targetFacts(need('10.4')))
+  assert.equal(already.status, 'services-only')
+  assert.match(already.services_only.reason, /already supports/)
+  assert.equal(already.options.length, 0)
+
+  const none = recommendTarget(targetFacts(need('12.0')))
+  assert.equal(none.status, 'needs-evidence')
+  assert.match(none.notes.join(' '), /no published release satisfies every verified constraint/)
+
+  const patchLevel = recommendTarget(targetFacts({ constraints: [{ component: 'security-patch', minimum: '2.4.7-p4' }] }))
+  assert.deepEqual([patchLevel.options[0].version, patchLevel.options[0].recommended], ['2.4.7-p4', true])
+
+  const unverified = targetFacts(need('10.6'))
+  delete unverified.matrix['2.4.8'].services.mariadb
+  delete unverified.matrix['2.4.8-p1'].services.mariadb
+  const u = recommendTarget(unverified)
+  assert.ok(!u.options.some((o) => o.recommended && o.version === '2.4.8'), 'unverified evidence is never pre-selected')
+  assert.notEqual(u.options.find((o) => o.recommended)?.version, '2.4.8')
+
+  const other = recommendTarget(targetFacts({ constraints: [{ component: 'other', description: 'vendor notice 1234' }] }))
+  assert.equal(other.status, 'needs-evidence', 'a freeform constraint can never be verified automatically')
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [{ component: 'mariadb', minimum: 'x' }] })), /valid minimum/)
+})
+
+test('a requested target is respected unless unpublished or blocked by a documented restriction', () => {
+  const exact = recommendTarget(targetFacts({ requested: '2.4.8' }))
+  assert.deepEqual(exact.options.map((o) => [o.kind, o.version, o.recommended]), [['requested', '2.4.8', true]])
+
+  const typo = recommendTarget(targetFacts({ requested: '2.4.9' }))
+  assert.deepEqual(typo.options.map((o) => [o.kind, o.version, o.recommended]), [['nearest-published', '2.4.9-p1', true]])
+  assert.match(typo.notes[0], /2\.4\.9 is not a published release/)
+
+  assert.equal(recommendTarget(targetFacts({ requested: '2.4.7-p3' })).status, 'invalid-target')
+  assert.equal(recommendTarget(targetFacts({ requested: '2.4.6' })).status, 'invalid-target')
+
+  const unverifiedTarget = targetFacts({ requested: '2.4.8' })
+  delete unverifiedTarget.matrix['2.4.8']
+  const nv = recommendTarget(unverifiedTarget)
+  assert.equal(nv.options[0].recommended, false, 'shown, but not pre-selected without evidence')
+  assert.match(nv.options[0].unverified[0], /no supported-services data/)
+})
+
+test('a blocked direct path proposes the highest reachable intermediate with alternatives and the evidence', () => {
+  const facts = targetFacts({
+    installed: '2.4.4', requested: '2.4.8',
+    published: ['2.4.4', '2.4.5-p9', '2.4.6', '2.4.6-p5', '2.4.7', '2.4.8'],
+    matrix: Object.fromEntries(['2.4.5-p9', '2.4.6', '2.4.6-p5', '2.4.7', '2.4.8'].map((v) => [v, svc('10.6', '8.3')])),
+    blockers: [{ fromBefore: '2.4.6', toAfter: '2.4.6-p5', reason: 'framework migration requires 2.4.6 first', source: 'https://docs.example/release-notes' }] })
+  const r = recommendTarget(facts)
+  assert.equal(r.status, 'direct-blocked')
+  assert.deepEqual(r.blocker, { reason: 'framework migration requires 2.4.6 first', source: 'https://docs.example/release-notes', target: '2.4.8' })
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]), [['intermediate', '2.4.6-p5'], ['alternative', '2.4.5-p9']])
+  assert.deepEqual(r.options.map((o) => o.recommended), [true, false])
+
+  assert.equal(recommendTarget({ ...facts, requested: '2.4.6-p5' }).status, 'ok', 'a target inside the limit is not blocked')
+  assert.equal(recommendTarget({ ...facts, installed: '2.4.6' }).status, 'ok', 'an installed release past the boundary is not blocked')
+  const gone = { ...svc('10.6', '8.3'), supported: false }
+  const justPatch = { ...facts, matrix: { ...facts.matrix, '2.4.6-p5': gone } }
+  assert.equal(recommendTarget(justPatch).options[0].version, '2.4.6', 'the next reachable supported release is suggested instead')
+  const unsupported = { ...facts, matrix: { ...facts.matrix, '2.4.6-p5': gone, '2.4.6': gone } }
+  assert.equal(recommendTarget(unsupported).options[0].version, '2.4.5-p9', 'an unsupported release is never suggested')
+  const noEvidence = recommendTarget({ ...facts, matrix: {} })
+  assert.equal(noEvidence.status, 'direct-blocked')
+  assert.ok(noEvidence.options.every((o) => !o.recommended), 'no pre-selection without evidence')
+  assert.throws(() => recommendTarget({ ...facts, blockers: [{ toAfter: '2.4.6', reason: 'x' }] }), /reason, a source/)
+})
+
+test('an out-of-support installed release moves to the lowest supported release first', () => {
+  const facts = targetFacts()
+  facts.matrix['2.4.7-p3'].supported = false
+  facts.matrix['2.4.7-p4'].supported = false
+  const r = recommendTarget(facts)
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]).slice(0, 2), [['lowest-supported', '2.4.8'], ['latest-patch-on-line', '2.4.7-p4']])
+  assert.deepEqual(r.options.filter((o) => o.recommended).map((o) => o.version), ['2.4.8'], 'the smallest jump to a supported release')
+  assert.throws(() => recommendTarget({ installed: 'x', published: [] }), /installed must be a release version/)
+  assert.throws(() => recommendTarget({ installed: '2.4.7', published: ['2.4.8-beta1'] }), /published must be a list/)
+})
+
+test('recommend-target works from the command line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recommend-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const run = (facts) => { writeFileSync(join(dir, 'f.json'), JSON.stringify(facts)); return spawnSync(process.execPath, [tool, 'recommend-target', join(dir, 'f.json')], { encoding: 'utf8' }) }
+    const ok = run(targetFacts())
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(JSON.parse(ok.stdout).options.find((o) => o.recommended).version, '2.4.7-p4')
+    assert.equal(run(targetFacts({ constraints: [{ component: 'mariadb', minimum: '10.4' }] })).status, 0, 'services-only is a clear answer')
+    assert.equal(run(targetFacts({ constraints: [{ component: 'mariadb', minimum: '12.0' }] })).status, 2)
+    assert.equal(run({ installed: 'x' }).status, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 const taskAssessment = () => {
