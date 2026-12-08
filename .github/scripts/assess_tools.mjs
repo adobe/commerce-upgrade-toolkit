@@ -24,6 +24,8 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
+//   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
+//   node assess_tools.mjs validate-tasks <upgrade-tasks.json> [--assessment <upgrade-assessment.json>]   (checks the task list; exit 2 on errors)
 //   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
 //   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
@@ -1298,6 +1300,162 @@ export function validateState(stateText, projectRoot) {
   return { valid: errors.length === 0, errors }
 }
 
+// ---- Upgrade task list derived from the assessment (Plan phase) ----
+// Deterministic: the same assessment always yields the same ordered tasks with the same ids. Tasks come
+// only from assessment rows and gaps, carry the assessment's own complexity, and never hold effort or
+// duration figures. Third-party, patch and service tasks are human-run or decisions in this release;
+// only platform and custom-code tasks are proposed by the agent, each behind its approval gates.
+export const TASK_TYPES = ['service', 'core', 'composer', 'third-party', 'patch', 'custom-code', 'decommission', 'checklist', 'decision']
+export const TASK_ACTORS = ['agent-proposed', 'human-run', 'decision']
+export const TASK_STATUSES = ['pending', 'in-progress', 'done', 'blocked', 'skipped']
+export const TASK_GATES = ['backup', 'service-health-evidence', 'exact-action-approval', 'exact-diff-approval',
+  'security-review', 'security-gate', 'dirty-baseline']
+const TASK_STAGE = { gap: 0, service: 1, core: 2, composer: 3, 'third-party': 4, patch: 5, 'custom-code': 6, decommission: 6, checklist: 7 }
+
+const slug = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'item'
+const text = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+
+export function planTasks(assessment, { fingerprint = null } = {}) {
+  const errors = validate(assessment)
+  if (errors.length) throw new Error('assessment is not valid: ' + errors[0])
+  const sections = assessment.sections
+  const rows = (name) => (Array.isArray(sections[name]?.rows) ? sections[name].rows : [])
+  const tasks = []
+  const used = new Set()
+  const level = (row) => (LEVELS.includes(row?.complexity) ? row.complexity : null)
+  const add = (type, key, task) => {
+    let id = `${type === 'decision' ? 'gap' : type}:${slug(key)}`
+    for (let n = 2; used.has(id); n++) id = `${type === 'decision' ? 'gap' : type}:${slug(key)}-${n}`
+    used.add(id)
+    tasks.push({ id, type, workstream: type, status: 'pending', complexity: null, dependsOn: [], gates: [], ...task,
+      source: { section: task.source.section, key: text(task.source.key) } })
+    return id
+  }
+  const gaps = (Array.isArray(assessment.gaps) ? assessment.gaps : []).map((gap, i) => {
+    const label = typeof gap === 'string' ? gap : text(gap?.item ?? gap?.title ?? gap?.reason ?? JSON.stringify(gap))
+    const blocking = /\bBLOCKED\b/i.test(typeof gap === 'string' ? gap : JSON.stringify(gap))
+    return add('decision', `${i + 1}`, { title: `Resolve open item: ${text(label, 160)}`, actor: 'decision', blocking,
+      source: { section: 'gaps', key: String(i + 1) } })
+  })
+  const blockingGaps = tasks.filter((t) => t.blocking).map((t) => t.id)
+
+  const services = rows('services').filter((r) => String(r.changeType ?? r.change ?? r.type ?? '').toLowerCase() !== 'none')
+    .map((r, i) => add('service', r.service ?? `service-${i + 1}`, {
+      title: `Service ${text(r.service ?? 'service')}: ${text(r.current ?? r.currentVersion ?? '?')} to ${text(r.target ?? r.targetVersion ?? '?')}`,
+      actor: 'human-run', complexity: level(r), gates: ['backup', 'service-health-evidence'],
+      source: { section: 'services', key: r.service ?? `service-${i + 1}` } }))
+  const core = add('core', 'platform', { title: `Upgrade the Commerce platform to ${text(assessment.versions?.to ?? 'the target')}`,
+    actor: 'agent-proposed', gates: ['backup', 'exact-action-approval', 'dirty-baseline'], dependsOn: [...services, ...blockingGaps],
+    source: { section: 'core', key: 'platform' } })
+  const composer = Array.isArray(sections.composer?.changes) && sections.composer.changes.length
+    ? add('composer', 'changes', { title: 'Apply the proposed composer.json and dev-dependency changes', actor: 'agent-proposed',
+      gates: ['exact-diff-approval'], dependsOn: [core], source: { section: 'composer', key: 'changes' } }) : null
+  const afterCore = [core, ...(composer ? [composer] : [])]
+
+  const thirdParty = rows('thirdParty').filter((r) => r.decision !== 'KEEP').map((r) => {
+    const name = r.package ?? r.name ?? 'package'
+    const open = ['REVIEW', 'BLOCKED'].includes(r.decision)
+    return add('third-party', name, { title: `${open ? 'Decide on' : 'Apply'} ${r.decision} for ${text(name)}`,
+      actor: open ? 'decision' : 'human-run', complexity: level(r), dependsOn: afterCore,
+      gates: SENSITIVE_PATH.test(name) ? ['security-review'] : [], source: { section: 'thirdParty', key: name } })
+  })
+  rows('patches').filter((r) => r.action !== 'KEEP').map((r) => add('patch', r.patch ?? 'patch', {
+    title: `Patch ${text(r.patch ?? 'patch')}: ${text(r.action)}`, actor: r.action === 'REVIEW' ? 'decision' : 'human-run',
+    complexity: level(r), dependsOn: afterCore, source: { section: 'patches', key: r.patch ?? 'patch' } }))
+
+  const custom = rows('customModules').map((r) => {
+    const name = r.module ?? r.name ?? 'module'
+    const sensitive = SENSITIVE_PATH.test(`${name} ${r.path ?? ''}`)
+    return add('custom-code', name, { title: `Make custom module ${text(name)} compatible`, actor: 'agent-proposed', complexity: level(r),
+      expandsInAnalyze: true, dependsOn: [...afterCore, ...thirdParty],
+      gates: ['exact-diff-approval', 'security-gate', ...(sensitive ? ['security-review'] : [])], source: { section: 'customModules', key: name } })
+  })
+  const removal = (Array.isArray(sections.customModules?.removalCandidates) ? sections.customModules.removalCandidates : []).map((r, i) => {
+    const name = typeof r === 'string' ? r : (r.module ?? r.name ?? `candidate-${i + 1}`)
+    return add('decommission', name, { title: `Decide whether to remove ${text(name)}`, actor: 'decision', dependsOn: afterCore,
+      source: { section: 'customModules', key: `removal:${name}` } })
+  })
+  const frontend = add('checklist', 'frontend', { title: 'Review theme and frontend overrides (frontend-upgrade-analysis checklist)',
+    actor: 'human-run', dependsOn: [...custom, ...removal, ...(custom.length || removal.length ? [] : afterCore)], source: { section: 'delivery', key: 'frontend' } })
+  const testing = add('checklist', 'testing', { title: 'Run functional, integration, performance and regression testing',
+    actor: 'human-run', dependsOn: [frontend], source: { section: 'delivery', key: 'testing' } })
+  add('checklist', 'go-live', { title: 'Prepare go-live and post-go-live monitoring', actor: 'human-run', dependsOn: [testing],
+    source: { section: 'delivery', key: 'go-live' } })
+
+  const stage = (t) => TASK_STAGE[t.id.startsWith('gap:') ? 'gap' : t.type]
+  tasks.forEach((t, i) => { t.order = i })
+  tasks.sort((a, b) => stage(a) - stage(b) || a.order - b.order)
+  tasks.forEach((t, i) => { t.order = i + 1; if (!t.blocking) delete t.blocking })
+  return { schemaVersion: 1, fromVersion: assessment.versions?.from ?? null, toVersion: assessment.versions?.to ?? null,
+    hop: 1, assessmentFingerprint: fingerprint, tasks }
+}
+
+export function validateTasks(doc, assessment = null) {
+  const errors = []
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return ['root must be an object']
+  if (doc.schemaVersion !== 1) errors.push('schemaVersion must be 1')
+  if (!Array.isArray(doc.tasks) || !doc.tasks.length) return [...errors, 'tasks must be a non-empty array']
+  const walk = (node, path) => {
+    if (Array.isArray(node)) node.forEach((item, i) => walk(item, `${path}[${i}]`))
+    else if (node && typeof node === 'object') {
+      for (const [key, value] of Object.entries(node)) {
+        if (FORBIDDEN_KEYS.test(key)) errors.push(`${path}.${key}: effort/duration figures are not allowed`)
+        walk(value, `${path}.${key}`)
+      }
+    }
+  }
+  walk(doc, 'tasks')
+  const ids = new Set()
+  doc.tasks.forEach((t, i) => {
+    const at = `tasks[${i}]`
+    if (!t || typeof t !== 'object') { errors.push(`${at} must be an object`); return }
+    if (typeof t.id !== 'string' || !/^[a-z-]+:[a-z0-9-]+$/.test(t.id)) errors.push(`${at}.id must look like type:name`)
+    else if (ids.has(t.id)) errors.push(`${at}.id ${t.id} is duplicated`)
+    else ids.add(t.id)
+    if (!TASK_TYPES.includes(t.type)) errors.push(`${at}.type must be one of ${TASK_TYPES.join('/')}`)
+    if (!TASK_ACTORS.includes(t.actor)) errors.push(`${at}.actor must be one of ${TASK_ACTORS.join('/')}`)
+    if (!TASK_STATUSES.includes(t.status)) errors.push(`${at}.status must be one of ${TASK_STATUSES.join('/')}`)
+    if (t.complexity !== null && t.complexity !== undefined && !LEVELS.includes(t.complexity)) errors.push(`${at}.complexity must be ${LEVELS.join('/')} or null`)
+    if (typeof t.title !== 'string' || !t.title.trim()) errors.push(`${at}.title is required`)
+    if (!t.source || typeof t.source.section !== 'string' || typeof t.source.key !== 'string' || !t.source.key) errors.push(`${at}.source must name the assessment section and key`)
+    if (!Array.isArray(t.dependsOn)) errors.push(`${at}.dependsOn must be an array`)
+    if (!Array.isArray(t.gates) || t.gates.some((g) => !TASK_GATES.includes(g))) errors.push(`${at}.gates must only contain ${TASK_GATES.join('/')}`)
+    if (t.actor === 'agent-proposed' && t.type === 'custom-code' && !(t.gates || []).includes('exact-diff-approval')) errors.push(`${at}: agent-proposed code changes need the exact-diff-approval gate`)
+  })
+  const byId = new Map(doc.tasks.filter((t) => t && typeof t.id === 'string').map((t) => [t.id, t]))
+  for (const t of byId.values()) {
+    for (const d of Array.isArray(t.dependsOn) ? t.dependsOn : []) {
+      if (d === t.id) errors.push(`${t.id} depends on itself`)
+      else if (!byId.has(d)) errors.push(`${t.id} depends on missing task ${d}`)
+    }
+  }
+  const state = new Map()
+  const visit = (id, trail) => {
+    if (state.get(id) === 2) return
+    if (state.get(id) === 1) { errors.push(`dependency cycle: ${[...trail, id].join(' -> ')}`); return }
+    state.set(id, 1)
+    for (const d of byId.get(id)?.dependsOn || []) if (byId.has(d) && d !== id) visit(d, [...trail, id])
+    state.set(id, 2)
+  }
+  for (const id of byId.keys()) visit(id, [])
+  if (assessment) {
+    const keys = new Set(doc.tasks.map((t) => `${t.source?.section}\u0000${t.source?.key}`))
+    const has = (section, key) => keys.has(`${section}\u0000${key}`)
+    ;(Array.isArray(assessment.gaps) ? assessment.gaps : []).forEach((_, i) => { if (!has('gaps', String(i + 1))) errors.push(`assessment gap ${i + 1} has no task`) })
+    for (const [section, field] of [['thirdParty', 'decision'], ['patches', 'action']]) {
+      for (const r of assessment.sections?.[section]?.rows || []) {
+        if (r[field] === 'KEEP') continue
+        const key = section === 'patches' ? (r.patch ?? 'patch') : (r.package ?? r.name ?? 'package')
+        if (!has(section, key)) errors.push(`${section} row ${text(key)} (${r[field]}) has no task`)
+      }
+    }
+    for (const r of assessment.sections?.customModules?.rows || []) {
+      if (!has('customModules', r.module ?? r.name ?? 'module')) errors.push(`custom module ${text(r.module ?? r.name)} has no task`)
+    }
+  }
+  return errors
+}
+
 // Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
 // reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
 // Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
@@ -1664,6 +1822,16 @@ function main(argv) {
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
         wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
       console.log(escaped(result))
+    } else if (cmd === 'plan-tasks' && args.length >= 1) {
+      const i = args.indexOf('--fingerprint')
+      const fp = i > 0 ? args[i + 1] : null
+      if (fp !== null && !/^[0-9a-f]{64}$/.test(fp || '')) throw new Error('bad --fingerprint')
+      console.log(escaped(planTasks(readJson(args[0]), { fingerprint: fp })))
+    } else if (cmd === 'validate-tasks' && args.length >= 1) {
+      const i = args.indexOf('--assessment')
+      const errors = validateTasks(readJson(args[0]), i > 0 ? readJson(args[i + 1]) : null)
+      console.log(escaped({ valid: errors.length === 0, errors }))
+      return errors.length ? 2 : 0
     } else if (cmd === 'fingerprint' && args.length >= 1) {
       const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
       const result = evidenceFingerprint(args[0], { target: opt('--target'), uctVersion: opt('--uct-version'),
@@ -1728,7 +1896,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | plan-tasks <assessment.json> [--fingerprint H] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -601,6 +601,103 @@ test('the Composer upgrade method follows what the project can actually do', () 
   assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
   assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
   assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
+})
+
+const taskAssessment = () => {
+  const d = doc()
+  d.versions = { from: '2.4.7-p3', to: '2.4.8', hops: [] }
+  d.sections.services = { rows: [
+    { service: 'OpenSearch', current: '2.11', target: '2.19', changeType: 'upgrade', complexity: 'Small', reason: 'minor bump' },
+    { service: 'PHP', current: '8.3', target: '8.4', changeType: 'upgrade', complexity: 'Medium', reason: 'runtime' },
+    { service: 'Redis', current: '7.0', target: '7.0', changeType: 'none', complexity: 'Small', reason: 'unchanged' }] }
+  d.sections.composer = { changes: [{ name: 'allow-plugins' }] }
+  d.sections.thirdParty = { rows: [
+    { package: 'acme/keep', decision: 'KEEP', complexity: 'Small', reason: 'compatible' },
+    { package: 'acme/payment-gateway', decision: 'UPGRADE_MINOR', complexity: 'High', reason: 'payment code' },
+    { package: 'acme/abandoned', decision: 'REPLACE', complexity: 'Medium', reason: 'abandoned' },
+    { package: 'acme/stuck', decision: 'BLOCKED', complexity: 'High', reason: 'no compatible release' }] }
+  d.sections.customModules = { rows: [
+    { module: 'Acme_Payment', path: 'app/code/Acme/Payment', complexity: 'High', reason: 'payment' },
+    { module: 'Acme_Banner', path: 'app/code/Acme/Banner', complexity: 'Small', reason: 'mechanical' }], removalCandidates: ['Acme_Legacy'] }
+  d.sections.patches = { rows: [
+    { patch: 'MDVA-1.patch', action: 'DROP', complexity: 'Small', reason: 'fixed in core' },
+    { patch: 'custom.patch', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs review' },
+    { patch: 'keep.patch', action: 'KEEP', complexity: 'Small', reason: 'still needed' }] }
+  d.gaps = ['UCT NOT ASSESSED: runner unavailable', 'third-party acme/stuck BLOCKED: no release']
+  d.complexity = { ...rollup(d).counts }
+  return d
+}
+
+test('the task list is derived deterministically from the assessment, in dependency order', () => {
+  const a = taskAssessment()
+  const plan = planTasks(a, { fingerprint: 'a'.repeat(64) })
+  assert.deepEqual([plan.schemaVersion, plan.fromVersion, plan.toVersion, plan.hop, plan.assessmentFingerprint], [1, '2.4.7-p3', '2.4.8', 1, 'a'.repeat(64)])
+  assert.deepEqual(planTasks(a, { fingerprint: 'a'.repeat(64) }), plan, 'same assessment, same tasks and ids')
+  const ids = plan.tasks.map((t) => t.id)
+  assert.deepEqual(validateTasks(plan, a), [])
+
+  assert.deepEqual(ids.filter((i) => i.startsWith('gap:')), ['gap:1', 'gap:2'], 'every gap becomes a task')
+  assert.ok(!ids.includes('service:redis'), 'an unchanged service needs no task')
+  assert.ok(!ids.some((i) => /keep/.test(i)), 'KEEP rows and patches need no task')
+  assert.deepEqual(ids.filter((i) => i.startsWith('service:')), ['service:opensearch', 'service:php'])
+  const by = Object.fromEntries(plan.tasks.map((t) => [t.id, t]))
+  assert.deepEqual(by['core:platform'].dependsOn, ['service:opensearch', 'service:php', 'gap:2'], 'services and blocking gaps come first')
+  assert.deepEqual(by['composer:changes'].dependsOn, ['core:platform'])
+  assert.deepEqual(by['third-party:acme-payment-gateway'].gates, ['security-review'])
+  assert.deepEqual([by['third-party:acme-stuck'].actor, by['third-party:acme-abandoned'].actor, by['patch:custom-patch'].actor, by['patch:mdva-1-patch'].actor],
+    ['decision', 'human-run', 'decision', 'human-run'])
+  assert.deepEqual(by['custom-code:acme-payment'].gates, ['exact-diff-approval', 'security-gate', 'security-review'])
+  assert.deepEqual(by['custom-code:acme-banner'].gates, ['exact-diff-approval', 'security-gate'])
+  assert.equal(by['custom-code:acme-banner'].expandsInAnalyze, true)
+  assert.ok(['third-party:acme-payment-gateway', 'composer:changes'].every((d) => by['custom-code:acme-banner'].dependsOn.includes(d)))
+  assert.equal(by['decommission:acme-legacy'].actor, 'decision')
+  assert.equal(by['custom-code:acme-payment'].complexity, 'High')
+  assert.deepEqual(plan.tasks.slice(-3).map((t) => t.id), ['checklist:frontend', 'checklist:testing', 'checklist:go-live'])
+  assert.deepEqual(plan.tasks.map((t) => t.order), plan.tasks.map((_, i) => i + 1))
+  const at = (id) => ids.indexOf(id)
+  for (const t of plan.tasks) for (const d of t.dependsOn) assert.ok(at(d) < at(t.id), `${t.id} comes after ${d}`)
+  assert.doesNotMatch(JSON.stringify(plan), /hours|effort|duration/i)
+  assert.throws(() => planTasks({ schemaVersion: 2 }), /not valid/)
+})
+
+test('task validation rejects cycles, missing dependencies, unsourced tasks, effort fields and dropped assessment rows', () => {
+  const a = taskAssessment()
+  const good = () => planTasks(a)
+  const errors = (mutate, assessment = a) => { const p = good(); mutate(p); return validateTasks(p, assessment) }
+  const find = (p, id) => p.tasks.find((t) => t.id === id)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('checklist:go-live') })[0], /dependency cycle/)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('nope:x') })[0], /missing task nope:x/)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('core:platform') })[0], /depends on itself/)
+  assert.match(errors((p) => { p.tasks.push({ ...find(p, 'core:platform') }) })[0], /duplicated/)
+  assert.match(errors((p) => { delete find(p, 'core:platform').source })[0], /source must name/)
+  assert.match(errors((p) => { find(p, 'core:platform').hours = 3 })[0], /effort\/duration figures are not allowed/)
+  assert.match(errors((p) => { find(p, 'core:platform').actor = 'robot' })[0], /actor must be/)
+  assert.match(errors((p) => { find(p, 'core:platform').status = 'maybe' })[0], /status must be/)
+  assert.match(errors((p) => { find(p, 'core:platform').gates = ['skip-everything'] })[0], /gates must only contain/)
+  assert.match(errors((p) => { find(p, 'custom-code:acme-banner').gates = [] })[0], /exact-diff-approval/)
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'gap:2') }).some((e) => /assessment gap 2 has no task/.test(e)))
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'third-party:acme-stuck') }).some((e) => /acme\/stuck.*no task/.test(e)))
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'custom-code:acme-banner') }).some((e) => /Acme_Banner has no task/.test(e)))
+  assert.deepEqual(validateTasks({ schemaVersion: 1, tasks: [] }), ['tasks must be a non-empty array'])
+  assert.deepEqual(validateTasks([]), ['root must be an object'])
+})
+
+test('plan-tasks and validate-tasks work from the command line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-tasks-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    writeFileSync(join(dir, 'assessment.json'), JSON.stringify(taskAssessment()))
+    const planned = spawnSync(process.execPath, [tool, 'plan-tasks', join(dir, 'assessment.json'), '--fingerprint', 'b'.repeat(64)], { encoding: 'utf8' })
+    assert.equal(planned.status, 0, planned.stderr)
+    writeFileSync(join(dir, 'tasks.json'), planned.stdout)
+    const ok = spawnSync(process.execPath, [tool, 'validate-tasks', join(dir, 'tasks.json'), '--assessment', join(dir, 'assessment.json')], { encoding: 'utf8' })
+    assert.deepEqual([ok.status, JSON.parse(ok.stdout).valid], [0, true])
+    const broken = JSON.parse(planned.stdout)
+    broken.tasks[0].dependsOn = [broken.tasks[0].id]
+    writeFileSync(join(dir, 'broken.json'), JSON.stringify(broken))
+    assert.equal(spawnSync(process.execPath, [tool, 'validate-tasks', join(dir, 'broken.json')], { encoding: 'utf8' }).status, 2)
+    assert.equal(spawnSync(process.execPath, [tool, 'plan-tasks', join(dir, 'assessment.json'), '--fingerprint', 'zz'], { encoding: 'utf8' }).status, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('the evidence fingerprint changes with every input the evidence depends on and refuses unidentifiable state', () => {

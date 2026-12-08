@@ -194,3 +194,12 @@ test('analysis checks the evidence fingerprint before reusing a scan', () => {
     assert.match(text, /stale\s+evidence is never reused/, file);
   }
 });
+
+test('planning derives and validates the task list from the assessment without writing it from the helper', () => {
+  for (const file of ['.claude/commands/upgrade-hop.md', '.github/skills/upgrade-hop/SKILL.md']) {
+    const text = read(file);
+    assert.match(text, /assess_tools\.mjs plan-tasks context\/upgrade-assessment\.json/, file);
+    assert.match(text, /assess_tools\.mjs validate-tasks/, file);
+    assert.match(text, /the helper only\s+prints/, file);
+  }
+});

@@ -183,6 +183,8 @@ encryptionDecision: ~
 ## Reports
 <!-- Paths to generated reports. Roadmap = all-hop overview. Hop-version reports = detailed, per-hop, separate files. -->
 
+tasksPath: ~
+# context/upgrade-tasks.json once Plan has derived and validated the task list from the assessment
 roadmapReportPath: ~
 hopVersionReports: {}
 <!-- keyed by targetVersion, e.g. { "2.4.7": { pre: ".github/reports/hop-1-...-plan.html", post: ".github/reports/hop-1-...-result.html" } } -->

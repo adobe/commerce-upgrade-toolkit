@@ -203,6 +203,22 @@ Keep encryption decisions unresolved (`~`) and label the plan "defaulted - unrev
 `/upgrade-hop-execute` Gate 4 collects the human review. This is not execution/diff consent;
 missing evidence cannot be approved into a verified fact.
 
+### Step 4b: Task sequence (when an assessment exists)
+
+If `context/upgrade-assessment.json` exists for this version pair (check its fingerprint as in Analysis Step 2),
+derive the ordered task list from it instead of re-researching: services, the core platform upgrade, Composer
+changes, third-party and patch decisions, custom-code compatibility, decommission decisions, then the
+frontend, testing and go-live checklists. Every open assessment gap becomes a decision task; nothing is dropped.
+```bash
+node .github/scripts/assess_tools.mjs plan-tasks context/upgrade-assessment.json --fingerprint {assessmentFingerprint} > /tmp/tasks.json
+node .github/scripts/assess_tools.mjs validate-tasks /tmp/tasks.json --assessment context/upgrade-assessment.json
+```
+Persist the validated result as `context/upgrade-tasks.json` under the standing metadata scope (the helper only
+prints). Third-party, patch and service tasks are human-run or decisions; only the platform upgrade and
+custom-code tasks are agent-proposed, each behind its listed gates (exact-diff approval, security gate and
+review). Custom-code tasks are expanded per finding in Analysis. Present the sequence for review; it authorizes
+no execution. No effort or duration figures. Without an assessment, skip this step.
+
 ### Step 5: Write State
 
 If environment detection is incomplete or a production signal withdrew the standing profile,
