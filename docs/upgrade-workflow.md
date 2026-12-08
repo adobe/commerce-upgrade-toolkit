@@ -57,24 +57,24 @@ report **UCT: Not attempted**, not failed or blocked by a scanner.
 
 ## Recommended process
 
-1. **Plan with `/upgrade-hop`.** Supply known non-secret facts or skip unresolved inputs.
-   With approved discovery/review/write scope, the toolkit detects versions, researches hops
-   and saves the roadmap. Otherwise it returns a provisional in-chat roadmap/checklist.
-   This is planning only; it does not require UCT or a running database.
-2. **Review the roadmap and select the next hop.** Use the next target in the approved
-   plan, not an arbitrary version. If the target or environment is unresolved, stop and
-   resolve it before analysis.
-3. **Analyze with `/upgrade-hop <version>`.** Approve the scan scope. The shared UCT gate
-   verifies an installed executable, captures the scan and normalizes supported evidence
-   before findings are classified and the pre-hop report is generated.
+1. **Assess with `/upgrade-hop`.** Supply the edition and a target, or let the tool recommend one
+   (it never picks silently). The toolkit always attempts the direct upgrade; it asks once, with
+   evidence, only if the target is unpublished or a documented restriction blocks a direct path.
+   With approved discovery/review/write scope it then writes a read-only assessment and report.
+   Otherwise it returns a provisional in-chat checklist.
+2. **Plan with `/upgrade-hop` again.** The ordered task list is derived from the assessment, with no
+   new research. Review it; it authorizes nothing.
+3. **Analyze with `/upgrade-hop` again.** The shared UCT gate verifies an installed executable and
+   normalizes supported evidence (the assessment's scan is reused when the evidence fingerprint
+   matches) before findings are classified and the pre-hop report is generated.
 4. **Review the findings and approve execution separately.** Resolve quarantine, missing
-   evidence and other execution blockers. Neither the roadmap nor a report authorizes fixes.
-5. **Run `/upgrade-hop-execute <version>`.** Pre-execution checks cover backups, environment,
+   evidence and other execution blockers. Neither the assessment, the plan nor a report authorizes fixes.
+5. **Run `/upgrade-hop-execute`.** Pre-execution checks cover backups, environment,
    encryption decisions and other prerequisites. Each change requires scoped approval;
    services/core upgrades and remediation are followed by chunk and post-hop validation.
-6. **Complete the hop and repeat.** Only after validation passes is the hop marked complete
-   and its post-hop report written. Analyze the next hop with `/upgrade-hop <nextVersion>`;
-   do not skip directly to its execution.
+6. **Complete the hop.** Only after validation passes is the hop marked complete and its post-hop
+   report written. If a confirmed intermediate version was upgraded to, the next `/upgrade-hop`
+   starts a new round at Assess for the original target.
 7. **Finish with the Deploy phase of `/upgrade-hop-execute`.** All planned hops must be complete and deferred
    items resolved or signed off. Readiness checks must pass before the deployment runbook
    is produced. Deployment itself remains human-operated.
@@ -86,15 +86,15 @@ the scan is reused when the evidence fingerprint matches. It does not replace th
 ## Process flow
 
 In diagram labels, `version` means a reviewed target release, not the literal word
-`version`. Hop analysis/execution must use the next target in the approved roadmap.
+`version`. Analysis and execution use the confirmed target (or the confirmed intermediate).
 
 ```mermaid
 flowchart TD
     Plan(["START: /upgrade-hop"]) --> Scope{"Live discovery scope<br/>approved and available?"}
     Scope -->|"No / unknown"| Provisional["Provisional in-chat roadmap or checklist<br/>Unknowns and blocked actions<br/>No project execution or unauthorized writes"]
     Provisional -->|"Resolve inputs and approve live scope"| Scope
-    Scope -->|"Yes"| Discover["Confirm local/dev scope<br/>Detect environment and versions<br/>Research and design hop sequence"]
-    Discover --> Roadmap["Write upgrade state and roadmap<br/>Planning only - no compatibility scan"]
+    Scope -->|"Yes"| Discover["Confirm local/dev scope<br/>Detect environment and versions<br/>Decide the target, direct first"]
+    Discover --> Roadmap["Assess, then Plan: write upgrade state, task list and roadmap<br/>Read-only"]
     Roadmap --> Target["Review roadmap<br/>Confirm the next planned target"]
     Target --> Analyse["/upgrade-hop version<br/>Approve scope and validate target against plan"]
     Target -.->|"Assess phase"| Assess["/upgrade-hop (Assess)<br/>Shared UCT gate; one scan"]

@@ -39,12 +39,12 @@ Core rules you always follow:
 
 ## Reports you produce
 
-**Roadmap report** (dispatched from `/upgrade-hop` planning mode):
+**Roadmap report** (dispatched from the Plan phase of `/upgrade-hop`):
 Fill `.github/skills/upgrade-hop-report/assets/upgrade-report-template.html` from `context/upgrade-state.md`
 and write to `output/upgrade-roadmap-{date}.html`. On later hops, update the same
 file's `{{HOP_PROGRESS_ROWS}}` status/link instead of creating a new file.
 
-**Hop-version pre-hop report** (dispatched from `/upgrade-hop` analysis mode):
+**Hop-version pre-hop report** (dispatched from the Analyze phase of `/upgrade-hop`):
 Apply the `upgrade-hop-report` skill's PRE-HOP REPORT section using
 `context/upgrade-state.md` and `context/upgrade-findings.md`. Write to
 `.github/reports/hop-{n}-{fromVersion}-{toVersion}-plan.html`.

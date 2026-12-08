@@ -149,8 +149,8 @@ In **agent chat, not the terminal**, run:
 /upgrade-hop
 ```
 
-This generates a planning-only roadmap. See the commands below for compatibility analysis
-and approved execution.
+This starts with a read-only compatibility assessment (edition and target first, or a
+recommended target). Run it again for each next phase. See the commands below for execution.
 
 ## Basic usage
 
@@ -159,13 +159,36 @@ for different tasks, not a script to paste as a mandatory sequence.
 
 | Command | Purpose |
 | --- | --- |
-| `/upgrade-hop [version]` | Assess, then Plan, then Analyze, one read-only phase per run. A bare run does the next phase; the first is a read-only compatibility assessment (HTML report only). Asks for the edition and target, or recommends a version. |
+| `/upgrade-hop [version] [--require component=minimum]` | Assess, then Plan, then Analyze, one read-only phase per run. A bare run does the next phase; the first is a read-only compatibility assessment (HTML report only). Asks for the edition and target, or recommends a version. `--require mariadb=10.6` finds the lowest release that meets a service requirement. |
 | `/upgrade-hop-execute [version]` | Apply approved changes for one hop, with validation and safety gates. After every hop is complete its Deploy phase produces readiness checks and a human-operated runbook; it does not deploy. |
 | `/upgrade-help [topic]` | Read-only guide: shows where your upgrade stands, the exact next command, and answers how-to questions from the [runbook](docs/upgrade-runbook.md). |
 
 Complete and validate each approved hop separately. The current agent session runs approved
 scans and normalization; the documentation agent composes reports. See the
 [workflow guide](docs/upgrade-workflow.md) for details.
+
+### Natural-language prompts
+
+You can also describe what you want in the agent chat. Your agent interprets the request (GitHub
+Copilot can select the matching skill from plain language; in Claude Code the slash command is the
+most reliable trigger, so use it if the workflow does not start). The toolkit always attempts the
+direct upgrade, recommends but never selects a target for you, and every approval gate still applies.
+
+| You say | What it starts |
+| --- | --- |
+| "Assess upgrading this project to Adobe Commerce 2.4.8." | `/upgrade-hop 2.4.8`: Assess phase |
+| "I want to upgrade but don't know which version. What do you recommend?" | `/upgrade-hop`: options with reasons, the recommended one pre-selected, you confirm |
+| "Upgrade straight to 2.4.9. Tell me if that is not possible." | `/upgrade-hop 2.4.9`: direct path; asks once, with evidence, only if it is blocked or unpublished |
+| "Adobe says our MariaDB is too old. What is the smallest upgrade that gets us to 10.6 or later?" | `/upgrade-hop --require mariadb=10.6`: lowest compliant release, or a services-only upgrade if your release already complies |
+| "Which third-party modules and patches will cause problems on the new version?" | Read the assessment report; ask follow-up questions about its rows |
+| "Continue with the upgrade." | `/upgrade-hop`: runs the next read-only phase, then stops |
+| "Where do things stand, and what should I do next?" | `/upgrade-help`: read-only status and the exact next command |
+| "How do I approve a sensitive change?" | `/upgrade-help approvals`: the exact `APPROVE <12 hex>` phrase you type yourself |
+| "The analysis looks good. Start fixing the first hop." | `/upgrade-hop-execute`: pre-execution gates and one confirmation before any change |
+| "Everything is fixed. Prepare the deployment runbook." | `/upgrade-hop-execute`: Deploy phase; produces a runbook you run yourself, deploys nothing |
+
+Never put credentials, keys or tokens in a prompt. A request in plain language is not an approval:
+backups, exact diffs, key rotation and production deployment stay human-confirmed steps.
 
 ## UCT assessment requirement
 

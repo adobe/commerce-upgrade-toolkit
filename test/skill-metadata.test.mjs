@@ -222,3 +222,16 @@ test('the retired /upgrade-assessment and /upgrade-deploy-prep commands are not 
     assert.match(text, /Phase: deploy. runs DEPLOY/, file);
   }
 });
+
+test('README prompts and docs only point at commands that exist', () => {
+  const commands = new Set(readdirSync(join(root, '.claude/commands')).map((name) => `/${name.replace(/\.md$/, '')}`));
+  assert.deepEqual([...commands].sort(), ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute']);
+  const readme = read('README.md');
+  assert.match(readme, /### Natural-language prompts/);
+  assert.match(readme, /Never put credentials, keys or tokens in a prompt/);
+  for (const file of ['README.md', 'docs/upgrade-runbook.md', 'docs/upgrade-workflow.md']) {
+    for (const [token] of read(file).matchAll(/(?<![\w.\/-])\/upgrade-[a-z-]+/g)) {
+      assert.ok(commands.has(token), `${file} mentions ${token}, which is not a command`);
+    }
+  }
+});
