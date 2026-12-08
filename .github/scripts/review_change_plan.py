@@ -81,17 +81,44 @@ def scope(root, policy, agent, kind, name):
     return contained(root, name, must_exist=False)
 
 
+PHP_BASE = ["php", "-n", "-d", "display_errors=0", "-d", "display_startup_errors=0",
+            "-d", "log_errors=0"]
+# Fixed, non-secret reason codes that may be shown to the operator on rejection.
+PHP_REASONS = frozenset({"php-tokenizer-unavailable", "php-helper-output-invalid"})
+
+
+def php_command():
+    """Request the tokenizer extension only when it is not already compiled in.
+
+    Loading a compiled-in tokenizer as a dynamic extension makes PHP print a startup warning
+    to stdout, which corrupts the helper's JSON.
+    """
+    probe = subprocess.run(
+        PHP_BASE + ["-r", "echo function_exists('token_get_all') ? '1' : '0';"],
+        text=True, capture_output=True, timeout=15, check=False)
+    if probe.returncode == 0 and probe.stdout.strip() == "1":
+        return PHP_BASE
+    return PHP_BASE + ["-d", "extension=tokenizer"]
+
+
 def php_risks(before, after):
     helper = HERE / "inspect_changed_php.php"
     require(not helper.is_symlink())
     try:
         result = subprocess.run(
-            ["php", "-n", "-d", "extension=tokenizer", str(helper)],
+            php_command() + [str(helper)],
             input=json.dumps({"before": before, "after": after}), text=True,
             capture_output=True, timeout=15, check=False)
-        require(result.returncode == 0)
-        return json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+        if result.returncode != 0:
+            raise ValueError("php-tokenizer-unavailable")
+        risks = json.loads(result.stdout)
+        if type(risks) is not dict or not {"introduced", "baselineCount"} <= set(risks):
+            raise ValueError("php-helper-output-invalid")
+        return risks
+    except ValueError as error:
+        raise ValueError(str(error) if str(error) in PHP_REASONS
+                         else "php-helper-output-invalid") from None
+    except (OSError, subprocess.SubprocessError):
         raise ValueError("php-tokenizer-unavailable") from None
 
 
@@ -352,14 +379,16 @@ def main():
                        "securityListing": security_listing,
                        "blockers": blockers, "changes": files if args.action == "audit" else reviews}))
         return 2 if blockers else 0
-    except (ValueError, OSError, KeyError, TypeError, RecursionError):
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as failure:
+        reason = str(failure)
         if root is not None:
             try:
                 audit(root, {"schemaVersion": 1, "event": "rejected",
                              "action": args.action, "planSha256": plan_hash})
             except (ValueError, OSError):
                 print("Audit failure; completion blocked.", file=sys.stderr)
-        print("Change review rejected; no authorization or patch applied.", file=sys.stderr)
+        print("Change review rejected%s; no authorization or patch applied." %
+              (" (%s)" % reason if reason in PHP_REASONS else ""), file=sys.stderr)
         return 1
 
 

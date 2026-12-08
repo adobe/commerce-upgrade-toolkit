@@ -630,3 +630,28 @@ test('canonical/generated policy, scripts, all roles and workflow gates remain i
   }
   assert.match(read('docs/upgrade-workflow.md'), /human creates\/executes script/);
 });
+
+test('PHP review adds the tokenizer flag only when needed and rejects polluted output', () => {
+  const dir = mkdtempSync(join(root, '.fake-php-test-'));
+  try {
+    writeFileSync(join(dir, 'php'), `#!/bin/sh
+for a in "$@"; do case "$a" in -r) probe=1;; extension=tokenizer) ext=1;; esac; done
+if [ -n "$probe" ]; then echo "$FAKE_TOKENIZER_BUILTIN"; exit 0; fi
+if [ -n "$ext" ] && [ "$FAKE_TOKENIZER_BUILTIN" = 1 ]; then echo "Warning: Unable to load dynamic library 'tokenizer'"; fi
+if [ "$FAKE_PHP_BAD_JSON" = 1 ]; then echo "not json"; exit 0; fi
+cat >/dev/null
+echo '{"introduced":[],"baselineCount":0}'
+`, { mode: 0o755 });
+    const risks = (builtin, extra = {}) => spawnSync(python, ['-B', '-c', `
+import sys
+sys.path.insert(0, ${JSON.stringify(join(root, '.claude/scripts'))})
+import review_change_plan as m
+try: print(m.php_risks("<?php\\n", "<?php\\n"))
+except ValueError as e: print("ERR", e)
+`], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`,
+      FAKE_TOKENIZER_BUILTIN: builtin, ...extra } });
+    assert.match(risks('1').stdout, /'baselineCount': 0/, 'a compiled-in tokenizer must not be loaded again');
+    assert.match(risks('0').stdout, /'baselineCount': 0/, 'a missing tokenizer is still requested');
+    assert.match(risks('1', { FAKE_PHP_BAD_JSON: '1' }).stdout, /ERR php-helper-output-invalid/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
