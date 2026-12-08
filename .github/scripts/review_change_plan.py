@@ -17,9 +17,9 @@ import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 
-from normalize_uct import (contained, escaped, unique_object, reject_constant, VERSION, PATTERNS,
-                           uct3_row_valid, read_file_bytes, validate_policy, open_directory_chain,
-                           verify_directory_chain)
+from normalize_uct import (contained, escaped, executable_hints, unique_object, reject_constant, VERSION,
+                           PATTERNS, uct3_row_valid, read_file_bytes, validate_policy,
+                           open_directory_chain, verify_directory_chain)
 from research_url import validate as validate_url
 
 HERE = Path(__file__).absolute().parent
@@ -415,6 +415,9 @@ def main():
                 print("Audit failure; completion blocked.", file=sys.stderr)
         print("Change review rejected%s; no authorization or patch applied." %
               (" (%s)" % reason if reason in PHP_REASONS else ""), file=sys.stderr)
+        if reason == "php-tokenizer-unavailable":
+            for hint in executable_hints("php"):
+                print("HINT: " + hint, file=sys.stderr)
         return 1
 
 

@@ -121,6 +121,18 @@ test('a completed review leaves a plan-bound receipt and a rejected one does not
     assert.equal(existsSync(receipt(JSON.stringify(plan))), false);
   }));
 
+test('a PHP change reviewed without php explains where it looked and writes no receipt', () =>
+  fixture((dir, plan) => {
+    const emptyBin = join(dir, 'empty-bin');
+    mkdirSync(emptyBin);
+    change(dir, plan, 'app/code/Example/Module/Model/Fix.php', '<?php\n', '<?php\n// changed\n');
+    const result = run(dir, plan, 'review', [], { env: { ...process.env, PATH: emptyBin } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Change review rejected \(php-tokenizer-unavailable\)/);
+    assert.match(result.stderr, new RegExp(`HINT: php not found on PATH \\(searched: ${emptyBin}\\)`));
+    assert.equal(existsSync(join(dir, `.commerce-upgrade/review/review-receipt-${sha(JSON.stringify(plan)).slice(0, 12)}.json`)), false);
+  }));
+
 test('QA, DevOps, documentation and orchestrator legitimate scopes remain usable', () =>
   fixture((dir, plan) => {
     for (const [agent, path] of [

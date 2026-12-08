@@ -24,7 +24,8 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
-from normalize_uct import contained, escaped, read_file_bytes, unique_object, reject_constant
+from normalize_uct import (contained, escaped, executable_hints, read_file_bytes, unique_object,
+                           reject_constant)
 
 HERE = Path(__file__).absolute().parent
 RANKS = {"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
@@ -107,6 +108,10 @@ def now():
 
 # ---------------------------------------------------------------- scanning
 
+# Filled when the scanner binary cannot be started; shown by render() next to its blocker.
+SCANNER_HINTS = []
+
+
 def scanner_argv(policy, stage, override):
     template = override if override is not None else policy["scanner"]["command"]
     mapping = {"{rules}": str(rules_path()), "{target}": "."}
@@ -165,6 +170,7 @@ def run_scanner(policy, stage, override, names=()):
     except subprocess.TimeoutExpired:
         raise GateError("scanner-timeout") from None
     except (OSError, ValueError):
+        SCANNER_HINTS[:] = executable_hints(argv[0]) if argv else []
         raise GateError("scanner-unavailable") from None
     if result.returncode != 0:
         raise GateError("scanner-failed")
@@ -380,6 +386,8 @@ def render(report):
              "Blocks at or above %s" % report["blockAtOrAbove"]]
     for blocker in report["blockers"]:
         lines.append("BLOCKER: " + blocker)
+        if blocker == "scanner-unavailable":
+            lines.extend("HINT: " + hint for hint in SCANNER_HINTS)
     if report["findings"]:
         lines.append("%-9s %-40s %-28s %s" % ("SEVERITY", "LOCATION", "RULE", "REMEDIATION"))
     for f in report["findings"]:

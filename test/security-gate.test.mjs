@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -591,4 +591,26 @@ test('the gate never accepts a plan whose review did not complete', () => fixtur
 
   writeReceipt(dir, other.sha);
   assert.equal(gate(dir, 'gate', [other.rel]).status, OK);
+}));
+
+test('a missing scanner explains the searched PATH and reports an install found elsewhere', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: PLAIN, before: null, after: php }] });
+  const home = join(dir, 'home');
+  put(home, '.local/bin/ghost-semgrep', '#!/bin/sh\n');
+  chmodSync(join(home, '.local/bin/ghost-semgrep'), 0o755);
+  const run = (command, env) => spawnSync('python3', ['-B', gateScript, 'gate', plan.rel, '--project-root', dir,
+    '--scanner-cmd', JSON.stringify(command)], { encoding: 'utf8', env: { ...process.env, ...env } });
+
+  const found = run(['ghost-semgrep'], { HOME: home, PATH: '/usr/bin:/bin' });
+  assert.equal(found.status, BLOCKED);
+  assert.match(found.stdout, /BLOCKER: scanner-unavailable/);
+  assert.match(found.stdout, /HINT: ghost-semgrep not found on PATH \(searched: \/usr\/bin:\/bin\)/);
+  assert.match(found.stdout, new RegExp(`HINT: found ${join(home, '.local/bin/ghost-semgrep')}, but .* is not on PATH`));
+
+  const absent = run(['ghost-semgrep'], { HOME: join(dir, 'empty-home'), PATH: '/usr/bin:/bin' });
+  assert.match(absent.stdout, /HINT: ghost-semgrep not found on PATH/);
+  assert.doesNotMatch(absent.stdout, /HINT: found/);
+
+  const onPath = run(['ghost-semgrep'], { HOME: home, PATH: `${join(home, '.local/bin')}:/usr/bin` });
+  assert.doesNotMatch(onPath.stdout, /HINT: found/, 'an install already on PATH is not reported as elsewhere');
 }));
