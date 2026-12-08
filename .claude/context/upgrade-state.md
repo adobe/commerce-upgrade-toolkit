@@ -6,6 +6,10 @@
 fromVersion: ~
 toVersion: ~
 scanDate: ~
+assessmentFingerprint: ~
+# sha256 from `assess_tools.mjs fingerprint ...`: the exact project state the current evidence was produced for
+assessmentInputs: ~
+# the same fingerprint's inputs as one-line JSON, so a mismatch can say what changed
 phase: new
 # phases: new | env-ready | scanned | analysed | planned | install-ready | fixing | validated | regression
 

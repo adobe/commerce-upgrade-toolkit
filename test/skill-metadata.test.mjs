@@ -186,3 +186,11 @@ test('the execute workflow gives the exact typed-approval phrase and never treat
   }
   assert.match(read('docs/upgrade-runbook.md'), /Typing only `APPROVE` is rejected/);
 });
+
+test('analysis checks the evidence fingerprint before reusing a scan', () => {
+  for (const file of ['.claude/commands/upgrade-hop.md', '.github/skills/upgrade-hop/SKILL.md']) {
+    const text = read(file);
+    assert.match(text, /assess_tools\.mjs fingerprint \. --target \{targetVersion\}/, file);
+    assert.match(text, /stale\s+evidence is never reused/, file);
+  }
+});

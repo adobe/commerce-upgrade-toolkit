@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -601,6 +601,129 @@ test('the Composer upgrade method follows what the project can actually do', () 
   assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
   assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
   assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
+})
+
+test('the evidence fingerprint changes with every input the evidence depends on and refuses unidentifiable state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fingerprint-'))
+  try {
+    const lock = (version) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version }] }))
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/b"}')
+    lock('2.4.7-p3')
+    const git = (head = 'a'.repeat(40), dirty = false) => () => ({ head, dirty })
+    const opts = { target: '2.4.8', uctVersion: '3.0.1', uctFlags: '--ignore-current-version-compatibility-issues', targetPhp: '8.4', git: git() }
+    const base = evidenceFingerprint(root, opts)
+    assert.equal(base.reusable, true, base.blockers.join())
+    assert.match(base.fingerprint, /^[0-9a-f]{64}$/)
+    assert.equal(base.inputs.fromVersion, '2.4.7-p3')
+    assert.equal(evidenceFingerprint(root, opts).fingerprint, base.fingerprint, 'deterministic')
+    assert.equal(evidenceFingerprint(root, { ...opts, uctFlags: ' --ignore-current-version-compatibility-issues ' }).fingerprint, base.fingerprint)
+    assert.equal(normalizeUctFlags('--b --a=1 --b'), '--a=1 --b', 'flag order and duplicates do not matter')
+
+    const differs = (change, label) => assert.notEqual(evidenceFingerprint(root, { ...opts, ...change }).fingerprint, base.fingerprint, label)
+    differs({ target: '2.4.9' }, 'target')
+    differs({ uctVersion: '3.0.2' }, 'uct version')
+    differs({ uctFlags: '' }, 'uct flags')
+    differs({ targetPhp: '8.5' }, 'target php')
+    differs({ git: git('b'.repeat(40)) }, 'git head')
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/c"}')
+    differs({}, 'composer.json')
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/b"}')
+    lock('2.4.7-p4')
+    differs({}, 'composer.lock and the installed version')
+    assert.equal(evidenceFingerprint(root, opts).inputs.fromVersion, '2.4.7-p4')
+    lock('2.4.7-p3')
+
+    const dirty = evidenceFingerprint(root, { ...opts, git: git('a'.repeat(40), true) })
+    assert.equal(dirty.reusable, false)
+    assert.match(dirty.blockers[0], /uncommitted changes/)
+    assert.match(evidenceFingerprint(root, { ...opts, git: git(null, null) }).blockers[0], /git HEAD is unknown/)
+    rmSync(join(root, 'composer.lock'))
+    const noLock = evidenceFingerprint(root, opts)
+    assert.equal(noLock.reusable, false)
+    assert.ok(noLock.blockers.some((b) => /composer\.lock/.test(b)))
+
+    for (const bad of [{ target: 'latest' }, { uctVersion: 'x' }, { targetPhp: '8' }, { uctFlags: '--ok; rm -rf /' }]) {
+      assert.throws(() => evidenceFingerprint(root, { ...opts, ...bad }), /bad/)
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('checking a recorded fingerprint reports match, what changed, or that nothing can be reused', () => {
+  const current = { fingerprint: 'f'.repeat(64), reusable: true, blockers: [],
+    inputs: { schema: 1, fromVersion: '2.4.7-p3', targetVersion: '2.4.8', gitHead: 'b'.repeat(40), composerLockSha256: 'c'.repeat(64), targetPhp: '8.4' } }
+  const state = (fp, inputs) => `assessmentFingerprint: ${fp}\nassessmentInputs: ${inputs}\n`
+  assert.equal(checkFingerprint('', current).status, 'none')
+  assert.equal(checkFingerprint(state('f'.repeat(64), '~'), current).status, 'match')
+  const old = { ...current.inputs, gitHead: 'a'.repeat(40), targetPhp: '8.3' }
+  const changed = checkFingerprint(state('e'.repeat(64), JSON.stringify(old)), current)
+  assert.deepEqual([changed.status, changed.changed], ['changed', ['gitHead', 'targetPhp']])
+  assert.match(changed.reason, /changed: gitHead, targetPhp/)
+  const opaque = checkFingerprint(state('e'.repeat(64), 'not json'), current)
+  assert.deepEqual([opaque.status, opaque.changed], ['changed', []])
+  assert.match(opaque.reason, /cannot be itemised/)
+  const blocked = checkFingerprint(state('f'.repeat(64), '~'), { ...current, reusable: false, blockers: ['git HEAD is unknown'] })
+  assert.deepEqual([blocked.status, blocked.reason], ['not-reusable', 'git HEAD is unknown'], 'an equal hash is not enough when the state is unidentifiable')
+})
+
+test('a real git repository is identified by HEAD and tracked changes, and the CLI checks the recorded fingerprint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fingerprint-git-'))
+  try {
+    const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' })
+    assert.equal(git('init', '-q').status, 0)
+    mkdirSync(join(root, '.github/context'), { recursive: true })
+    writeFileSync(join(root, '.github/context/.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-community-edition', version: '2.4.7' }] }))
+    git('add', '.'); assert.equal(git('commit', '-q', '-m', 'init').status, 0)
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const flags = ['--target', '2.4.8', '--uct-version', '3.0.1', '--target-php', '8.4']
+    const run = (...extra) => spawnSync(process.execPath, [tool, 'fingerprint', root, ...flags, ...extra], { encoding: 'utf8' })
+
+    const first = run()
+    assert.equal(first.status, 0, first.stdout)
+    const fp = JSON.parse(first.stdout)
+    assert.equal(fp.reusable, true)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${fp.fingerprint}\nassessmentInputs: ${JSON.stringify(fp.inputs)}\n`)
+    git('add', '.'); git('commit', '-q', '-m', 'state')
+    assert.equal(JSON.parse(run('--check').stdout).check.status, 'changed', 'the new commit changed HEAD')
+
+    const rec = JSON.parse(run().stdout)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${rec.fingerprint}\nassessmentInputs: ${JSON.stringify(rec.inputs)}\n`)
+    const dirtyState = JSON.parse(run('--check').stdout)
+    assert.equal(dirtyState.check.status, 'not-reusable', 'an uncommitted state file is a tracked change')
+    git('add', '.'); git('commit', '-q', '-m', 'record')
+    const recordedAfter = JSON.parse(run().stdout)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${recordedAfter.fingerprint}\nassessmentInputs: ${JSON.stringify(recordedAfter.inputs)}\n`)
+    writeFileSync(join(root, 'composer.json'), '{"changed":true}')
+    const dirty = run()
+    assert.equal(dirty.status, 2)
+    assert.equal(JSON.parse(dirty.stdout).reusable, false)
+    assert.equal(spawnSync(process.execPath, [tool, 'fingerprint', root, '--target', 'x', '--uct-version', '3.0.1', '--target-php', '8.4'], { encoding: 'utf8' }).status, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('next-steps treats evidence as stale once the project changed after it was recorded', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-fp-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    const lock = (v) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version: v }] }))
+    lock('2.4.7')
+    const sha = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex')
+    const inputs = { fromVersion: '2.4.7', composerLockSha256: sha('composer.lock'), composerJsonSha256: sha('composer.json') }
+    const state = `fromVersion: 2.4.7\ntoVersion: 2.4.8\nphase: planned\nassessmentFingerprint: ${'a'.repeat(64)}\nassessmentInputs: ${JSON.stringify(inputs)}\n`
+    writeFileSync(join(ctx, 'upgrade-state.md'), state)
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), validNormalized('2.4.8'))
+    assert.equal(scanEvidence(ctx, state, { projectRoot: root }).status, 'valid')
+    lock('2.4.7-p1')
+    const stale = scanEvidence(ctx, state, { projectRoot: root })
+    assert.equal(stale.status, 'stale')
+    assert.match(stale.reasons[0], /composerLockSha256, fromVersion/)
+    assert.match(nextSteps(root).steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
+    assert.equal(scanEvidence(ctx, state.replace(/assessmentInputs:.*\n/, 'assessmentInputs: ~\n'), { projectRoot: root }).status, 'valid', 'without recorded inputs the existing checks apply')
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('backup references must be external, credential-free labels', () => {

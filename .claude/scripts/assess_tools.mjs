@@ -24,6 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
+//   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
 //   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
@@ -1009,7 +1010,7 @@ function stateField(text, name) {
 // status: none | valid | quarantined | invalid | stale
 const NORMALIZED_KEYS = ['accepted', 'blocked', 'counts', 'normalizerVersion', 'quarantine', 'rawSha256', 'targetVersion']
 
-export function scanEvidence(contextDir, stateText) {
+export function scanEvidence(contextDir, stateText, { projectRoot = null } = {}) {
   const file = join(contextDir, 'upgrade-findings.normalized.json')
   const text = safeFile(file, 64 * 1024 * 1024)
   if (text === null) return { status: 'none', reasons: [], quarantined: 0 }
@@ -1028,6 +1029,20 @@ export function scanEvidence(contextDir, stateText) {
   const target = stateField(stateText, 'toVersion')
   if (target && report.targetVersion !== target) {
     return { status: 'stale', quarantined, reasons: [`the report is for ${report.targetVersion}, but the target is ${target}`] }
+  }
+  // Evidence recorded with a fingerprint is also stale once the project's dependency files or installed
+  // version differ from the recorded inputs. Files only: no commands run here (the full check includes git).
+  const recorded = stateField(stateText, 'assessmentInputs')
+  if (projectRoot && recorded) {
+    let before = null
+    try { before = JSON.parse(recorded) } catch { /* unreadable record: handled as unrecorded */ }
+    if (before && typeof before === 'object') {
+      const now = { composerLockSha256: plainFileSha(join(projectRoot, 'composer.lock')),
+        composerJsonSha256: plainFileSha(join(projectRoot, 'composer.json')),
+        fromVersion: installedCommerceVersion(projectRoot).version }
+      const changed = Object.keys(now).filter((k) => k in before && before[k] !== now[k])
+      if (changed.length) return { status: 'stale', quarantined, reasons: [`the project changed since the evidence was recorded (${changed.join(', ')})`] }
+    }
   }
   const raw = safeFile(join(contextDir, 'upgrade-findings.json'), 64 * 1024 * 1024)
   if (raw !== null && createHash('sha256').update(raw).digest('hex') !== report.rawSha256) {
@@ -1283,6 +1298,74 @@ export function validateState(stateText, projectRoot) {
   return { valid: errors.length === 0, errors }
 }
 
+// Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
+// reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
+// Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
+const FP_SCHEMA = 1
+const sha256 = (data) => createHash('sha256').update(data).digest('hex')
+const UCT_VERSION = /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?$/
+const PHP_TOKEN = /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/
+const UCT_FLAG = /^--?[a-z][a-z0-9-]*(?:=[A-Za-z0-9._:-]+)?$/
+
+function plainFileSha(path) {
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_BYTES) return null
+    return sha256(readFileSync(path))
+  } catch { return null }
+}
+
+function gitFacts(root) {
+  const run = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 15000,
+    stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: process.env.PATH || '/usr/bin:/bin', LC_ALL: 'C',
+      GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } })
+  try {
+    const head = run(['rev-parse', 'HEAD']).trim()
+    if (!/^[0-9a-f]{40,64}$/.test(head)) return { head: null, dirty: null }
+    return { head, dirty: run(['status', '--porcelain', '--untracked-files=no']).trim().length > 0 }
+  } catch { return { head: null, dirty: null } }
+}
+
+export function normalizeUctFlags(flags) {
+  const tokens = String(flags || '').split(/\s+/).filter(Boolean)
+  for (const t of tokens) if (!UCT_FLAG.test(t)) throw new Error(`bad UCT flag: ${t}`)
+  return [...new Set(tokens)].sort().join(' ')
+}
+
+export function evidenceFingerprint(projectDir, { target, uctVersion, uctFlags = '', targetPhp, git = gitFacts } = {}) {
+  if (!COMMERCE_VERSION.test(target || '')) throw new Error('bad target version')
+  if (!UCT_VERSION.test(uctVersion || '')) throw new Error('bad UCT version')
+  if (!PHP_TOKEN.test(targetPhp || '')) throw new Error('bad target PHP version')
+  const root = resolve(projectDir)
+  const installed = installedCommerceVersion(root)
+  const g = git(root)
+  const inputs = { schema: FP_SCHEMA, fromVersion: installed.version, edition: installed.edition, targetVersion: target,
+    composerLockSha256: plainFileSha(join(root, 'composer.lock')), composerJsonSha256: plainFileSha(join(root, 'composer.json')),
+    gitHead: g.head, uctVersion, uctFlags: normalizeUctFlags(uctFlags), targetPhp }
+  const blockers = []
+  if (installed.status !== 'resolved') blockers.push(`installed version is ${installed.status}`)
+  if (!inputs.composerLockSha256) blockers.push('composer.lock is missing or unreadable')
+  if (!g.head) blockers.push('git HEAD is unknown')
+  if (g.dirty) blockers.push('tracked files have uncommitted changes, so this state cannot be identified by HEAD')
+  const canonical = JSON.stringify(Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : 1))))
+  return { fingerprint: sha256(canonical), inputs, reusable: blockers.length === 0, blockers }
+}
+
+// Compare the current fingerprint with the one recorded in upgrade-state.md (assessmentFingerprint plus
+// its inputs on one line as JSON). Anything but an exact, reusable match means the evidence must be re-run.
+export function checkFingerprint(stateText, current) {
+  const stored = stateField(stateText, 'assessmentFingerprint')
+  if (!stored) return { status: 'none', changed: [], reason: 'no fingerprint is recorded; run the scan' }
+  if (!current.reusable) return { status: 'not-reusable', changed: [], reason: current.blockers.join('; ') }
+  if (stored === current.fingerprint) return { status: 'match', changed: [], reason: 'nothing the evidence depends on has changed' }
+  let before = null
+  try { before = JSON.parse(stateField(stateText, 'assessmentInputs') || 'null') } catch { /* fall through */ }
+  const changed = before && typeof before === 'object'
+    ? Object.keys(current.inputs).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(current.inputs[k]))
+    : []
+  return { status: 'changed', changed, reason: changed.length ? `changed: ${changed.join(', ')}` : 'the recorded inputs are unavailable, so the change cannot be itemised' }
+}
+
 /**
  * Read-only guided status: inspects fixed, non-secret project paths and returns ordered next
  * actions. It never runs commands, probes containers or reads credentials; "todo" items are
@@ -1336,7 +1419,7 @@ export function nextSteps(projectDir, { agent } = {}) {
   try { uct = prereq ? uctPrerequisite(JSON.parse(prereq)) : null } catch { /* invalid record */ }
   let hostUct = false
   try { hostUct = lstatSync(join(root, 'var', 'commerce-upgrade', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
-  const evidence = scanEvidence(contextDir, stateText)
+  const evidence = scanEvidence(contextDir, stateText, { projectRoot: root })
   const normalized = evidence.status === 'valid' || evidence.status === 'quarantined'
   if (uct?.scanAllowed) add('uct', 'done', `UCT verified (${uct.mode})`, null)
   // A normalized report can only exist if UCT ran and its output was captured, which is stronger
@@ -1581,6 +1664,22 @@ function main(argv) {
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
         wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
       console.log(escaped(result))
+    } else if (cmd === 'fingerprint' && args.length >= 1) {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const result = evidenceFingerprint(args[0], { target: opt('--target'), uctVersion: opt('--uct-version'),
+        uctFlags: opt('--uct-flags') || '', targetPhp: opt('--target-php') })
+      if (args.includes('--check')) {
+        const agent = opt('--agent')
+        if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+        const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+          safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+        if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+        const check = checkFingerprint(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), result)
+        console.log(escaped({ ...result, check }))
+        return check.status === 'match' ? 0 : 2
+      }
+      console.log(escaped(result))
+      return result.reusable ? 0 : 2
     } else if (cmd === 'state-validate' && args.length >= 1) {
       const i = args.indexOf('--agent')
       const agent = i > 0 ? args[i + 1] : undefined
@@ -1629,7 +1728,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

@@ -266,6 +266,16 @@ metapackage procedure, not a bare requested version. Check shared verified refer
 pair cache for `knownBreakers`; query only missing scoped breaking-change/release evidence.
 Cache candidates are project-only proposals, never authority.
 
+**Evidence fingerprint.** Before reusing any scan, check what it was produced for:
+```bash
+node .github/scripts/assess_tools.mjs fingerprint . --target {targetVersion} --uct-version {uctVersion} --uct-flags "{flags}" --target-php {targetPhp} --check --agent github-copilot
+```
+Exit 0 (`match`) means nothing the evidence depends on changed (installed version, target, `composer.json`/
+`composer.lock`, git HEAD, UCT version and flags, target PHP): reuse it. `changed` lists what differs,
+`not-reusable` (for example uncommitted tracked changes or an unknown HEAD) and `none` mean re-run; stale
+evidence is never reused. After a fresh scan, record `assessmentFingerprint` and `assessmentInputs` (one-line
+JSON) from the same command without `--check`, under the standing metadata scope.
+
 For matching target cache without `--rescan`, re-normalize raw capture and validate intended
 version pair before reuse; raw/old normalized data is not trusted by filename alone.
 Otherwise use `uct-install` Step 5's `capture_uct.py` invocation. No final-path redirection,
