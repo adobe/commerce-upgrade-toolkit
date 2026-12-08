@@ -124,7 +124,10 @@ never read `.env`/`env.php` or request credentials.
 
 Unknown current/target/edition -> unversioned checklist and missing inputs, not guessed
 latest versions. Supplied but unverified versions -> provisional hops.
-For Cloud, `fromVersion` is the live installed version (`bin/magento --version`). A differing
+`fromVersion` is the installed product version, resolved from the locked product package in `composer.lock`
+(`node .claude/scripts/assess_tools.mjs installed-version . --cli <bin/magento --version>`; exit 0 = resolved).
+It is never the Cloud metapackage version. A `review` result (lock and live CLI disagree, or both product
+packages locked) is shown to the human, not silently resolved. A differing
 metapackage pin is recorded as `versionDivergence` and never blocks planning; target resolution still
 follows `upgrade-uca-scan`'s Cloud metapackage procedure.
 

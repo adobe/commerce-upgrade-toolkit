@@ -92,10 +92,12 @@ Live versions override tags/path guesses; preserve discrepancies, no silent merg
 
 **A Cloud metapackage pin that differs from the installed product is not an environment
 mismatch.** The `composer.lock` metapackage version and the installed product/CLI version can
-legitimately differ (for example 2.4.8-p2 vs 2.4.8-p5). Record it as
-`versionDivergence: metapackage {X} vs installed {Y}` (informational), take the installed version
-from the live `bin/magento --version`, and list reconciling the pin as a follow-up for the
-human. It never goes in `envMismatches` and never makes `status` incomplete or blocks planning.
+legitimately differ (for example metapackage 2.4.7 vs product 2.4.7-p3). Record it as
+`versionDivergence: metapackage {X} vs installed {Y}` (informational). The installed version is the
+locked `magento/product-enterprise-edition` (or `product-community-edition`) version, never the
+metapackage: run `node .github/scripts/assess_tools.mjs installed-version . --cli <bin/magento --version>`.
+Exit 0 is `resolved`; `review` (lock and live CLI differ, or both products locked) goes to the human and
+neither value is silently chosen. List reconciling the pin as a follow-up for the human. It never goes in `envMismatches` and never makes `status` incomplete or blocks planning.
 
 ## Step 4 — Cloud runtime and template (live, not just composer.json)
 

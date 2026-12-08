@@ -21,6 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json>
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
+//   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
@@ -999,6 +1000,45 @@ function stateField(text, name) {
   return value === '' || value === '~' ? null : value
 }
 
+// Installed Adobe Commerce / Magento Open Source version, taken from the product package locked in
+// composer.lock. The Cloud metapackage pins a supported range (for example 2.4.7 while the product is
+// 2.4.7-p3), so it is reported separately and is never used as the installed version.
+const COMMERCE_VERSION = /^\d+\.\d+\.\d+(-p\d+)?$/
+const PRODUCT_PACKAGES = { enterprise: 'magento/product-enterprise-edition', community: 'magento/product-community-edition' }
+
+export function installedCommerceVersion(projectDir, { cliVersion = null } = {}) {
+  const reasons = []
+  let lock = null
+  try { lock = readJson(join(projectDir, 'composer.lock')) } catch { /* handled below */ }
+  const unknown = (why) => ({ status: 'unknown', version: null, source: null, edition: 'unknown',
+    metapackageVersion: null, versionDivergence: null, reasons: [why, ...reasons] })
+  if (!lock || !Array.isArray(lock.packages)) return unknown('composer.lock is missing or unreadable')
+  const clean = (v) => (typeof v === 'string' ? v.replace(/^v/, '') : null)
+  const locked = (name) => clean(lock.packages.find((p) => p && p.name === name)?.version)
+  const ent = locked(PRODUCT_PACKAGES.enterprise)
+  const com = locked(PRODUCT_PACKAGES.community)
+  const base = locked('magento/magento2-base')
+  const meta = locked('magento/magento-cloud-metapackage')
+  const edition = meta ? 'cloud' : ent ? 'enterprise' : com ? 'community' : 'unknown'
+  let name = null
+  let version = null
+  if (ent && com && ent !== com) reasons.push(`both product packages are locked with different versions (enterprise ${ent}, community ${com})`)
+  if (ent) { name = PRODUCT_PACKAGES.enterprise; version = ent } else if (com) { name = PRODUCT_PACKAGES.community; version = com }
+  else if (base) { name = 'magento/magento2-base'; version = base; reasons.push('no product package locked: using magento2-base, which does not establish the edition') }
+  if (!version) return { ...unknown('no Magento product package is locked'), metapackageVersion: meta }
+  let status = 'resolved'
+  if (!COMMERCE_VERSION.test(version)) { reasons.push(`locked version "${version}" is not a release version`); status = 'unknown' }
+  if (ent && com && ent !== com) status = 'review'
+  if (name === 'magento/magento2-base' && status === 'resolved') status = 'review'
+  if (status !== 'unknown' && cliVersion) {
+    const cli = clean(cliVersion)
+    if (cli !== version) { reasons.push(`live bin/magento --version reports ${cli} but composer.lock has ${version}`); status = 'review' }
+  }
+  const divergence = meta && version && meta !== version ? `metapackage ${meta} vs installed ${version}` : null
+  return { status, version: status === 'unknown' ? null : version, source: `composer.lock:${name}`, edition,
+    metapackageVersion: meta, versionDivergence: divergence, reasons }
+}
+
 // Pre-execution gates in the order they must pass. Each is recorded in upgrade-state.md as a flat
 // key (~ | passed | blocked); the overall status is always derived here, never trusted from the file.
 export const GATES = [
@@ -1308,6 +1348,13 @@ function main(argv) {
       const result = nextSteps(args[0], { agent })
       // Text mode prints only fixed strings and regex-validated names (no free text from files).
       console.log(args.includes('--text') ? renderSteps(result) : escaped(result))
+    } else if (cmd === 'installed-version' && args.length >= 1) {
+      const i = args.indexOf('--cli')
+      const cli = i > 0 ? args[i + 1] : null
+      if (cli !== null && !COMMERCE_VERSION.test(cli || '')) throw new Error('bad --cli version')
+      const result = installedCommerceVersion(args[0], { cliVersion: cli })
+      console.log(escaped(result))
+      return result.status === 'resolved' ? 0 : 2
     } else if (cmd === 'gates' && args.length >= 1) {
       const i = args.indexOf('--agent')
       const agent = i > 0 ? args[i + 1] : undefined
@@ -1346,7 +1393,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | gates <projectDir> [--agent A] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

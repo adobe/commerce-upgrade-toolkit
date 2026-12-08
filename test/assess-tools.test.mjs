@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -441,6 +441,53 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
 
     writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\ngateEncryption: blocked\n')
     assert.equal(nextSteps(project).steps.find((x) => x.id === 'pre-execution-gates').status, 'blocked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the installed Commerce version comes from the locked product, never the Cloud metapackage', () => {
+  const root = mkdtempSync(join(tmpdir(), 'installed-version-'))
+  try {
+    const lock = (packages) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: packages.map(([name, version]) => ({ name, version })) }))
+    const meta = ['magento/magento-cloud-metapackage', '2.4.7']
+    lock([meta, ['magento/product-enterprise-edition', '2.4.7-p3'], ['magento/magento2-base', '2.4.7-p3']])
+    const cloud = installedCommerceVersion(root)
+    assert.deepEqual([cloud.status, cloud.version, cloud.edition, cloud.metapackageVersion],
+      ['resolved', '2.4.7-p3', 'cloud', '2.4.7'])
+    assert.equal(cloud.versionDivergence, 'metapackage 2.4.7 vs installed 2.4.7-p3')
+    assert.equal(cloud.source, 'composer.lock:magento/product-enterprise-edition')
+
+    lock([meta, ['magento/product-enterprise-edition', 'v2.4.7-p3']])
+    assert.equal(installedCommerceVersion(root).version, '2.4.7-p3', 'a leading v is dropped')
+    lock([['magento/product-enterprise-edition', '2.4.8']])
+    assert.equal(installedCommerceVersion(root).versionDivergence, null)
+    lock([['magento/product-community-edition', '2.4.6-p4']])
+    assert.deepEqual([installedCommerceVersion(root).edition, installedCommerceVersion(root).version], ['community', '2.4.6-p4'])
+
+    const agree = installedCommerceVersion(root, { cliVersion: '2.4.6-p4' })
+    assert.equal(agree.status, 'resolved')
+    const clash = installedCommerceVersion(root, { cliVersion: '2.4.6-p5' })
+    assert.equal(clash.status, 'review')
+    assert.equal(clash.version, '2.4.6-p4', 'the lock is not silently replaced by the CLI value')
+    assert.match(clash.reasons[0], /2\.4\.6-p5 .* composer\.lock has 2\.4\.6-p4/)
+
+    lock([meta])
+    const onlyMeta = installedCommerceVersion(root)
+    assert.deepEqual([onlyMeta.status, onlyMeta.version, onlyMeta.metapackageVersion], ['unknown', null, '2.4.7'])
+    lock([['magento/product-enterprise-edition', 'dev-main']])
+    assert.equal(installedCommerceVersion(root).status, 'unknown')
+    lock([['magento/product-enterprise-edition', '2.4.7'], ['magento/product-community-edition', '2.4.6']])
+    assert.equal(installedCommerceVersion(root).status, 'review')
+    lock([['magento/magento2-base', '2.4.7']])
+    assert.equal(installedCommerceVersion(root).status, 'review', 'base alone does not establish the edition')
+    rmSync(join(root, 'composer.lock'))
+    assert.equal(installedCommerceVersion(root).status, 'unknown')
+
+    lock([meta, ['magento/product-enterprise-edition', '2.4.7-p3']])
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const cli = spawnSync(process.execPath, [tool, 'installed-version', root, '--cli', '2.4.7-p3'], { encoding: 'utf8' })
+    assert.equal(cli.status, 0)
+    assert.equal(JSON.parse(cli.stdout).version, '2.4.7-p3')
+    assert.equal(spawnSync(process.execPath, [tool, 'installed-version', root, '--cli', 'abc'], { encoding: 'utf8' }).status, 1)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
