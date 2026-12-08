@@ -24,6 +24,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
+//   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
@@ -1184,7 +1185,7 @@ export const GATES = [
   { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' }
 ]
 
-export function evaluateGates(stateText) {
+export function evaluateGates(stateText, { projectRoot = null } = {}) {
   const gates = GATES.map((g) => {
     const raw = stateField(stateText, g.key) ?? (g.legacyKey ? stateField(stateText, g.legacyKey) : null)
     return { id: g.id, title: g.title, status: raw === 'passed' || raw === 'blocked' ? raw : 'open' }
@@ -1196,12 +1197,90 @@ export function evaluateGates(stateText) {
     if (g.status !== 'passed') { firstUnpassed ??= g; continue }
     if (firstUnpassed) violations.push(`${g.title} is recorded as passed while ${firstUnpassed.title} is ${firstUnpassed.status}`)
   }
+  if (projectRoot) {
+    for (const e of validateState(stateText, projectRoot).errors) if (/ is passed but /.test(e)) violations.push(e)
+  }
   const recorded = stateField(stateText, 'preExecutionGates')
   const allPassed = gates.every((g) => g.status === 'passed')
   if (recorded === 'passed' && !allPassed) violations.push('preExecutionGates is recorded as passed but not every gate passed')
   const overall = violations.length || gates.some((g) => g.status === 'blocked') ? 'blocked'
     : allPassed ? 'passed' : 'open'
   return { overall, gates, violations }
+}
+
+// Backup references are labels for a human-held backup, never its contents. Reject anything inside this
+// repository (a path the agent could read or commit) and anything carrying credentials.
+const REF_SCHEME = /^(?:https?|s3|gs|az|sftp|ssh):\/\/[^\s]+$|^(?:vault|ticket|ref):[^\s]+$/i
+
+export function validateBackupRef(ref, projectRoot) {
+  const value = typeof ref === 'string' ? ref.trim() : ''
+  if (!value) return { valid: false, reason: 'no reference recorded' }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f]/.test(value)) return { valid: false, reason: 'the reference contains control characters' }
+  if (REF_SCHEME.test(value)) {
+    if (/\/\/[^/@\s]+:[^/@\s]*@/.test(value) || /[?&](?:token|key|secret|password|sig|signature)=/i.test(value)) {
+      return { valid: false, reason: 'the reference embeds credentials; record a plain location or a vault/ticket id instead' }
+    }
+    return { valid: true }
+  }
+  if (!isAbsolute(value)) {
+    return { valid: false, reason: 'use an absolute path outside this project, or a URI/vault/ticket reference: a relative or home path may point inside the repository' }
+  }
+  const root = resolve(projectRoot)
+  const rel = relative(root, resolve(value))
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+    return { valid: false, reason: 'the path is inside the project; keep backups outside the repository so they cannot be read, changed or committed by the workflow' }
+  }
+  return { valid: true }
+}
+
+const HOP_ENUMS = {
+  currentHopPhase: ['new', 'analysed', 'executing', 'complete'],
+  chunk1Status: ['not-started', 'in-progress', 'complete', 'failed-partial', 'no-change'],
+  platformUpgradeStatus: ['pending', 'in-progress', 'complete', 'failed'],
+  platformUpgradeMethod: ['require-commerce', 'install-plugin-first', 'legacy-human', 'intermediate-first'],
+  recoveryStatus: ['none', 'in-progress', 'failed', 'suspended-pending-rerun']
+}
+
+export function validateState(stateText, projectRoot) {
+  const errors = []
+  for (const key of ['preExecutionGates', ...GATES.map((g) => g.key)]) {
+    const v = stateField(stateText, key)
+    if (v !== null && !['passed', 'blocked'].includes(v)) errors.push(`${key}: "${v}" is not passed or blocked`)
+  }
+  for (const [key, allowed] of Object.entries(HOP_ENUMS)) {
+    const v = stateField(stateText, key)
+    if (v !== null && !allowed.includes(v)) errors.push(`${key}: "${v}" is not one of ${allowed.join(', ')}`)
+  }
+  const target = stateField(stateText, 'currentHopTarget')
+  if (target !== null && !COMMERCE_VERSION.test(target)) errors.push(`currentHopTarget: "${target}" is not a release version`)
+  const chunks = stateField(stateText, 'completedChunks')
+  if (chunks !== null && !/^[1-6](?:,[1-6])*$/.test(chunks)) errors.push('completedChunks: use comma-separated chunk numbers 1-6')
+  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef']) {
+    const v = stateField(stateText, key)
+    if (v === null || (key === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v))) continue
+    const r = validateBackupRef(v, projectRoot)
+    if (!r.valid) errors.push(`${key}: ${r.reason}`)
+  }
+  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'] }
+  for (const [gate, refs] of Object.entries(needs)) {
+    if (stateField(stateText, gate) !== 'passed') continue
+    for (const ref of refs) {
+      const v = stateField(stateText, ref)
+      const ok = v !== null && ((ref === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v)) || validateBackupRef(v, projectRoot).valid)
+      if (!ok) errors.push(`${gate} is passed but ${ref} is not a valid recorded reference`)
+    }
+  }
+  const log = /^## Mutation log\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(stateText || '')
+  for (const line of (log ? log[1] : '').split('\n')) {
+    if (!line.startsWith('|') || /^\|\s*(?:Time|-)/.test(line)) continue
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim())
+    if (cells.length !== 3 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?Z$/.test(cells[0]) || !/^[a-z0-9:_-]+$/.test(cells[1]) || !cells[2]) {
+      errors.push(`mutation log row is malformed: expected "| UTC time | event-token | reference |"`)
+      break
+    }
+  }
+  return { valid: errors.length === 0, errors }
 }
 
 /**
@@ -1307,7 +1386,7 @@ export function nextSteps(projectDir, { agent } = {}) {
   // Gates matter once a scan exists or execution has started; before that they are not yet due.
   const executionStarted = evidence.status !== 'none' || ['install-ready', 'fixing', 'validated', 'regression'].includes(stateField(stateText, 'phase'))
   if (executionStarted) {
-    const g = evaluateGates(stateText)
+    const g = evaluateGates(stateText, { projectRoot: root })
     const open = g.gates.filter((x) => x.status !== 'passed').map((x) => `${x.title} (${x.status})`)
     if (g.violations.length) add('pre-execution-gates', 'blocked', 'Pre-execution gate record is inconsistent',
       g.violations.join('; ') + '. Re-run the gates in order with the human; a later gate cannot pass first.', { mode: 'human' })
@@ -1502,6 +1581,16 @@ function main(argv) {
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
         wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
       console.log(escaped(result))
+    } else if (cmd === 'state-validate' && args.length >= 1) {
+      const i = args.indexOf('--agent')
+      const agent = i > 0 ? args[i + 1] : undefined
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+        safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+      if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+      const result = validateState(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), resolve(args[0]))
+      console.log(escaped(result))
+      return result.valid ? 0 : 2
     } else if (cmd === 'gates' && args.length >= 1) {
       const i = args.indexOf('--agent')
       const agent = i > 0 ? args[i + 1] : undefined
@@ -1509,7 +1598,7 @@ function main(argv) {
       const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
         safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
       if (!base) throw new Error('no installed toolkit flavour; pass --agent')
-      const result = evaluateGates(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')))
+      const result = evaluateGates(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), { projectRoot: resolve(args[0]) })
       console.log(escaped(result))
       return result.overall === 'passed' ? 0 : 2
     } else if (cmd === 'patches' && args.length >= 1) {
@@ -1540,7 +1629,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

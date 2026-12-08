@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -404,6 +404,7 @@ const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.
 
 const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
   .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
+  + 'configKeyRef: vault:backups/config-2026\ndbBackupRef: s3://backups/db-2026.sql.gz\nmediaBackupRef: n/a\n'
 
 test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
   const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
@@ -600,6 +601,61 @@ test('the Composer upgrade method follows what the project can actually do', () 
   assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
   assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
   assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
+})
+
+test('backup references must be external, credential-free labels', () => {
+  const project = join(tmpdir(), 'shop-project')
+  const bad = (ref, why) => {
+    const r = validateBackupRef(ref, project)
+    assert.equal(r.valid, false, ref)
+    assert.match(r.reason, why, ref)
+  }
+  bad('', /no reference/)
+  bad(`${project}/app/etc/env.php`, /inside the project/)
+  bad(`${project}/var/backup.sql`, /inside the project/)
+  bad(project, /inside the project/)
+  bad('app/etc/env copy.php', /relative or home path/)
+  bad('./backups/db.sql', /relative or home path/)
+  bad('~/backups/db.sql', /relative or home path/)
+  bad('s3://user:hunter2@bucket/db.sql', /credentials/)
+  bad('https://host/db.sql?token=abc', /credentials/)
+  bad('vault:a\u0007b', /control characters/)
+  for (const ok of ['/Volumes/backup/db-2026.sql.gz', `${project}-backups/db.sql`, 'vault:kv/backups/config', 'ticket:OPS-1234',
+    's3://backups/db.sql.gz', 'https://storage.example.com/db.sql.gz']) assert.equal(validateBackupRef(ok, project).valid, true, ok)
+  assert.equal(validateBackupRef('/tmp/shop-projectX/db.sql', project).valid, true, 'a sibling prefix is not inside the project')
+})
+
+test('state validation rejects malformed hop fields and gates passed without a backup reference', () => {
+  const project = join(tmpdir(), 'shop-project')
+  const errors = (text) => validateState(text, project).errors
+  assert.deepEqual(errors(''), [])
+  assert.deepEqual(errors(ALL_PASSED + 'currentHopPhase: executing\ncurrentHopTarget: 2.4.8\ncompletedChunks: 1,2,3\nchunk1Status: complete\nplatformUpgradeStatus: complete\nplatformUpgradeMethod: require-commerce\nrecoveryStatus: none\n'), [])
+  const bad = errors('currentHopPhase: done\nchunk1Status: ok\nplatformUpgradeMethod: composer\nrecoveryStatus: maybe\ncurrentHopTarget: latest\ncompletedChunks: 1,7\ngateGit: yes\n')
+  for (const key of ['currentHopPhase', 'chunk1Status', 'platformUpgradeMethod', 'recoveryStatus', 'currentHopTarget', 'completedChunks', 'gateGit']) {
+    assert.ok(bad.some((e) => e.startsWith(key)), key)
+  }
+  assert.ok(errors(`configKeyRef: ${project}/app/etc/env.php\n`)[0].match(/^configKeyRef: .*inside the project/))
+  assert.ok(errors('gateConfigBackup: passed\n').some((e) => /gateConfigBackup is passed but configKeyRef/.test(e)))
+  assert.ok(errors('gateDbMedia: passed\ndbBackupRef: vault:db\n').some((e) => /mediaBackupRef/.test(e)))
+  assert.deepEqual(errors('gateDbMedia: passed\ndbBackupRef: vault:db\nmediaBackupRef: advisory-gap-acknowledged\n'), [])
+  assert.ok(errors('mediaBackupRef: n/a\ndbBackupRef: n/a\n').some((e) => e.startsWith('dbBackupRef')), 'n/a is only valid for media')
+  const log = (rows) => '## Mutation log\n\n| Time (UTC) | Event | Reference |\n|---|---|---|\n' + rows + '\n## Other\n'
+  assert.deepEqual(errors(log('| 2026-12-08T10:00:00Z | mutation-started | dev-prehop |')), [])
+  assert.ok(errors(log('| yesterday | mutation-started | x |'))[0].match(/malformed/))
+  assert.ok(errors(log('| 2026-12-08T10:00:00Z | Mutation Started | x |'))[0].match(/malformed/))
+  assert.ok(errors(log('| 2026-12-08T10:00:00Z | setup:upgrade-run |  |'))[0].match(/malformed/))
+})
+
+test('the gates helper refuses a passed backup gate whose reference is inside the project', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gates-refs-'))
+  try {
+    const ok = evaluateGates(ALL_PASSED, { projectRoot: root })
+    assert.equal(ok.overall, 'passed')
+    const inRepo = evaluateGates(ALL_PASSED.replace('vault:backups/config-2026', `${root}/app/etc/env.php`), { projectRoot: root })
+    assert.equal(inRepo.overall, 'blocked')
+    assert.match(inRepo.violations.join(';'), /gateConfigBackup is passed but configKeyRef/)
+    assert.equal(evaluateGates(ALL_PASSED.replace('configKeyRef: vault:backups/config-2026\n', '')).overall, 'passed', 'without a project root only ordering is checked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is derived, not trusted', () => {

@@ -181,6 +181,8 @@ test('the execute workflow gives the exact typed-approval phrase and never treat
     assert.match(text, /never report it as passed/, file);
     assert.match(text, /No agent role may edit `m2-hotfixes\/`/, file);
     assert.match(text, /build_plan\.py --name <finding>/, file);
+    assert.match(text, /Refuse any path inside the repository/, file);
+    assert.match(text, /assess_tools\.mjs state-validate \./, file);
   }
   assert.match(read('docs/upgrade-runbook.md'), /Typing only `APPROVE` is rejected/);
 });

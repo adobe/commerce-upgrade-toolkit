@@ -79,6 +79,17 @@ node .github/scripts/assess_tools.mjs gates . --agent github-copilot
 It derives the overall status (exit 0 only when every gate passed, in order) and reports out-of-order
 records; set `preExecutionGates: passed` only when it exits 0. Never set a gate to satisfy the helper.
 
+Record backup references in `configKeyRef`, `dbBackupRef`, `mediaBackupRef` (and `infraBackupRef`) as a URI,
+`vault:`/`ticket:` id or an absolute path **outside** the project. Refuse any path inside the repository
+(for example `app/etc/env.php` or a copy of it) and say why: the workflow could read, change or commit it, so
+it is not an independent backup. Never accept credentials in the reference. `gateConfigBackup` and
+`gateDbMedia` cannot be recorded as `passed` without a valid reference. Keep `upgrade-state.md` to the fixed
+keys of its **Current hop** section (no free-form blocks) and check it:
+```bash
+node .github/scripts/assess_tools.mjs state-validate . --agent github-copilot
+```
+Exit 0 means every gate, backup reference and hop field is well formed; fix what it lists before continuing.
+
 Bare yes is not backup/rotation evidence. Hold `configKeyRef`, `dbBackupRef`,
 `mediaBackupRef` for the hop's `dev-prehop` checkpoint. An advisory media gap requires explicit acknowledgement;
 unanswered remains unknown. Frontend type must be resolved before selecting/skipping chunks/tests.

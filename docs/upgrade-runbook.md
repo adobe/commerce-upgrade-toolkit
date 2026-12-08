@@ -71,6 +71,7 @@ Run `/upgrade-help` first. To continue a hop, run `/upgrade-hop-execute <version
 | Security gate shows `[baseline: pre-existing, not blocking]` | The finding already existed, on identical lines, before your change. It stays visible but does not block an unrelated edit; fix it in its own reviewed change. Critical findings and new or edited code always block. |
 | `phpcs` or `phpunit` not installed | Never counted as passed. Approve a dev-dependency install, or record `not-applicable: tool not installed` with the reason; the post-hop report says which. |
 | A hotfix patch in `m2-hotfixes/` must be removed | No agent role can edit that directory by design. The toolkit lists the exact files and commands; you run them and confirm. |
+| `state-validate` reports a backup reference "inside the project" | Record the backup as an absolute path outside the repository, or as a URI, `vault:` or `ticket:` reference. A path inside the project could be read, changed or committed by the workflow, so it is not a real backup. Never put credentials in the reference. |
 | `review-missing` from the security gate | Run `review_change_plan.py review` on the exact plan first. Any change to the plan or the write policy needs a new review. |
 | Setup or update problems | See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 

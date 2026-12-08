@@ -80,6 +80,38 @@ gateDbMedia: ~
 gateGit: ~
 gateEncryption: ~
 
+# Backup references (non-secret). Never contents or key material, never a path inside this repository.
+# Accepted: a URI (https://, s3://, vault:..., ticket:...) without credentials, or an absolute path
+# OUTSIDE the project root. `assess_tools.mjs state-validate .` checks them. Gates 1 and 2 cannot be
+# recorded as passed without a valid reference.
+configKeyRef: ~
+dbBackupRef: ~
+mediaBackupRef: ~
+# a valid reference | n/a | advisory-gap-acknowledged
+infraBackupRef: ~
+
+## Current hop
+# Fixed keys, one per line (parseable). `assess_tools.mjs state-validate .` rejects unknown values.
+currentHopPhase: ~
+# new | analysed | executing | complete
+currentHopTarget: ~
+completedChunks: ~
+# comma-separated chunk numbers 1-6, for example 1,2,3
+chunk1Status: ~
+# not-started | in-progress | complete | failed-partial | no-change
+platformUpgradeStatus: ~
+# pending | in-progress | complete | failed
+platformUpgradeMethod: ~
+# require-commerce | install-plugin-first | legacy-human | intermediate-first (see assess_tools.mjs upgrade-method)
+recoveryStatus: ~
+# none | in-progress | failed | suspended-pending-rerun
+
+## Mutation log
+<!-- Append-only. One row per mutation or checkpoint: UTC time | event token | non-secret reference. -->
+
+| Time (UTC) | Event | Reference |
+|---|---|---|
+
 ## Hop plan
 hopStrategy: ~
 # risk-based | single-hop | every-minor — chosen by the user in /upgrade-hop's combined planning
