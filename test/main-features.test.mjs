@@ -86,7 +86,7 @@ function assertInstalled(project, agentDir) {
       readFileSync(join(root, relative), 'utf8'), `${command} installed intact`)
   }
   for (const script of ['normalize_uct.py', 'json_to_toon.py', 'research_url.py',
-    'review_change_plan.py', 'inspect_changed_php.php', 'write-policy.json', 'anchored-fs.mjs']) {
+    'review_change_plan.py', 'inspect_changed_php.php', 'build_plan.py', 'write-policy.json', 'anchored-fs.mjs']) {
     assert.equal(readFileSync(join(project, agentDir, 'scripts', script), 'utf8'),
       readFileSync(join(root, agentDir, 'scripts', script), 'utf8'))
   }

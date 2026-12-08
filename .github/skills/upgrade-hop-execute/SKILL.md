@@ -102,7 +102,13 @@ DB-engine change without old-engine recovery artifact.
 
 ### Per-finding security and write gates
 
-For each finding, prepare exact change plan, run `review_change_plan.py`, obtain live
+For each finding, build the exact change plan with the helper (it writes the fixtures, evidence ledger,
+diff hashes and plan in one step and applies the reviewer's own scope and secret-path denials before reading
+anything; it grants no consent and applies nothing):
+```text
+python3 .github/scripts/build_plan.py --name <finding> --agent <role> --environment <env> --from-version <from> --to-version <to> --hop <n> --chunk <n> --issue source|uct <id> [--source <BC-id> <vendor/magento/path|https-url> <sha256|->] [--normalized <report>] --change <path> <proposed-file|-> [--sensitive <path>]
+```
+Then run `review_change_plan.py`, obtain live
 diff/role/developer/security approval BEFORE WRITE, then within routine scope:
 ```text
 python3 .github/scripts/security_gate.py gate <plan> --project-root .
@@ -113,10 +119,9 @@ The `approve` step is human-operated through its live TTY challenge, never agent
 exactly what it will ask for, copied from the helper: review the exact diffs, then type the whole phrase
 `APPROVE <first 12 hex of the plan hash>` (the helper prints it; typing only `APPROVE` is rejected).
 
-**Build the plan in order.** Write every `before`/`after` fixture file first and finish those writes before
-computing any hash or the plan: hashes are over the final bytes, so a fixture changed afterwards invalidates
-the plan, and a fixture still being written in parallel fails with a missing-file error. Any change to an
-`after` file means rebuilding its hashes, the diff and the plan, then reviewing again.
+**Build the plan in order.** Finish writing each proposed-content file before running `build_plan.py`; the
+helper hashes the final bytes, so changing a proposed file afterwards means re-running it (it rebuilds the
+fixtures, hashes, diff and plan together) and reviewing again. Do not write fixtures in parallel with it.
 `gate` blocks with `review-missing` unless `review_change_plan.py review` completed for this exact
 plan under the current write policy (re-run the review after any plan or policy change).
 Missing scanners, scanner failures, High/Critical findings or pending approval block. A High finding
