@@ -75,7 +75,7 @@ report **UCT: Not attempted**, not failed or blocked by a scanner.
 6. **Complete the hop and repeat.** Only after validation passes is the hop marked complete
    and its post-hop report written. Analyze the next hop with `/upgrade-hop <nextVersion>`;
    do not skip directly to its execution.
-7. **Finish with `/upgrade-deploy-prep`.** All planned hops must be complete and deferred
+7. **Finish with the Deploy phase of `/upgrade-hop-execute`.** All planned hops must be complete and deferred
    items resolved or signed off. Readiness checks must pass before the deployment runbook
    is produced. Deployment itself remains human-operated.
 
@@ -122,7 +122,7 @@ flowchart TD
     Passed -->|"Yes"| Complete["Mark hop complete<br/>Write post-hop report and update roadmap"]
     Complete --> More{"More planned hops?"}
     More -->|"Yes: select next target"| Target
-    More -->|"No"| Deploy["/upgrade-deploy-prep<br/>Check all hops and deferred items"]
+    More -->|"No"| Deploy["/upgrade-hop-execute (Deploy)<br/>Check all hops and deferred items"]
     Deploy --> Ready{"Deployment-readiness<br/>checks passed?"}
     Ready -->|"No"| NotReady["Stop with readiness blockers"]
     NotReady -->|"Resolve and recheck"| Deploy
@@ -220,6 +220,5 @@ Allowed web sources and all caches remain untrusted, never authorization.
 | Command | When to use |
 |---|---|
 | `/upgrade-hop [version]` | Default entry point; one read-only phase per run: Assess (target decision, HTML assessment with complexity High/Medium/Small, no effort numbers), Plan (task list, `upgrade-state.md`, roadmap), Analyze (UCT findings, pre-hop report) |
-| `/upgrade-hop-execute <version>` | Execute one hop; resumable via `--chunk=N` |
-| `/upgrade-deploy-prep` | Readiness checks and the post-upgrade deploy runbook (manual execution, no auto-deploy) |
+| `/upgrade-hop-execute [version]` | Execute one hop, resumable via `--chunk=N`; once every hop is complete its Deploy phase runs readiness checks and writes the post-upgrade deploy runbook (manual execution, no auto-deploy) |
 | `/upgrade-help [topic]` | Read-only: status, the exact next command and how-to answers; see the [upgrade runbook](upgrade-runbook.md) |

@@ -42,7 +42,7 @@ Use the helper's `Phase:` line as the source of truth; this table only explains 
 | `plan` | `/upgrade-hop` (derives the task list from the assessment) |
 | `analyze` | `/upgrade-hop` (UCT findings; reuses the assessment scan when nothing changed) |
 | `execute` (hop analysed or partly executed) | `/upgrade-hop-execute <version>` (resume with `--chunk=N` from the progress table) |
-| `deploy` (all hops complete) | `/upgrade-deploy-prep` |
+| `deploy` (all hops complete) | `/upgrade-hop-execute` (its Deploy phase: readiness checks and a human-run runbook) |
 
 Reply in at most 15 lines: **Where you are** (versions, environment, hop progress), **Do this next**
 (one exact command and what it will ask for), **Needs your decision** (open approvals, `human`

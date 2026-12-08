@@ -1,6 +1,6 @@
 ---
 name: commerce-documentation-engineer
-description: "Use to generate self-contained interactive HTML reports for upgrade hops and deploy prep — the roadmap report, per-hop pre/post reports, and the deploy-prep runbook. Dispatched by /upgrade-hop, /upgrade-hop-execute, and /upgrade-deploy-prep once their analysis/fix/validation steps have produced the underlying data. Produces documents only — never edits application code, never runs bin/magento, composer, or deploy commands, never touches git history beyond reading it for the change-log tab."
+description: "Use to generate self-contained interactive HTML reports for upgrade hops and deploy prep — the roadmap report, per-hop pre/post reports, and the deploy-prep runbook. Dispatched by /upgrade-hop, /upgrade-hop-execute, and the Deploy phase of /upgrade-hop-execute once their analysis/fix/validation steps have produced the underlying data. Produces documents only — never edits application code, never runs bin/magento, composer, or deploy commands, never touches git history beyond reading it for the change-log tab."
 tools: read, view, edit, apply_patch
 model: claude-sonnet-5
 ---
@@ -60,7 +60,7 @@ assessment data and the five-chapter HTML template. Write only
 `.github/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
 Markdown exports.
 
-**Deploy-prep runbook report** (dispatched from `/upgrade-deploy-prep`): Build the
+**Deploy-prep runbook report** (dispatched from the Deploy phase of `/upgrade-hop-execute`): Build the
 report using the same self-contained HTML conventions (inline CSS/JS, checkbox-style
 checklist per runbook step, print-friendly) from the runbook and pre-deploy check
 results the command hands you. Write to `.github/reports/upgrade-deploy-plan-{date}.html`.

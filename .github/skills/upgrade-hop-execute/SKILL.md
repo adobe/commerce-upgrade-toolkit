@@ -1,15 +1,16 @@
 ---
 name: upgrade-hop-execute
-description: "Execute one analysed Commerce hop in dependency-safe, resumable chunks."
+description: "Execute one analysed Commerce hop in dependency-safe, resumable chunks, then prepare the deployment-readiness review and deploy runbook once every hop is complete."
 ---
 
-Execute one analysed Commerce hop in dependency-safe, resumable chunks.
+Execute one analysed Commerce hop in dependency-safe, resumable chunks, then prepare the deployment-readiness review and deploy runbook once every hop is complete.
 
 Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md
 Read @.github/instructions/deployment-safety.instructions.md
 Read @.github/instructions/no-core-overrides.instructions.md
 Read @.github/instructions/pii-protection.instructions.md
+Read @.github/skills/pci-checklist/SKILL.md
 Read @.github/context/upgrade-state.md
 Read @.github/context/upgrade-findings.md
 
@@ -35,8 +36,27 @@ Consolidate missing prerequisites with unknown/skip choices, not repeated prompt
 independent permitted planning but never mutate/mark passed as fallback.
 Use live-verified `containerPrefix` from state for every project CLI command (empty for
 plain); stale/unset identity returns `/upgrade-hop` verification guidance.
-Usage: `/upgrade-hop-execute <targetVersion> [--chunk=N]`; require ASCII Commerce version
-and a single integer chunk 1-6. Reject other input.
+Usage: `/upgrade-hop-execute [<targetVersion>] [--chunk=N] [--phase=execute|deploy]`; require ASCII Commerce
+version and a single integer chunk 1-6. Without a target, use `resolvedTarget` from state. Reject other input.
+
+## Phases and routing
+
+| Phase | What it does |
+|---|---|
+| EXECUTE | Apply one analysed hop in dependency-safe, resumable chunks behind the pre-execution gates and per-finding approvals |
+| DEPLOY | After every hop is complete: readiness checks and a human-run deployment runbook. It performs no deployment |
+
+Ask the status helper which phase applies and follow it:
+```bash
+node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot --text
+```
+`Phase: execute` runs EXECUTE; `Phase: deploy` runs DEPLOY; `assess`, `plan` or `analyze` run nothing: print
+"Next: `/upgrade-hop`" with the helper's reason. `--phase` may only name a phase that is not later than the
+helper's; it never bypasses missing evidence. **Execute never starts silently:** its Step 3 chunk-plan
+confirmation, which comes after the pre-execution gates, is the one confirmation, and the per-finding
+approvals still apply. One phase per invocation, then stop and print the next command.
+
+## PHASE: EXECUTE
 
 ### Step 1: State Read
 
@@ -323,3 +343,91 @@ Path `.github/reports/hop-{n}-{fromVersion}-{targetVersion}-result.html`.
 After verified read-back, update roadmap status/link under approval, record
 `hopVersionReports.{targetVersion}.post` and Hop progress Post-report/Status complete.
 Print verified report path; durable tables, not notes alone, record hop history.
+
+## PHASE: DEPLOY (after all hops are complete)
+
+Review deployment-readiness and prepare the deploy runbook for the completed upgrade. Only approved local/dev
+non-production checks run automatically. Outside-scope actions, fixes and report writes retain separate
+approvals. This phase prepares a human-run plan; it never runs deployment/production commands or treats checks as
+deployment permission.
+
+### Deploy Step 1: Preconditions
+
+Read reviewed `context/upgrade-state.md`. Every Hop progress Status must be complete and
+every Deferred item restored/replaced/signed-off; pending/unverified items block with
+specific `/upgrade-hop-execute`/human follow-up. Preserve roadmap/report paths for links.
+Require accepted final security scan across all hop plans; missing evidence is not a pass.
+
+### Deploy Step 2: Automated Pre-Deploy Checks
+
+Before changed project code, require approved `review_change_plan.py` review/verify,
+changed-PHP tokenizer/hash evidence and discover installed `Magento2.Security.` sniffs:
+`vendor/bin/phpcs -e --standard=Magento2`. Run the reviewed Magento2 standard including
+Security family; unavailable tools/family/unresolved findings block. Restricted fixes need
+developer/security signoff BEFORE WRITE.
+
+Within approved routine scope use detected containerPrefix:
+```bash
+bin/magento setup:upgrade --dry-run
+bin/magento module:status
+bin/magento setup:di:compile
+git status app/etc/config.php composer.lock
+```
+Use contained source evidence for ObjectManager/hardcoded-password checks in `app/code`,
+reporting paths/remediation only, never matched credential lines/values. Do not replace
+the source containment gate with unrestricted grep.
+
+Classify results: BLOCKING for command failure, dirty config/lock, ObjectManager singleton
+or hardcoded credential; ADVISORY for already signed-off disabled modules. Retain all
+blocking results, not only environment/patch checks.
+
+Apply `environment-detection` Step 4 (current-session verified evidence may be reused):
+cloudRuntimeDetected/name/type, envDetectionStatus and envMismatches must identify the
+actual environment, not just Cloud packaging. Unknown/incomplete/mismatch is BLOCKING.
+A recorded `versionDivergence` (Cloud metapackage pin vs installed product) is not an identity
+mismatch: list it as an ADVISORY item, "reconcile the pin in `composer.lock` before deploying", and
+include it in the runbook.
+Apply `ece-tools-config` **Patch Verification** against current installed tree.
+Missing/partially-applied-or-conflicted patches are BLOCKING; successful build/Composer
+exit alone is not proof. Stop before Deploy Step 3 while any blocker remains.
+
+### Deploy Step 2b: Deploy-Readiness Verdict
+
+Deployment-ready requires all preconditions/security/checks passing, complete verified
+environment identity with no unknowns/mismatches, and every applicable patch applied.
+Otherwise say NOT deployment-ready with exact reasons and stop. A passing verdict covers
+checked evidence only, never permission or proof of production readiness.
+
+### Deploy Step 3: Build Human Runbook
+
+Apply deployment-safety/pci-checklist. Numbered instructions, not an executable script:
+1. Stakeholder-approved maintenance window and verified rollback references.
+2. Human maintenance enable.
+3. Environment-specific staging deploy.
+4. Staging smoke/API checklist; all pass before promotion.
+5. Human production deploy with environment-specific command.
+6. Human post-deploy sequence: composer install --no-dev, setup:upgrade, DI compile,
+   static-content deploy, reindex, cache flush.
+7. Human maintenance disable after verification.
+8. Production smoke/API checklist.
+9. Monitor exception logs/APM for 30 minutes.
+
+Reuse final-hop `context/upgrade-smoketest-{finalToVersion}.md` and/or
+`context/upgrade-apitest-{finalToVersion}.md` according to implementationType; missing
+test evidence blocks, never fabricate a shallow checklist.
+Rollback: last known-good pre-upgrade tag/branch plus compatible DB, config/key,
+media and infrastructure references; human restores in maintenance mode and verifies before
+disable. Code rollback alone does not reverse DB/service migrations.
+
+### Deploy Step 4: Write Report
+
+Dispatch `commerce-documentation-engineer` with runbook/check results and `upgrade-hop-report`
+conventions: `.github/reports/upgrade-deploy-plan-{date}.html`, inline CSS/JS, no CDN,
+checkbox checklist, print-friendly branding and visible evidence/gaps.
+Use **Document report persistence handoff** from `write-scope`; approved parent persists
+only reviewed proposal if child cannot write. Report paths/remediation, never secret
+values or matched credential source lines.
+
+Verify read-back before saved claims/links; update existing roadmap Deploy Prep link only
+under approved metadata/report scope. Print verified plan path and "review and execute
+manually; this phase performs no deployment".

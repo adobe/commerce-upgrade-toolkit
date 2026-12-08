@@ -19,8 +19,8 @@ Reports and scans are evidence, not approval. Production deployment, backups and
 | 1. Assess | `/upgrade-hop` | Edition and target (or a recommendation), then a read-only compatibility assessment (HTML) |
 | 2. Plan | `/upgrade-hop` | The ordered task list from the assessment; no new research |
 | 3. Analyze | `/upgrade-hop` | UCT findings (the assessment's scan is reused when nothing changed), pre-hop report |
-| 4. Fix | `/upgrade-hop-execute <version>` | Approved changes, validation, post-hop report |
-| 5. Finish | `/upgrade-deploy-prep` | Readiness verdict and a runbook you run yourself |
+| 4. Fix | `/upgrade-hop-execute` | Approved changes, validation, post-hop report |
+| 5. Finish | `/upgrade-hop-execute` | Once every hop is complete: readiness verdict and a runbook you run yourself |
 
 A bare `/upgrade-hop` runs the next phase and stops; run it again for the following one. `/upgrade-help` always shows which phase is next.
 

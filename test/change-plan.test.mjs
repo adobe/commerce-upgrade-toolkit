@@ -638,7 +638,7 @@ test('canonical/generated policy, scripts, all roles and workflow gates remain i
   assert.match(read('.github/instructions/write-scope.instructions.md'), /applyTo: "\*\*"/);
   assert.match(read('CLAUDE.md'), /guardrails\/write-scope\.md/);
   assert.match(read('.claude/commands/upgrade-hop-execute.md'), /BEFORE WRITE/);
-  assert.match(read('.claude/commands/upgrade-deploy-prep.md'), /Magento2\.Security/);
+  assert.match(read('.claude/commands/upgrade-hop-execute.md'), /Magento2\.Security/);
   for (const [canonical, generated] of [
     ['.claude/skills/marketplace-extension-analysis.md', '.github/skills/marketplace-extension-analysis/SKILL.md'],
     ['.claude/skills/data-migration-plan.md', '.github/skills/data-migration-plan/SKILL.md'],

@@ -1,12 +1,12 @@
 ---
 name: upgrade-hop-report
-description: "`commerce-documentation-engineer` composes single-hop pre/post HTML, dispatched by `/upgrade-hop`, `/upgrade-hop-execute`, or deploy-prep. Analyst/orchestrator supplies evidence; documentation role never executes project commands/convert..."
+description: "`commerce-documentation-engineer` composes single-hop pre/post HTML, dispatched by `/upgrade-hop` or `/upgrade-hop-execute` (including its Deploy phase). Analyst/orchestrator supplies evidence; documentation role never executes project c..."
 ---
 
 # Skill: upgrade-hop-report
 
 `commerce-documentation-engineer` composes single-hop pre/post HTML, dispatched by
-`/upgrade-hop`, `/upgrade-hop-execute`, or deploy-prep. Analyst/orchestrator supplies evidence;
+`/upgrade-hop` or `/upgrade-hop-execute` (including its Deploy phase). Analyst/orchestrator supplies evidence;
 documentation role never executes project commands/converters.
 Follow **Document report persistence handoff** in write-scope; approved parent verifies bytes.
 

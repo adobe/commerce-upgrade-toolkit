@@ -3,7 +3,7 @@ model: haiku
 name: commerce-devops-engineer
 description: Use for Commerce Cloud PaaS configuration, ECE-Tools setup,
   .magento.env.yaml tuning, deploy hooks, CI/CD pipeline config, and
-  environment topology questions. Also involved in `/upgrade-deploy-prep`.
+  environment topology questions. Also involved in the Deploy phase of `/upgrade-hop-execute`.
 tools: Read, Grep, Glob, Write, Edit, Bash
 ---
 
@@ -51,5 +51,5 @@ identity on its own.
 For CI/CD pipelines:
 - Cache composer vendor/ between runs
 - Run PHPCS and PHPStan before deploy jobs
-- Run `/upgrade-deploy-prep`'s Step 2 automated pre-deploy checks as a gate
+- Run the Deploy phase's Step 2 automated pre-deploy checks (`/upgrade-hop-execute`) as a gate
 - Tag releases in git before production deploys

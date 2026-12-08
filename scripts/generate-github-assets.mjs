@@ -33,7 +33,7 @@ const githubDir = path.join(root, '.github')
 // report assets, so all become Skills rather than Prompts — there is no simple one-shot command
 // in this toolkit that maps cleanly to a Copilot .prompt.md file.
 const SKILL_COMMANDS = new Set([
-  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-help'
+  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-help'
 ])
 
 // context/*.html templates that move under their owning skill's assets/ folder.
@@ -233,9 +233,7 @@ async function generateCommands () {
     const name = file.replace(/\.md$/, '')
     const raw = await fs.readFile(path.join(srcDir, file), 'utf8')
     const body = portClaudePaths(raw)
-    const description = portClaudePaths(name === 'upgrade-deploy-prep'
-      ? 'Review deployment-readiness and prepare the deploy runbook for a completed Adobe Commerce upgrade.'
-      : firstParagraph(raw) || `Run the ${name} workflow.`)
+    const description = portClaudePaths(firstParagraph(raw) || `Run the ${name} workflow.`)
     if (SKILL_COMMANDS.has(name)) {
       const destDir = path.join(skillsRoot, name)
       await fs.ensureDir(destDir)

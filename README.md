@@ -160,8 +160,7 @@ for different tasks, not a script to paste as a mandatory sequence.
 | Command | Purpose |
 | --- | --- |
 | `/upgrade-hop [version]` | Assess, then Plan, then Analyze, one read-only phase per run. A bare run does the next phase; the first is a read-only compatibility assessment (HTML report only). Asks for the edition and target, or recommends a version. |
-| `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
-| `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
+| `/upgrade-hop-execute [version]` | Apply approved changes for one hop, with validation and safety gates. After every hop is complete its Deploy phase produces readiness checks and a human-operated runbook; it does not deploy. |
 | `/upgrade-help [topic]` | Read-only guide: shows where your upgrade stands, the exact next command, and answers how-to questions from the [runbook](docs/upgrade-runbook.md). |
 
 Complete and validate each approved hop separately. The current agent session runs approved

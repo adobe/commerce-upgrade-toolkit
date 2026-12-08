@@ -182,7 +182,7 @@ steps; then generate or validate.
 
 Dispatched subagents must not run git operations during a hop; only the top-level
 session commits approved per-finding changes. Deploy checks are self-contained in
-`upgrade-deploy-prep` Step 2; hop completion is `upgrade-hop-execute` Step 6.
+`upgrade-hop-execute` Deploy Step 2; hop completion is `upgrade-hop-execute` Step 6.
 
 ---
 
@@ -193,8 +193,7 @@ session commits approved per-finding changes. Deploy checks are self-contained i
 | Command | Description |
 |---------|-------------|
 | `/upgrade-hop [version]` | Assess, then Plan, then Analyze, one read-only phase per run (a bare run does the next one). Assess: detect versions, decide the target (direct first), read-only compatibility assessment with an HTML report. Plan: ordered task list from the assessment. Analyze: per-hop UCT findings across 6 domains, reusing the assessment's scan when its fingerprint matches. |
-| `/upgrade-hop-execute <version>` | Execute one hop: pre-gate checks, per-chunk fixes with DI compile + PHPCS + PHPUnit validation, resumable via `--chunk=N`. |
-| `/upgrade-deploy-prep` | Prepare an upgraded codebase for deployment. |
+| `/upgrade-hop-execute [version]` | Execute one hop: pre-gate checks, per-chunk fixes with DI compile + PHPCS + PHPUnit validation, resumable via `--chunk=N`. Once every hop is complete, its Deploy phase prepares the upgraded codebase for deployment (readiness checks and a human-run runbook). |
 | `/upgrade-help [topic]` | Read-only help: project status, the exact next command and how-to answers from `docs/upgrade-runbook.md`. Never changes anything. |
 
 ### Agents
@@ -260,5 +259,4 @@ these commands don't ask — they always produce their report, dispatched to the
 per the paths and structure defined in the `upgrade-hop-report` skill:
 - `/upgrade-hop` — assessment report (`.claude/reports/upgrade-assessment-{date}.html`), roadmap report
   (`output/upgrade-roadmap-{date}.html`) and pre-hop report (`.claude/reports/hop-{n}-{from}-{to}-plan.html`)
-- `/upgrade-hop-execute` — post-hop report (`.claude/reports/hop-{n}-{from}-{to}-result.html`)
-- `/upgrade-deploy-prep` — deploy-prep runbook report (`.claude/reports/upgrade-deploy-plan-{date}.html`)
+- `/upgrade-hop-execute` — post-hop report (`.claude/reports/hop-{n}-{from}-{to}-result.html`) and, in its Deploy phase, the deploy-prep runbook report (`.claude/reports/upgrade-deploy-plan-{date}.html`)

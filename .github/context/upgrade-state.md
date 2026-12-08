@@ -32,7 +32,7 @@ installedVersion: ~
 
 # Environment detection (set by /upgrade-hop Step 1, environment-detection skill Steps 1-3)
 <!-- This is the only durable store for this data — there is no session key-value "Claude
-memory" cache in this toolkit. /upgrade-hop-execute and /upgrade-deploy-prep read these fields
+memory" cache in this toolkit. /upgrade-hop-execute (Execute and Deploy phases) read these fields
 directly from this section rather than from any in-session cache. -->
 dockerType: ~
 # warden | markshust | custom | plain
