@@ -47,6 +47,9 @@ LIMIT = 20_000_000
 DEFAULT_TIMEOUT = 300
 PACKAGE = re.compile(r"^[a-z0-9_.-]{1,64}/[a-z0-9_.-]{1,64}$")
 VERSION = re.compile(r"^[0-9][0-9A-Za-z.+_-]{0,31}$")
+# A plain, non-root account name for `-u NAME`/`--user NAME` (Warden and others run Composer as www-data).
+# Numeric ids, user:group and root stay rejected, so the flag can never select root or an arbitrary uid.
+USER_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
 PREFIX_TOKEN = re.compile(r"^[A-Za-z0-9_@%+=:,./-]{1,200}$")
 DENIED_PREFIX = {"sh", "bash", "zsh", "dash", "ksh", "-c", "-e", "--env", "--env-file", "-u",
                  "--user", "--privileged", "-v", "--volume", "--mount", "composer"}
@@ -171,8 +174,16 @@ def prefix_argv(tokens, on_host=False):
         return []
     if not tokens:
         raise ValueError("missing live-verified container prefix argv")
-    for token in tokens:
+    allowed_user = set()
+    for index, token in enumerate(tokens):
+        if token in ("-u", "--user") and index + 1 < len(tokens):
+            if USER_NAME.match(tokens[index + 1]) and tokens[index + 1] != "root":
+                allowed_user.add(index)
+                allowed_user.add(index + 1)
+    for index, token in enumerate(tokens):
         lowered = token.lower()
+        if index in allowed_user:
+            continue
         if (not PREFIX_TOKEN.match(token) or lowered.split("=")[0] in DENIED_PREFIX
                 or any(fragment in lowered for fragment in DENIED_FRAGMENTS)):
             raise ValueError("container prefix contains a token that is not permitted")
@@ -442,8 +453,8 @@ def resolve_once(run, manifest, names, args, exclude=frozenset()):
     skipped = write_scratch_manifest(run.root, manifest, {name: "*" for name in names},
                                      args.edition, args.target_version, args.target_php, exclude)
     if run.prefix and not wait_for_manifest_sync(run):
-        raise VarNotShared("the container does not see var/commerce-upgrade/tools/resolve; share var/ with "
-                           "the container (Mutagen/bind mount) or pass --on-host")
+        raise VarNotShared("var/ is not shared with the container: use --on-host or share var/ "
+                           "(set varSharedWithHost: false); never mkdir inside the container")
     # --no-audit exists from Composer 2.4; older releases have no audit step and reject the flag.
     audit = ["--no-audit"] if run.composer[1] and run.composer[1] >= NO_AUDIT_FROM else []
     result = run_composer(run, composer_scratch_argv(run.composer[0], "update", [

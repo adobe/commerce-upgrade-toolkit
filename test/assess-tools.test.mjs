@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -545,6 +545,25 @@ test('a UCT report only counts as evidence when it is well formed, current and f
     assert.match(steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
     assert.equal(nextSteps(root).options.find((o) => o.id === 'scan').target, '2.4.9')
   } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('Docker flavour is recognised from image names, not only from a Warden env file', () => {
+  const ps = (...rows) => rows.map((r) => r.join('\t')).join('\n')
+  const warden = classifyDocker(ps(['nsw-php-fpm-1', 'wardenenv/php-fpm:8.3'], ['nsw-db-1', 'wardenenv/mariadb:10.6'],
+    ['traefik', 'traefik:v2'], ['dnsmasq', 'wardenenv/dnsmasq:latest']))
+  assert.equal(warden.dockerType, 'warden', 'no .warden/warden-env.yml is needed')
+  assert.equal(warden.prefixHint, 'warden shell --')
+  assert.deepEqual(warden.containers, ['nsw-php-fpm-1', 'nsw-db-1'], 'global services are not project containers')
+  assert.equal(classifyDocker(ps(['a-php-fpm-1', 'ghcr.io/wardenenv/php-fpm:8.4'])).dockerType, 'warden')
+
+  assert.equal(classifyDocker(ps(['x-phpfpm-1', 'markshust/magento-php:8.3-fpm']), { markshustCompose: true }).dockerType, 'markshust')
+  assert.equal(classifyDocker(ps(['x-phpfpm-1', 'markshust/magento-php:8.3-fpm'])).dockerType, 'custom', 'markshust needs its compose evidence')
+  const custom = classifyDocker(ps(['shop-app-1', 'acme/php-fpm:8.3'], ['shop-db-1', 'mysql:8']))
+  assert.deepEqual([custom.dockerType, custom.candidates], ['custom', ['shop-app-1']])
+  assert.equal(classifyDocker(ps(['dnsmasq', 'wardenenv/dnsmasq:latest'], ['traefik', 'traefik:v2'])).dockerType, 'unknown', 'only global services is not an environment')
+  assert.equal(classifyDocker('').dockerType, 'unknown')
+  assert.equal(classifyDocker(ps(['db', 'wardenenv/mariadb:10.6'])).dockerType, 'custom', 'no php container: not enough for Warden')
+  assert.equal(classifyDocker(ps(['y-php-fpm-1', 'acme/php-fpm:8.3']), { wardenEnvFile: true }).dockerType, 'warden', 'the env file is still accepted')
 })
 
 test('the Composer upgrade method follows what the project can actually do', () => {

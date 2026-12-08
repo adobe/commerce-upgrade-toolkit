@@ -40,6 +40,10 @@ editionType: ~
 metapackageVersion: ~
 # magento/magento-cloud-metapackage version, only when editionType is cloud, else "n/a"
 versionDivergence: ~
+varSharedWithHost: ~
+# true | false — whether the host and the PHP container see the same var/ (Warden volume-mounted projects: false).
+# false: UCT capture, PHPStan and Composer resolve must run --on-host, through the isolated runner, or with
+# a copy-in/copy-out step; never retry a file-mode capture that depends on a shared directory.
 # informational: "metapackage {X} vs installed {Y}" when the Cloud metapackage pin and the installed
 # product differ; never an envMismatch, never blocks. none when they agree.
 mysqlVersion: ~

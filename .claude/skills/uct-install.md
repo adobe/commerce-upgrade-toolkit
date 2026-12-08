@@ -122,6 +122,11 @@ the container wrote it, because the project directory in the container is a Dock
 shares `var/` with the host. The runner mounts the host project read-only at its own host path, so
 it needs the project source on the host and UCT under `var/commerce-upgrade/uct-standalone`.
 
+Application-container images (for example Warden's) often start through an entrypoint that uses
+`sudo`, which the runner's `no-new-privileges` setting blocks, so `--from-container` can fail for that reason
+alone. Prefer a dedicated image with PHP 8.4+ and Node when one exists locally (check `docker images` for
+one, for example a local `*-uct-runner:php8.4`), and fall back to the existing image otherwise.
+
 Prefer an image that already exists: `--from-container <php container>` runs UCT in that container's
 own image (read-only `docker inspect`; the image must provide PHP 8.4+ and Node, which UCT's
 JavaScript checks need). Build a dedicated image only when no local image qualifies. The runner

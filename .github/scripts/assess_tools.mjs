@@ -23,6 +23,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
+//   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
@@ -1138,6 +1139,40 @@ export function upgradeMethod({ from, target, edition, composer, requireCommerce
     followUp: 'Sync the root composer.json with the project template for the target tag by hand (see the template-sync step).' })
 }
 
+// Classify the Docker flavour from one `docker ps` listing (name<TAB>image per line). Image names are
+// the primary evidence, because Warden-managed projects are recognisable by their `wardenenv/*` images
+// even when the project has no `.warden/warden-env.yml`. Prefixes are display metadata only.
+const GLOBAL_SERVICE = /(^|[-_/])(traefik|dnsmasq|mailhog|mailpit|phpmyadmin|portainer|tunnel)([-_:/]|$)/i
+const IMAGE_HOST_PREFIX = /^(?:docker\.io|ghcr\.io|index\.docker\.io)\//
+
+export function classifyDocker(listing, { wardenEnvFile = false, markshustCompose = false } = {}) {
+  const rows = String(listing || '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const [name, image = ''] = line.split('\t')
+    return { name, image: image.replace(IMAGE_HOST_PREFIX, '').toLowerCase() }
+  })
+  if (!rows.length) return { dockerType: 'unknown', evidence: ['no containers listed; empty Docker does not prove a plain host'], containers: [] }
+  const isPhp = (r) => /php-?fpm|(^|[-_])php([-_]|$)/.test(r.name) || /php-?fpm|\/php(:|$)/.test(r.image)
+  const projectRows = rows.filter((r) => !GLOBAL_SERVICE.test(r.name) && !GLOBAL_SERVICE.test(r.image))
+  const wardenImages = rows.filter((r) => r.image.startsWith('wardenenv/'))
+  const projectWarden = projectRows.filter((r) => r.image.startsWith('wardenenv/'))
+  const evidence = []
+  const out = (dockerType, extra = {}) => ({ dockerType, evidence, containers: projectRows.map((r) => r.name), ...extra })
+  if (projectWarden.some(isPhp) || (wardenEnvFile && projectRows.some(isPhp))) {
+    evidence.push(projectWarden.length ? `wardenenv/* images: ${projectWarden.map((r) => r.image).join(', ')}` : '.warden/warden-env.yml present')
+    return out('warden', { prefixHint: 'warden shell --', note: 'run from the project directory; Warden resolves the environment from the working directory' })
+  }
+  if (markshustCompose && projectRows.some(isPhp)) {
+    evidence.push('docker-compose.yml identifies markshust with a php-fpm container')
+    return out('markshust', { prefixHint: 'docker compose exec phpfpm' })
+  }
+  if (!projectRows.length) {
+    evidence.push(wardenImages.length ? 'only Warden global services (traefik, dnsmasq, ...) are running' : 'only shared services are running')
+    return out('unknown', { note: 'no project containers: start the project environment or confirm host execution with the human' })
+  }
+  evidence.push('project containers found, but no Warden or markshust signal')
+  return out('custom', { candidates: projectRows.filter(isPhp).map((r) => r.name), note: 'inspect the candidate containers (environment-detection Step 1a)' })
+}
+
 // Pre-execution gates in the order they must pass. Each is recorded in upgrade-state.md as a flat
 // key (~ | passed | blocked); the overall status is always derived here, never trusted from the file.
 export const GATES = [
@@ -1462,6 +1497,11 @@ function main(argv) {
         metapackageCurrent: opt('--metapackage-current') || null, metapackageUpper: opt('--metapackage-upper') || null })
       console.log(escaped(result))
       return ['blocked', 'intermediate-first'].includes(result.method) ? 2 : 0
+    } else if (cmd === 'docker-flavor' && args.length >= 1) {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
+        wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
+      console.log(escaped(result))
     } else if (cmd === 'gates' && args.length >= 1) {
       const i = args.indexOf('--agent')
       const agent = i > 0 ? args[i + 1] : undefined
@@ -1500,7 +1540,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0
