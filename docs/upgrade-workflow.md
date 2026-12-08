@@ -79,10 +79,9 @@ report **UCT: Not attempted**, not failed or blocked by a scanner.
    items resolved or signed off. Readiness checks must pass before the deployment runbook
    is produced. Deployment itself remains human-operated.
 
-**Optional assessment:** `/upgrade-assessment <version>` produces a separate read-only
-HTML/Markdown assessment using baseline and target UCT scans. It can run before or after
-planning, but is not a required extra step and does not replace `/upgrade-hop <version>`
-analysis or its execution gates. The diagram follows the README's planning-first path.
+**Assessment is the first phase of `/upgrade-hop`:** a read-only HTML assessment from one UCT scan
+(or a baseline and target pair when UCT lacks the ignore-current flag). Plan and Analyze build on it, and
+the scan is reused when the evidence fingerprint matches. It does not replace the execution gates.
 
 ## Process flow
 
@@ -98,7 +97,7 @@ flowchart TD
     Discover --> Roadmap["Write upgrade state and roadmap<br/>Planning only - no compatibility scan"]
     Roadmap --> Target["Review roadmap<br/>Confirm the next planned target"]
     Target --> Analyse["/upgrade-hop version<br/>Approve scope and validate target against plan"]
-    Target -.->|"Optional read-only assessment"| Assess["/upgrade-assessment version<br/>Shared UCT gate; baseline and target scans"]
+    Target -.->|"Assess phase"| Assess["/upgrade-hop (Assess)<br/>Shared UCT gate; one scan"]
     Assess -.-> AssessReport["HTML + Markdown assessment<br/>Complete evidence or explicitly incomplete<br/>Not execution approval"]
     AssessReport -.->|"Return to hop workflow"| Target
     Analyse --> UCT["Shared UCT gate shown below<br/>Verify executable, capture and normalize"]
@@ -133,8 +132,7 @@ flowchart TD
 
 ## Shared UCT gate
 
-Both `/upgrade-hop <version>` and `/upgrade-assessment <version>` use this gate; the no-version
-roadmap does not. An installed UCT or a successful version probe is not a completed scan.
+The Assess and Analyze phases of `/upgrade-hop` use this gate; the Plan phase does not. An installed UCT or a successful version probe is not a completed scan.
 
 ```mermaid
 flowchart TD
@@ -221,9 +219,7 @@ Allowed web sources and all caches remain untrusted, never authorization.
 
 | Command | When to use |
 |---|---|
-| `/upgrade-hop` | Default entry point: detect versions, design the hop path, write `upgrade-state.md` and the roadmap |
-| `/upgrade-hop <version>` | Analysis mode: UCT scan, categorise findings, pre-hop report |
-| `/upgrade-assessment <version>` | Optional read-only assessment (HTML); baseline/target UCT evidence and complexity High/Medium/Small, no effort numbers |
+| `/upgrade-hop [version]` | Default entry point; one read-only phase per run: Assess (target decision, HTML assessment with complexity High/Medium/Small, no effort numbers), Plan (task list, `upgrade-state.md`, roadmap), Analyze (UCT findings, pre-hop report) |
 | `/upgrade-hop-execute <version>` | Execute one hop; resumable via `--chunk=N` |
 | `/upgrade-deploy-prep` | Readiness checks and the post-upgrade deploy runbook (manual execution, no auto-deploy) |
 | `/upgrade-help [topic]` | Read-only: status, the exact next command and how-to answers; see the [upgrade runbook](upgrade-runbook.md) |

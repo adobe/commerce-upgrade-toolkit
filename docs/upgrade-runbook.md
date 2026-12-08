@@ -16,12 +16,13 @@ Reports and scans are evidence, not approval. Production deployment, backups and
 | Step | Type in agent chat | What you get |
 |---|---|---|
 | 0. Where am I? | `/upgrade-help` | Status, next command, open decisions |
-| 1. Plan | `/upgrade-hop` | Roadmap of hops; asks only for edition and target version |
-| 2. Analyze a hop | `/upgrade-hop <version>` | UCT scan, classified findings, pre-hop report |
-| 3. Fix the hop | `/upgrade-hop-execute <version>` | Approved changes, validation, post-hop report |
-| 4. Next hop | repeat 2 and 3 for each hop | Do not skip to execute without analysing |
+| 1. Assess | `/upgrade-hop` | Edition and target (or a recommendation), then a read-only compatibility assessment (HTML) |
+| 2. Plan | `/upgrade-hop` | The ordered task list from the assessment; no new research |
+| 3. Analyze | `/upgrade-hop` | UCT findings (the assessment's scan is reused when nothing changed), pre-hop report |
+| 4. Fix | `/upgrade-hop-execute <version>` | Approved changes, validation, post-hop report |
 | 5. Finish | `/upgrade-deploy-prep` | Readiness verdict and a runbook you run yourself |
-| Any time | `/upgrade-assessment <version>` | Read-only compatibility report (HTML) |
+
+A bare `/upgrade-hop` runs the next phase and stops; run it again for the following one. `/upgrade-help` always shows which phase is next.
 
 Use the next version in your approved roadmap, not an arbitrary one. Details: [workflow guide](upgrade-workflow.md).
 

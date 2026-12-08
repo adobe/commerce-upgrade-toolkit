@@ -34,12 +34,15 @@ invent items the helper did not report.
 
 | Status | Next command |
 |---|---|
-| No state file, or no hop plan | `/upgrade-hop` (planning only; asks just edition and target version) |
-| Hop plan exists, next hop not analysed | `/upgrade-hop <nextVersion>` |
-| Hop analysed, findings reviewed, not executed | `/upgrade-hop-execute <version>` |
-| Hop partly executed | `/upgrade-hop-execute <version>` (resume with `--chunk=N` from the progress table) |
-| All hops complete | `/upgrade-deploy-prep` |
-| Any time, read-only compatibility report | `/upgrade-assessment <version>` |
+Use the helper's `Phase:` line as the source of truth; this table only explains it.
+
+| Phase reported | Next command |
+|---|---|
+| `assess` (no current assessment) | `/upgrade-hop` (asks edition and target, or recommends one; read-only) |
+| `plan` | `/upgrade-hop` (derives the task list from the assessment) |
+| `analyze` | `/upgrade-hop` (UCT findings; reuses the assessment scan when nothing changed) |
+| `execute` (hop analysed or partly executed) | `/upgrade-hop-execute <version>` (resume with `--chunk=N` from the progress table) |
+| `deploy` (all hops complete) | `/upgrade-deploy-prep` |
 
 Reply in at most 15 lines: **Where you are** (versions, environment, hop progress), **Do this next**
 (one exact command and what it will ask for), **Needs your decision** (open approvals, `human`

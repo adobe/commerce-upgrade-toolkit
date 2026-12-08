@@ -178,12 +178,10 @@ export async function runClaudeCodeSetup({ toolRoot, projectRoot, installType, e
   }
   console.log('\n   Next steps:');
   console.log('     1. Open the project in your terminal and run: claude');
-  console.log('     2. Type /upgrade-hop to detect your environment and generate a hop roadmap.');
-  console.log('     3. Type /upgrade-hop <version> to scan and analyse the first hop.');
-  console.log('     4. Type /upgrade-hop-execute <version> to implement fixes for that hop.');
-  console.log('     5. Type /upgrade-deploy-prep once all hops are complete.');
-  console.log('     6. Optional: type /upgrade-assessment <version> for a read-only upgrade assessment report.');
-  console.log('     7. Not sure what to do next? Type /upgrade-help anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
+  console.log('     2. Type /upgrade-hop. It assesses your upgrade first (read-only), then plans, then analyses; run it again for each next phase.');
+  console.log('     3. Type /upgrade-hop-execute <version> to implement fixes for the analysed hop.');
+  console.log('     4. Type /upgrade-deploy-prep once all hops are complete.');
+  console.log('     5. Not sure what to do next? Type /upgrade-help anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
 
   return { projectRoot, agent: 'claude-code', copied };
 }

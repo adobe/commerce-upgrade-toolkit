@@ -159,9 +159,7 @@ for different tasks, not a script to paste as a mandatory sequence.
 
 | Command | Purpose |
 | --- | --- |
-| `/upgrade-hop` | Discover the environment and plan the multi-hop roadmap; no UCT scan required. |
-| `/upgrade-assessment <version>` | Produce a read-only compatibility assessment. HTML is the only report format (no PDF, DOCX or Markdown). |
-| `/upgrade-hop <version>` | Analyze compatibility and blockers for the next approved hop. |
+| `/upgrade-hop [version]` | Assess, then Plan, then Analyze, one read-only phase per run. A bare run does the next phase; the first is a read-only compatibility assessment (HTML report only). Asks for the edition and target, or recommends a version. |
 | `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
 | `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
 | `/upgrade-help [topic]` | Read-only guide: shows where your upgrade stands, the exact next command, and answers how-to questions from the [runbook](docs/upgrade-runbook.md). |
@@ -173,7 +171,7 @@ scans and normalization; the documentation agent composes reports. See the
 ## UCT assessment requirement
 
 **A complete compatibility assessment requires working UCT, successful required captures,
-and supported normalization.** `/upgrade-assessment` runs one UCT scan with
+and supported normalization.** The assessment phase of `/upgrade-hop` runs one UCT scan with
 `--ignore-current-version-compatibility-issues` (or a baseline and target pair when the
 installed UCT lacks that flag).
 A successful installation or version probe alone does not complete an assessment.

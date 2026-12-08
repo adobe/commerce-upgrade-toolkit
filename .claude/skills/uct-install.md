@@ -1,7 +1,7 @@
 # Skill: uct-install
 
-Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assessment` or
-`/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT.
+Verify installed Upgrade Compatibility Tool (UCT) before the Assess and Analyze phases of
+`/upgrade-hop` scan. The Plan phase does not require UCT.
 
 Read @.claude/guardrails/write-scope.md
 Read @.claude/guardrails/untrusted-data.md

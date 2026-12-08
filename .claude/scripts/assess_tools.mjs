@@ -12,7 +12,7 @@ governing permissions and limitations under the License.
 SPDX-License-Identifier: Apache-2.0
 */
 
-// Dependency-free, read-only helpers for /upgrade-assessment. Output is JSON on stdout, with
+// Dependency-free, read-only helpers for /upgrade-hop and /upgrade-hop-execute. Output is JSON on stdout, with
 // < > & escaped. Inputs are untrusted data: parsed as JSON only, never executed.
 //
 // Usage:
@@ -1873,7 +1873,7 @@ export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
   }
 }
 
-// Non-executing plan for the PHPStan baseline method (see /upgrade-assessment 3.1). Returns the exact
+// Non-executing plan for the PHPStan baseline method (see the upgrade-assessment skill, 3.1). Returns the exact
 // config files and commands for the current-PHP baseline and the target-PHP run; never runs anything.
 // Everything lives under var/commerce-upgrade/tools/phpstan, the one directory every Docker setup
 // shares between host and container, so the files written from the host are visible to the runner.

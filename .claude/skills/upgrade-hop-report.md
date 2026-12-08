@@ -89,7 +89,7 @@ implementation type remains gap, never skips tests by assumption.
 JUnit link when actually generated: `.claude/reports/hop-{n}-unit-results.xml`.
 Templates never prove PASS.
 
-## ASSESSMENT REPORT (`/upgrade-assessment`)
+## ASSESSMENT REPORT (`/upgrade-hop` Assess phase)
 
 Validated `context/upgrade-assessment.json` only (`assess_tools.mjs validate`).
 Output HTML only (no Markdown or PDF twin): `.claude/reports/upgrade-assessment-{date}.html`,

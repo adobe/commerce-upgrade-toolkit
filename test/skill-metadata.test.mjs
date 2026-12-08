@@ -42,7 +42,7 @@ test('PHP assessment uses PHPStan without reviving PHPCS compatibility scanning'
     const files = dirs.flatMap(dir => readdirSync(join(root, prefix, dir), { withFileTypes: true })
       .map(entry => prefix === '.claude' ? `${prefix}/${dir}/${entry.name}` : `${prefix}/${dir}/${entry.name}/SKILL.md`));
     for (const file of files) assert.doesNotMatch(read(file), retired, file);
-    const assessment = read(prefix === '.claude' ? '.claude/commands/upgrade-assessment.md'
+    const assessment = read(prefix === '.claude' ? '.claude/skills/upgrade-assessment.md'
       : '.github/skills/upgrade-assessment/SKILL.md');
     assert.match(assessment, /phpstan-plan --current/);
     assert.match(assessment, /phpVersion/);
@@ -86,7 +86,7 @@ test('workflows use the helpers added for container-volume setups instead of ad-
     const command = (name) => read(prefix === '.claude' ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
     const skill = (name) => read(prefix === '.claude' ? `${prefix}/skills/${name}.md` : `${prefix}/skills/${name}/SKILL.md`)
     const guardrail = read(prefix === '.claude' ? `${prefix}/guardrails/websearch-scope.md` : `${prefix}/instructions/websearch-scope.instructions.md`)
-    const assessment = command('upgrade-assessment')
+    const assessment = skill('upgrade-assessment')
     for (const text of [assessment, command('upgrade-hop')]) {
       assert.match(text, /phpstan-plan --current <currentPhp> --target <targetPhp>/)
       assert.match(text, /phpstan-diff <current\.json> <target\.json>/)
@@ -118,7 +118,7 @@ test('upgrade-help is read-only, runs only the next-steps helper and matches the
     .split(',').map((t) => t.replace(/[`\s]|^and/g, '').replace(/^and/, ''));
   assert.ok(topics?.length >= 8, 'topics are listed');
   for (const topic of topics) assert.match(runbook, new RegExp(`^## ${topic}: `, 'm'), `runbook section ${topic}`);
-  for (const command of ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute', '/upgrade-deploy-prep', '/upgrade-assessment']) {
+  for (const command of ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute', '/upgrade-deploy-prep']) {
     assert.ok(runbook.includes(command), `runbook mentions ${command}`);
   }
   // Only these docs are installed into a project, so the runbook may not link to any other relative file.
@@ -130,10 +130,12 @@ test('upgrade-help is read-only, runs only the next-steps helper and matches the
 test('every command registered for Copilot skill generation exists', () => {
   const registry = read('scripts/generate-github-assets.mjs').match(/SKILL_COMMANDS = new Set\(\[([^\]]+)\]/)?.[1];
   const names = [...registry.matchAll(/'([a-z-]+)'/g)].map((m) => m[1]);
-  assert.ok(names.length >= 5);
+  assert.equal(names.length, 4, 'upgrade-hop, upgrade-hop-execute, upgrade-deploy-prep, upgrade-help');
   for (const name of names) {
     assert.ok(readdirSync(join(root, '.claude/commands')).includes(`${name}.md`), `${name} has no command file`);
   }
+  assert.ok(!names.includes('upgrade-assessment'), 'assessment is a phase of upgrade-hop, not a command');
+  assert.equal(readdirSync(join(root, '.claude/commands')).includes('upgrade-assessment.md'), false);
 });
 
 test('retired command names are not referenced as live commands', () => {
@@ -145,7 +147,7 @@ test('retired command names are not referenced as live commands', () => {
 });
 
 test('all upgrade entry points run in the current session without selecting a custom agent', () => {
-  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help']) {
+  for (const name of ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-help']) {
     for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
       const text = read(path);
       assert.match(text, /current Copilot\/Claude session as `orchestrator`/, path);
@@ -202,4 +204,12 @@ test('planning derives and validates the task list from the assessment without w
     assert.match(text, /assess_tools\.mjs validate-tasks/, file);
     assert.match(text, /the helper only\s+prints/, file);
   }
+});
+
+test('the retired /upgrade-assessment command is not offered anywhere users or agents read', () => {
+  const files = ['CLAUDE.md', 'README.md', 'docs/upgrade-runbook.md', 'docs/upgrade-workflow.md', 'docs/setup-guide.md',
+    'scripts/lib/setup-claude.mjs', 'scripts/lib/setup-github.mjs',
+    ...readdirSync(join(root, '.claude/commands')).map((name) => `.claude/commands/${name}`)];
+  for (const file of files) assert.doesNotMatch(read(file), /(?<![\w.\/-])\/upgrade-assessment(?![\w.-])|upgrade-assessment <version>/, file);
+  assert.match(read('.claude/skills/upgrade-assessment.md'), /Not a command: `\/upgrade-hop` applies it/);
 });

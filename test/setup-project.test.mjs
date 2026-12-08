@@ -299,7 +299,7 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
       try {
         assert.equal(runSetup(project, ['--agent', agent]).status, 0);
         const retired = base === '.claude'
-          ? ['commands/upgrade-assess.md', 'skills/upgrade-assessment.md',
+          ? ['commands/upgrade-assess.md', 'commands/upgrade-assessment.md',
             'skills/upgrade-assessment-pdf.md',
             'skills/upgrade-hop-client-pdf.md', 'scripts/html-to-pdf.mjs',
             'prompts/upgrade-scope-estimate.md', 'prompts/upgrade-fix-review.md']
@@ -330,7 +330,7 @@ for (const [agent, base] of [['claude-code', '.claude'], ['github-copilot', '.gi
           }
         }
         const command = base === '.claude'
-          ? 'commands/upgrade-assessment.md' : 'skills/upgrade-assessment/SKILL.md';
+          ? 'skills/upgrade-assessment.md' : 'skills/upgrade-assessment/SKILL.md';
         assert.equal(readFileSync(join(project, base, command), 'utf8'),
           readFileSync(join(repoRoot, base, command), 'utf8'));
         const hop = readFileSync(join(project, base, base === '.claude'

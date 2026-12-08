@@ -1,11 +1,12 @@
 ---
 name: upgrade-assessment
-description: "Produce a read-only Adobe Commerce Upgrade Assessment report for a target version."
+description: "Assess phase specification for `/upgrade-hop`: evidence collection order, complexity classification, the assessment data file and the HTML report. Read-only. Not a command: `/upgrade-hop` applies it (its Phase 1)."
 ---
 
-Produce a read-only Adobe Commerce Upgrade Assessment report for a target version.
+# Skill: upgrade-assessment
 
-Read @.github/context/upgrade-state.md if it exists.
+Assess phase specification for `/upgrade-hop`: evidence collection order, complexity classification, the assessment data file and the HTML report. Read-only. Not a command: `/upgrade-hop` applies it (its Phase 1).
+
 Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md
 Read @.github/skills/environment-detection/SKILL.md
@@ -14,75 +15,14 @@ Read @.github/skills/upgrade-uca-scan/SKILL.md
 Read @.github/skills/marketplace-extension-analysis/SKILL.md
 Read @.github/skills/upgrade-hop-report/SKILL.md
 
-## Session orchestration
+This is assessment only. It never edits application code, `composer.json` or `composer.lock`, never runs Composer
+install/update in the project, database, cache, deploy or git commands (the one exception is the throwaway
+patch-dry-run target tree in evidence item 6), and never reads or writes secrets or `env.php`. It writes only the
+assessment data file and the report documents inside the approved metadata scope.
 
-Run this workflow directly in the current Copilot/Claude session as `orchestrator`.
-No custom-agent selection or CLI agent flag is required. Do not stop or request a restart
-merely because `commerce-upgrade-analyst` is not selected. The current session owns
-discovery, authorized routine commands, scoped metadata updates and specialist dispatch.
-`commerce-upgrade-analyst` is an optional specialist, not an entry-point prerequisite.
-Retain effective host permissions and all non-production, scope and sensitive-action gates.
+## Procedure
 
-This command is **assessment only**. It never edits application code, `composer.json` or
-`composer.lock`, never runs Composer install/update in the project, database, cache, deploy or git
-commands (the one exception is the throwaway patch-dry-run target tree in Step 2.6), and never
-reads or writes secrets or `env.php`. It writes only the assessment data file and report documents
-inside the approved metadata scope. It is separate from `/upgrade-hop` and can run before or after it.
-
-Usage: `/upgrade-assessment <targetVersion>` — the target must match
-`digits.digits.digits[-p<digits>]` (for example `2.4.9`); reject anything else.
-
----
-
-## Step 0: Approval and environment
-
-1. **Two-input intake** (the only questions this command asks): Commerce edition
-   (Community / Enterprise / Cloud; pre-selected from composer detection, detected value wins on
-   mismatch) and target version (from `$ARGUMENTS` or `context/upgrade-state.md` `toVersion`,
-   otherwise a dropdown of newer releases). Reuse `editionType`/`toVersion` saved by
-   `/upgrade-hop`. Never ask for attestation or approval.
-   Then print the non-blocking run notice per `write-scope.md` ("Required run-notice wording"):
-   instance, version pair, individual routine commands (the `next-steps` status helper,
-   PHPStan (the baseline run at the current PHP and the target-PHP run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside `var/commerce-upgrade/tools/phpstan/` only), one UCT
-   scan with `--ignore-current-version-compatibility-issues` or baseline and target scans,
-   read-only `composer_probe.py` lookups, normalization, controlled URL/source helpers), ambient
-   developer mounts (expected, never read, never a blocker), the standing local/dev non-production
-   profile and files written. Run routines automatically. If a production signal withdraws the
-   standing profile, return a human-run runbook for each blocked step.
-   Third-party target-release resolution (`composer_probe.py --op resolve|fetch` in the scratch
-   directory `var/commerce-upgrade/tools/resolve`, see 3.5) is not routine: list it in
-   the notice as a separate exact-action step and run it only after that approval; if declined,
-   third-party Composer/UCT/PHP columns stay `Not assessed` with the reason.
-2. Apply `environment-detection` for `dockerType`, `containerPrefix`, PHP and service
-   versions, and detect the hosting profile (Cloud vs. on-premises) per Section 2.
-3. Determine `fromVersion` from the installed Commerce version; stop if it cannot be
-   determined or is not older than `targetVersion`.
-
-### Step 0a: UCT prerequisite
-
-Apply `uct-install`'s **Assessment prerequisite** (and its shared failure recovery for
-`execution-failed` and `normalization-unsupported`) before collecting UCT evidence or generating
-scan-dependent reports; do not create a second detection or installation flow.
-Never install dependencies in this command except the `uct-install` Step 3 standalone UCT
-install into `var/commerce-upgrade/uct-standalone`, and only after the user's explicit approval of that
-choice. If missing, offer that install, then re-probe. If installation is declined or fails, continue only
-after the user's explicit incomplete-assessment choice; otherwise pause. Installed tooling is not
-completed evidence; a later scan/capture/normalization failure requires a fresh explicit
-incomplete-report choice or stop, with its reason and follow-up.
-
-Carry the classified result into `sections.commerceCompatibility`. When unavailable,
-set `status: not-assessed`, `baselineRun: null`, `targetRun: null`,
-`differentialRows: []`, `debtCategories: []`, `quarantineCount: null`, and a non-empty
-`reason`. Add a UCT evidence gap and the human-run follow-up. Show **Not assessed** in
-the report; empty differential rows are not proof that no incompatibilities exist.
-
-## Step 1: Context intake
-
-Do not ask. Record customer/project name, audience, objective, extension comments and
-pristine target tree as `not provided` unless already in state or supplied in chat; they appear
-under open items. Never infer the project name from the directory.
-
-## Step 2: Collect evidence (read-only)
+## Collect evidence (read-only)
 
 Execute Section 3 in this order, writing each result into the in-memory assessment data model (Section 5):
 
@@ -115,18 +55,18 @@ Delegate research-only work to `commerce-upgrade-researcher` and structural ques
 Frontend overrides: reuse `frontend-upgrade-analysis` and include its checklist reference;
 do not change CSS, LESS or JS.
 
-## Step 3: Classify complexity
+## Classify complexity
 
 Apply Section 1 to every module, package, patch and service row (Small, Medium, High or
 UNKNOWN, each with a reason), as suggestions for human confirmation.
 
-## Step 4: Write the data file
+## Write the data file
 
 Write `context/upgrade-assessment.json` (non-secret, escaped strings; schema in Section 5)
 within the approved metadata scope. Present the exact file and content summary for approval
 before writing. Include `gaps` for every unassessed, unknown or blocked item.
 
-## Step 5: Generate the report documents
+## Generate the report documents
 
 `mkdir -p .github/reports` first (the documentation agent cannot create directories), then
 dispatch `commerce-documentation-engineer` with the data file path and the Section 6 spec to
@@ -146,20 +86,11 @@ show a clean scan, zero critical findings or upgrade readiness. Retain quarantin
 when scans did run. The report follows the PM five-chapter template in Section 6, omits the
 internal chapters, and ends with the one-line "not proof of production readiness" statement.
 
-## Step 6: Hand-off
-
-Finish by running `node .github/scripts/assess_tools.mjs next-steps . --agent github-copilot --text`
-(Copilot uses `.github/scripts/` and `--agent github-copilot`) and print the checklist as text;
-ask no question. Human items stay human-run. Do the same when this command stops early.
-Print the path of the HTML report (no PDF, DOCX or Markdown export is produced) and the list of
-client inputs and sign-offs still required. This command always produces its report through the
-documentation agent, so it does not ask the Output Policy question.
-
 ---
 
 # Assessment specification
 
-Applied by `/upgrade-assessment`: how to collect, classify and present a customer-facing,
+Applied by `/upgrade-hop` Phase 1 (Assess): how to collect, classify and present a customer-facing,
 read-only **Adobe Commerce Upgrade Assessment** in the style of Adobe Professional Services. It
 never changes application code, never installs or updates dependencies and never states that an
 upgrade is production-ready.
@@ -231,7 +162,7 @@ Each section writes one object into the assessment data (Section 5). Every table
   1. Write the two config files it lists under `var/commerce-upgrade/tools/phpstan/`; the install needs that
      directory to exist. Always use these generated configs; a project `phpstan.neon` is never used.
   2. Run its steps in order through the verified container prefix. `install` is the exact command
-     and directory named in the single Step 0 approval: no version constraint (Composer picks the
+     and directory named in the single run notice and approval of `/upgrade-hop` Phase 1: no version constraint (Composer picks the
      latest stable release the container's PHP supports) and run every time so an outdated copy
      is updated. `version` records the resolved version in the report; never state a fixed one. A
      release that cannot emulate the target PHP (for example target 8.5 needs PHPStan 2.1.32 or
@@ -500,8 +431,8 @@ file(s) in ..." purposes.
 never writes to the tree; part of the approved scope) against, in order of preference: (1) an
 isolated, upgraded copy of the project (`upgraded-project`), (2) a vanilla install of the target
 (`vanilla`). With no tree, build the throwaway vanilla tree under `var/commerce-upgrade/` via
-`assess_tools.mjs tree-plan` as in Step 2.6 (its install ignores platform requirements, so it works on a container whose PHP is older than the target; only patch sources are needed, nothing is executed; dependency installation is never automatic; its
-exact-action approval is collected once, inside the single Step 0 approval, with no second prompt),
+`assess_tools.mjs tree-plan` as in evidence item 6 (its install ignores platform requirements, so it works on a container whose PHP is older than the target; only patch sources are needed, nothing is executed; dependency installation is never automatic; its
+exact-action approval is collected once, inside the single run notice and approval of `/upgrade-hop` Phase 1, with no second prompt),
 then run `patches` with the returned `thenRun` arguments and remove the tree afterwards. A declined
 or failed build leaves `UNABLE_TO_VALIDATE`. Outcomes per patch:
 `APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `POSSIBLY_OBSOLETE`

@@ -242,14 +242,14 @@ test('both agent flavors gate scan reports without adding UCT to roadmap plannin
       ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`
     const skill = prefix === '.claude' ? '.claude/skills/uct-install.md'
       : '.github/skills/uct-install/SKILL.md'
-    const assess = read(command('upgrade-assessment'))
-    assert.ok(assess.indexOf('### Step 0a: UCT prerequisite') < assess.indexOf('## Step 2: Collect evidence'))
-    assert.match(assess, /Never install dependencies in this command except/)
-    assert.match(assess, /quarantineCount: null/)
     const hop = read(command('upgrade-hop'))
-    const analysis = hop.split('## ANALYSIS MODE')[1]
+    const assess = hop.split('## PHASE 1: ASSESS')[1].split('## PHASE 2: PLAN')[0]
+    assert.ok(assess.indexOf('**UCT prerequisite.**') < assess.indexOf('Write `context/upgrade-assessment.json`'))
+    assert.match(assess, /Never install dependencies except/)
+    assert.match(assess, /quarantineCount: null/)
+    const analysis = hop.split('## PHASE 3: ANALYZE')[1]
     assert.ok(analysis.indexOf('**UCT prerequisite') < analysis.indexOf('Apply the `upgrade-uca-scan`'))
-    assert.doesNotMatch(hop.split('## ANALYSIS MODE')[0], /Assessment prerequisite|uctPrerequisite/)
+    assert.doesNotMatch(hop.split('## PHASE 2: PLAN')[1].split('## PHASE 3: ANALYZE')[0], /Assessment prerequisite|uctPrerequisite/)
     assert.match(analysis, /Leave the hop unanalysed/)
     assert.match(analysis, /Do not mark an incomplete hop analysed/)
     assert.doesNotMatch(analysis, /skill to install and run the scan|falls back automatically to a\nstandalone install/)

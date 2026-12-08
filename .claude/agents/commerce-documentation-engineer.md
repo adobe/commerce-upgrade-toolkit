@@ -61,8 +61,8 @@ post-hop checklist passes): Apply the skill's POST-HOP REPORT section. Collect
 from the approved orchestrator; do not execute git commands yourself.
 Write to `.claude/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
-**Upgrade assessment report** (dispatched from `/upgrade-assessment`): Use the
-assessment data and the command's five-chapter HTML template. Write only
+**Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
+assessment data and the five-chapter HTML template. Write only
 `.claude/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
 Markdown exports.
 

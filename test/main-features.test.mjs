@@ -23,7 +23,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 const oclif = require.resolve('@oclif/core')
 const { name: packageName, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help']
+const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-help']
 const flavours = [['claude-code', '.claude'], ['github-copilot', '.github']]
 
 function fixture(run) {
@@ -461,7 +461,7 @@ test('upgrade-hop attempts the direct upgrade, recommends with evidence and neve
 test('guided next steps is a user selection that acts on the choice without granting approval', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [hop, assess, agent] of [
-    ['.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md', 'claude-code'],
+    ['.claude/commands/upgrade-hop.md', '.claude/skills/upgrade-assessment.md', 'claude-code'],
     ['.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md', 'github-copilot']]) {
     const text = read(hop)
     assert.ok(text.includes(`assess_tools.mjs next-steps . --agent ${agent}`))
@@ -479,7 +479,7 @@ test('guided next steps is a user selection that acts on the choice without gran
 test('write-scope defines the single approval wording and both commands point to it', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [scope, hop, assess] of [
-    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md'],
+    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/skills/upgrade-assessment.md'],
     ['.github/instructions/write-scope.instructions.md', '.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md']]) {
     const text = read(scope)
     assert.match(text, /Required run-notice wording/)
@@ -490,6 +490,7 @@ test('write-scope defines the single approval wording and both commands point to
     assert.match(text, /status helper, until this run notice/)
     assert.match(text, /`assess_tools\.mjs next-steps` status helper/)
     assert.match(read(hop), /run notice/)
-    assert.match(read(assess), /run-notice\s+wording/)
+    assert.match(read(hop), /run-notice\s+wording/)
+    assert.match(read(assess), /inside the approved metadata scope/)
   }
 })
