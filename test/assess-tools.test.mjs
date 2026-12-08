@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -337,7 +337,8 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(first.agent, 'github-copilot')
     assert.equal(first.next.id, 'cleanup')
     const status = Object.fromEntries(first.steps.map((s) => [s.id, s.status]))
-    assert.equal(status.plan, 'todo')
+    assert.equal(status.assess, 'todo')
+    assert.equal(status.plan, 'info', 'planning waits for the assessment')
     assert.equal(status['hop-strategy'], undefined)
     assert.equal(status.uct, 'todo')
     assert.match(first.steps.find((s) => s.id === 'uct').action, /Step 3b/)
@@ -345,8 +346,9 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(byId.cleanup.mode, 'human')
     assert.ok(byId.cleanup.humanCommands.some((c) => c === 'mv context/upgrade-state.md /tmp/commerce-upgrade-old-upgrade-state.md'))
     assert.ok(byId.cleanup.humanCommands.some((c) => /^rm -rf \.github\/context\/\.uct-capture-a{32}$/.test(c)))
-    assert.equal(byId.plan.mode, 'agent')
-    assert.equal(byId.plan.invoke, 'planning-mode')
+    assert.equal(byId.assess.mode, 'agent')
+    assert.equal(byId.assess.invoke, 'assessment-phase')
+    assert.equal(byId.plan, undefined, 'only the next phase is offered')
     assert.equal(byId['hop-strategy'], undefined)
     assert.equal(byId.uct.invoke, 'uct-prerequisite-probe')
     assert.ok(!first.options.some((o) => o.mode === 'agent' && o.id === 'cleanup'), 'cleanup is never agent-run')
@@ -363,9 +365,10 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     const clean = nextSteps(project)
     assert.equal(clean.steps.find((s) => s.id === 'cleanup').status, 'done')
     assert.equal(clean.steps.find((s) => s.id === 'uct').title, 'UCT verified (external-runner)')
-    assert.equal(clean.next.id, 'scan')
-    assert.deepEqual(clean.options.map((o) => o.id), ['scan'])
+    assert.equal(clean.next.id, 'assess', 'the assessment is the first step')
+    assert.deepEqual(clean.options.map((o) => o.id), ['assess'])
     assert.equal(clean.options[0].target, '2.4.9')
+    assert.deepEqual([clean.phase, clean.command], ['assess', '/upgrade-hop'])
     writeFileSync(join(project, '.github/context/upgrade-findings.json'), '{"issues":[{"fileName": "/app/app/code/A/B.php"}]}')
     const stale = nextSteps(project)
     assert.equal(stale.next.id, 'cleanup')
@@ -397,6 +400,9 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+const validAssessment = (to, from = '2.4.7') => JSON.stringify({ ...doc(), complexity: { small: 0, medium: 0, high: 0, unknown: 0 },
+  versions: { from, to, hops: [] } })
+
 const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.stringify({
   normalizerVersion: 1, targetVersion: target, accepted: [],
   quarantine: Array.from({ length: quarantined }, (_, i) => ({ id: i + 1 })),
@@ -416,6 +422,7 @@ test('next-steps does not call a project outstanding-free while quarantine, appr
     mkdirSync(review, { recursive: true })
     writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
     writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n' + ALL_PASSED)
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), validAssessment('2.4.9', '2.4.8'))
     writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
     const normalized = (q) => validNormalized('2.4.9', q)
     writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
@@ -996,6 +1003,65 @@ test('the gates helper refuses a passed backup gate whose reference is inside th
     assert.equal(inRepo.overall, 'blocked')
     assert.match(inRepo.violations.join(';'), /gateConfigBackup is passed but configKeyRef/)
     assert.equal(evaluateGates(ALL_PASSED.replace('configKeyRef: vault:backups/config-2026\n', '')).overall, 'passed', 'without a project root only ordering is checked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the workflow phase follows the assessment, the task list and the hop state, one deterministic answer', () => {
+  const phase = (over) => workflowPhase({ assessment: 'current', hasTasks: true, hopPhase: null, finalTarget: null, resolvedTarget: '2.4.8', ...over })
+  assert.deepEqual(phase({ assessment: 'none' }), { phase: 'assess', command: '/upgrade-hop' })
+  assert.equal(phase({ assessment: 'stale' }).phase, 'assess', 'a stale assessment is redone')
+  assert.equal(phase({ assessment: 'invalid', hasTasks: true }).phase, 'assess')
+  assert.deepEqual(phase({ hasTasks: false }), { phase: 'plan', command: '/upgrade-hop' })
+  assert.equal(phase({}).phase, 'analyze')
+  assert.deepEqual(phase({ hopPhase: 'analysed' }), { phase: 'execute', command: '/upgrade-hop-execute' })
+  assert.equal(phase({ hopPhase: 'executing' }).phase, 'execute')
+  assert.deepEqual(phase({ hopPhase: 'complete' }), { phase: 'deploy', command: '/upgrade-hop-execute' })
+  assert.deepEqual(phase({ hopPhase: 'complete', finalTarget: '2.4.8' }), { phase: 'deploy', command: '/upgrade-hop-execute' }, 'the final target was reached')
+  assert.equal(phase({ hopPhase: 'complete', finalTarget: '2.4.9' }).phase, 'assess', 'an intermediate hop is done: start a new round for the original target')
+})
+
+test('next-steps reports the phase from the files in the project and prints it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-phase-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version: '2.4.7' }] }))
+    const state = (extra = '') => writeFileSync(join(ctx, 'upgrade-state.md'), `fromVersion: 2.4.7\ntoVersion: 2.4.8\nphase: new\n${extra}`)
+    const assessment = (to = '2.4.8') => writeFileSync(join(ctx, 'upgrade-assessment.json'), validAssessment(to))
+    const run = () => nextSteps(root)
+    const render = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)), 'next-steps', root, '--agent', 'github-copilot', '--text'], { encoding: 'utf8' }).stdout
+
+    state()
+    assert.deepEqual([run().phase, run().command], ['assess', '/upgrade-hop'])
+    assert.match(render(), /Phase: assess -> \/upgrade-hop/)
+
+    assessment()
+    assert.equal(run().phase, 'plan')
+    assert.equal(run().next.id, 'plan')
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), '{}')
+    assert.equal(run().phase, 'analyze')
+    state('currentHopPhase: analysed\n')
+    assert.deepEqual([run().phase, run().command], ['execute', '/upgrade-hop-execute'])
+    state('currentHopPhase: complete\nresolvedTarget: 2.4.8\n')
+    assert.equal(run().phase, 'deploy')
+
+    state()
+    assessment('2.4.9')
+    assert.equal(run().phase, 'assess', 'an assessment for another target is not current')
+    assert.match(run().steps.find((x) => x.id === 'assess').title, /cannot be used \(stale\)/)
+    assessment()
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), '{"schemaVersion":1}')
+    assert.match(run().steps.find((x) => x.id === 'assess').title, /cannot be used \(invalid\)/)
+    assessment()
+    state(`assessmentInputs: ${JSON.stringify({ composerLockSha256: 'f'.repeat(64) })}\n`)
+    assert.equal(run().phase, 'assess', 'a changed lockfile makes the assessment stale')
+    assert.equal(assessmentStatus(ctx, readFileSync(join(ctx, 'upgrade-state.md'), 'utf8'), root).status, 'stale')
+
+    rmSync(join(ctx, 'upgrade-state.md'))
+    const none = run()
+    assert.deepEqual([none.phase, none.command], [null, null])
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

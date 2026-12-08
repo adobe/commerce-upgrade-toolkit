@@ -1033,20 +1033,8 @@ export function scanEvidence(contextDir, stateText, { projectRoot = null } = {})
   if (target && report.targetVersion !== target) {
     return { status: 'stale', quarantined, reasons: [`the report is for ${report.targetVersion}, but the target is ${target}`] }
   }
-  // Evidence recorded with a fingerprint is also stale once the project's dependency files or installed
-  // version differ from the recorded inputs. Files only: no commands run here (the full check includes git).
-  const recorded = stateField(stateText, 'assessmentInputs')
-  if (projectRoot && recorded) {
-    let before = null
-    try { before = JSON.parse(recorded) } catch { /* unreadable record: handled as unrecorded */ }
-    if (before && typeof before === 'object') {
-      const now = { composerLockSha256: plainFileSha(join(projectRoot, 'composer.lock')),
-        composerJsonSha256: plainFileSha(join(projectRoot, 'composer.json')),
-        fromVersion: installedCommerceVersion(projectRoot).version }
-      const changed = Object.keys(now).filter((k) => k in before && before[k] !== now[k])
-      if (changed.length) return { status: 'stale', quarantined, reasons: [`the project changed since the evidence was recorded (${changed.join(', ')})`] }
-    }
-  }
+  const drift = recordedInputsDrift(stateText, projectRoot)
+  if (drift.length) return { status: 'stale', quarantined, reasons: [`the project changed since the evidence was recorded (${drift.join(', ')})`] }
   const raw = safeFile(join(contextDir, 'upgrade-findings.json'), 64 * 1024 * 1024)
   if (raw !== null && createHash('sha256').update(raw).digest('hex') !== report.rawSha256) {
     return { status: 'stale', quarantined, reasons: ['the raw UCT capture changed after this report was normalized'] }
@@ -1670,6 +1658,51 @@ export function checkFingerprint(stateText, current) {
   return { status: 'changed', changed, reason: changed.length ? `changed: ${changed.join(', ')}` : 'the recorded inputs are unavailable, so the change cannot be itemised' }
 }
 
+// Which recorded evidence inputs differ from the project now? Files only, no commands (the full check, which
+// includes git, is `fingerprint --check`). Empty when nothing was recorded or nothing differs.
+export function recordedInputsDrift(stateText, projectRoot) {
+  const recorded = stateField(stateText, 'assessmentInputs')
+  if (!projectRoot || !recorded) return []
+  let before = null
+  try { before = JSON.parse(recorded) } catch { return [] }
+  if (!before || typeof before !== 'object') return []
+  const now = { composerLockSha256: plainFileSha(join(projectRoot, 'composer.lock')),
+    composerJsonSha256: plainFileSha(join(projectRoot, 'composer.json')),
+    fromVersion: installedCommerceVersion(projectRoot).version }
+  return Object.keys(now).filter((k) => k in before && before[k] !== now[k])
+}
+
+// Is context/upgrade-assessment.json present, valid, for the current target and unchanged project files?
+// status: none | invalid | stale | current
+export function assessmentStatus(contextDir, stateText, projectRoot = null) {
+  const text = safeFile(join(contextDir, 'upgrade-assessment.json'), MAX_BYTES)
+  if (text === null) return { status: 'none', reasons: [] }
+  let data
+  try { data = JSON.parse(text) } catch { return { status: 'invalid', reasons: ['the assessment file is not valid JSON'] } }
+  const errors = validate(data)
+  if (errors.length) return { status: 'invalid', reasons: [errors[0]] }
+  const target = stateField(stateText, 'resolvedTarget') ?? stateField(stateText, 'toVersion')
+  if (target && data.versions?.to && data.versions.to !== target) {
+    return { status: 'stale', reasons: [`the assessment is for ${data.versions.to}, but the target is ${target}`] }
+  }
+  const drift = recordedInputsDrift(stateText, projectRoot)
+  if (drift.length) return { status: 'stale', reasons: [`the project changed since the assessment (${drift.join(', ')})`] }
+  return { status: 'current', reasons: [] }
+}
+
+// The one place that decides which workflow phase runs next. assess/plan/analyze belong to /upgrade-hop and
+// execute/deploy to /upgrade-hop-execute. A finished hop toward an intermediate version starts a new round.
+export function workflowPhase({ assessment, hasTasks, hopPhase, finalTarget, resolvedTarget }) {
+  const moreWork = finalTarget && finalTarget !== resolvedTarget
+  let phase
+  if (hopPhase === 'complete') phase = moreWork ? 'assess' : 'deploy'
+  else if (assessment !== 'current') phase = 'assess'
+  else if (!hasTasks) phase = 'plan'
+  else if (hopPhase === 'analysed' || hopPhase === 'executing') phase = 'execute'
+  else phase = 'analyze'
+  return { phase, command: ['execute', 'deploy'].includes(phase) ? '/upgrade-hop-execute' : '/upgrade-hop' }
+}
+
 /**
  * Read-only guided status: inspects fixed, non-secret project paths and returns ordered next
  * actions. It never runs commands, probes containers or reads credentials; "todo" items are
@@ -1709,14 +1742,26 @@ export function nextSteps(projectDir, { agent } = {}) {
       { mode: 'human', invoke: 'show-cleanup-commands', label: 'Show me the cleanup commands (I run them)', humanCommands: commands })
   } else add('cleanup', 'done', 'No stale state or unfinished captures found', null)
 
-  const planned = stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new'
+  const hasTasks = safeFile(join(contextDir, 'upgrade-tasks.json')) !== null
+  const planned = (stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new') || hasTasks
+  const assessed = assessmentStatus(contextDir, stateText, root)
+  const assessTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion') || '')
+    ? (stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion')) : null
   if (!stateText) add('state', 'blocked', 'Project state file is missing',
     `Run the update command so ${base}/context/upgrade-state.md is created from the template.`,
     { mode: 'human', invoke: 'show-update-command', label: 'Show me how to restore the state file' })
-  else if (!planned) add('plan', 'todo', 'Plan the upgrade path',
-    'Run /upgrade-hop with no argument. Answer the two questions (edition, target version); the rest is detected or defaulted.',
-    { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
-  else add('plan', 'done', 'Upgrade path planned', null)
+  else {
+    if (assessed.status === 'current') add('assess', 'done', 'Assessment is current', null)
+    else add('assess', 'todo', assessed.status === 'none' ? 'Assess the upgrade' : `The assessment cannot be used (${assessed.status})`,
+      assessed.status === 'none'
+        ? 'Run /upgrade-hop. It asks for the edition and the target (or recommends one), then assesses compatibility, services, third-party modules and patches. Read-only.'
+        : assessed.reasons.join('; ') + '. Run /upgrade-hop to assess again; the old assessment is not evidence.',
+      { mode: 'agent', invoke: 'assessment-phase', label: 'Assess the upgrade now', target: assessTarget })
+    if (planned) add('plan', 'done', 'Upgrade path planned', null)
+    else add('plan', assessed.status === 'current' ? 'todo' : 'info', 'Plan the upgrade path and its tasks',
+      'Run /upgrade-hop. It derives the ordered task list from the assessment; no new research.',
+      { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
+  }
 
   const prereq = safeFile(join(root, '.commerce-upgrade', 'review', 'uct-prerequisite.json'), 4096)
   let uct = null
@@ -1741,8 +1786,8 @@ export function nextSteps(projectDir, { agent } = {}) {
   else if (evidence.status === 'invalid' || evidence.status === 'stale') add('scan', 'todo', `The UCT report cannot be used (${evidence.status})`,
     evidence.reasons.join('; ') + '. Re-run the scan with /upgrade-hop <version> --rescan; the old report is not evidence.',
     { mode: 'agent', invoke: 'analysis-mode', label: 'Re-run the UCT scan now (can take 15+ minutes)', target: scanTarget })
-  else add('scan', planned ? 'todo' : 'info', 'Run the UCT scan',
-    'Run /upgrade-hop with a target version, for example /upgrade-hop 2.4.9. One scan per hop; a single-hop plan needs one. It can take 15+ minutes on a large project.',
+  else add('scan', planned && assessed.status === 'current' ? 'todo' : 'info', 'Analyze the hop (UCT findings)',
+    'Run /upgrade-hop. A scan from the assessment is reused when the evidence fingerprint matches; otherwise one scan runs (it can take 15+ minutes on a large project).',
     { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)', target: scanTarget })
 
   // Open review items the helper can verify from fixed, non-secret files. A scan that finished
@@ -1789,7 +1834,10 @@ export function nextSteps(projectDir, { agent } = {}) {
     .map((s) => ({ id: s.id, label: s.label, mode: s.mode, invoke: s.invoke,
       ...(s.target !== undefined ? { target: s.target } : {}),
       ...(s.humanCommands ? { humanCommands: s.humanCommands } : {}) }))
-  return { agent: detected, next: first ? { id: first.id, title: first.title, action: first.action } : null, options, steps }
+  const routed = stateText ? workflowPhase({ assessment: assessed.status, hasTasks, hopPhase: stateField(stateText, 'currentHopPhase'),
+    finalTarget: stateField(stateText, 'finalTarget'), resolvedTarget: stateField(stateText, 'resolvedTarget') }) : { phase: null, command: null }
+  return { agent: detected, phase: routed.phase, command: routed.command,
+    next: first ? { id: first.id, title: first.title, action: first.action } : null, options, steps }
 }
 
 function renderSteps(result) {
@@ -1798,6 +1846,7 @@ function renderSteps(result) {
   const modes = { agent: 'I do it', decision: 'you decide', human: 'you run it' }
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
+    ...(result.phase ? [`\nPhase: ${result.phase} -> ${result.command}`] : []),
     result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding among the items this helper checks.',
     '\nNot checked here: service versions. Pre-execution gates are tracked once a scan exists.',
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
