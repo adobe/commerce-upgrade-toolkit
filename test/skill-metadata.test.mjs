@@ -172,3 +172,14 @@ test('generated frontmatter descriptions are quoted so colons cannot break skill
     assert.doesNotThrow(() => JSON.parse(description), name);
   }
 });
+
+test('the execute workflow gives the exact typed-approval phrase and never treats missing tools as passed', () => {
+  for (const file of ['.claude/commands/upgrade-hop-execute.md', '.github/skills/upgrade-hop-execute/SKILL.md']) {
+    const text = read(file);
+    assert.match(text, /`APPROVE <first 12 hex of the plan hash>`/, file);
+    assert.match(text, /typing only `APPROVE` is rejected/, file);
+    assert.match(text, /never report it as passed/, file);
+    assert.match(text, /No agent role may edit `m2-hotfixes\/`/, file);
+  }
+  assert.match(read('docs/upgrade-runbook.md'), /Typing only `APPROVE` is rejected/);
+});

@@ -109,7 +109,14 @@ python3 .github/scripts/security_gate.py gate <plan> --project-root .
 python3 .github/scripts/security_gate.py approve <plan> --expected-plan-sha256 <reviewed-plan-sha256> --project-root .
 python3 .github/scripts/security_gate.py verify <plan> --applied --project-root .
 ```
-The `approve` step is human-operated through its live TTY challenge, never agent-fed.
+The `approve` step is human-operated through its live TTY challenge, never agent-fed. Tell the human
+exactly what it will ask for, copied from the helper: review the exact diffs, then type the whole phrase
+`APPROVE <first 12 hex of the plan hash>` (the helper prints it; typing only `APPROVE` is rejected).
+
+**Build the plan in order.** Write every `before`/`after` fixture file first and finish those writes before
+computing any hash or the plan: hashes are over the final bytes, so a fixture changed afterwards invalidates
+the plan, and a fixture still being written in parallel fails with a missing-file error. Any change to an
+`after` file means rebuilding its hashes, the diff and the plan, then reviewing again.
 `gate` blocks with `review-missing` unless `review_change_plan.py review` completed for this exact
 plan under the current write policy (re-run the review after any plan or policy change).
 Missing scanners, scanner failures, High/Critical findings or pending approval block. A High finding
@@ -220,11 +227,23 @@ precedence. Wrong target blocks validation. Then in order:
 {containerPrefix} vendor/bin/phpcs --standard=Magento2 app/code/
 {containerPrefix} vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist app/code/
 ```
+If `vendor/bin/phpcs` or `vendor/bin/phpunit` is not installed, say so; never report it as passed.
+Offer the human an approved dev-dependency install (a Composer change: separate exact-action approval) or
+record the check as `not-applicable: tool not installed` with the reason in the chunk result and post-hop
+report. A PHPCS run through another bundled copy (for example the one shipped with UCT) is acceptable only
+when the Magento2 standard is available to it, and the result names the tool and version used. Handle every
+chunk the same way, so reports stay comparable.
+
 Any fixes, including PHPCBF-generated changes, require their own exact diff/security review;
 never auto-write as a validation fallback. Re-run affected checks. After three failed
 attempts stop with command/error and `/upgrade-hop-execute {targetVersion} --chunk={N}`.
 Mark chunk complete only after all checks and
 `security_gate.py verify <plan> --applied` exit 0 for its findings.
+
+**Patch files under `m2-hotfixes/`.** No agent role may edit `m2-hotfixes/` (the write policy is deliberately
+not widened). Removing or replacing a hotfix patch is a human-run step: list the exact files and commands,
+and record the outcome after the human confirms. Files under `.commerce-upgrade/review/` are review artifacts,
+not application source.
 
 ### Step 5: Post-Hop Checklist
 

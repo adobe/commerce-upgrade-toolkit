@@ -32,6 +32,7 @@ Use the next version in your approved roadmap, not an arbitrary one. Details: [w
 | Run notice (local/dev) | Names the instance, version pair and routine commands the run will use. Printed, not a question. A production signal withdraws it. |
 | UCT install | One approval for the project-local install under `var/commerce-upgrade/uct-standalone`. |
 | Exact-diff approval | Every code or config change is shown and approved before it is applied, one finding at a time. |
+| Typed approval for sensitive changes | Run `security_gate.py approve` in your own terminal, review the diffs, and type the full phrase it prints: `APPROVE <12 hex>` (for example `APPROVE 3fa9c0b17d2e`). Typing only `APPROVE` is rejected. |
 | Human-only items | Encryption keys, backups, infrastructure and production deployment. The agent lists them; it never performs them. |
 
 ## uct: Compatibility scan
@@ -68,6 +69,8 @@ Run `/upgrade-help` first. To continue a hop, run `/upgrade-hop-execute <version
 | PHP or UCT "NOT ASSESSED" | Read the reason and the human-run follow-up; the report does not authorize fixes. |
 | `scanner-unavailable`, or a review rejected with `php-tokenizer-unavailable` | The tool was not found on the `PATH` of the shell running the helpers (Homebrew tools often live only in `/opt/homebrew/bin`). The output lists the `PATH` searched and any copy found in a standard location. Add that directory to `PATH`, then re-run; nothing is run from the other location for you. The same applies to `node` and `php`. |
 | Security gate shows `[baseline: pre-existing, not blocking]` | The finding already existed, on identical lines, before your change. It stays visible but does not block an unrelated edit; fix it in its own reviewed change. Critical findings and new or edited code always block. |
+| `phpcs` or `phpunit` not installed | Never counted as passed. Approve a dev-dependency install, or record `not-applicable: tool not installed` with the reason; the post-hop report says which. |
+| A hotfix patch in `m2-hotfixes/` must be removed | No agent role can edit that directory by design. The toolkit lists the exact files and commands; you run them and confirm. |
 | `review-missing` from the security gate | Run `review_change_plan.py review` on the exact plan first. Any change to the plan or the write policy needs a new review. |
 | Setup or update problems | See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 
