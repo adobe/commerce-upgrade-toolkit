@@ -435,16 +435,26 @@ test('npm distribution includes every runtime dependency file and workflow asset
     'Unused compatibility-scanner Composer bundle must not be distributed')
 }))
 
-test('upgrade-hop defaults the hop strategy without asking and records it unset', () => {
+test('upgrade-hop attempts the direct upgrade, recommends with evidence and never auto-selects', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [command, state] of [['.claude/commands/upgrade-hop.md', '.claude/context/upgrade-state.md'],
     ['.github/skills/upgrade-hop/SKILL.md', '.github/context/upgrade-state.md']]) {
     const text = read(command)
-    for (const option of ['`risk-based`', '`single-hop`', '`every-minor`']) assert.ok(text.includes(option), option)
-    assert.match(text, /defaulted, not asked/)
-    assert.match(text, /a single hop never waives an infrastructure floor/)
-    assert.match(text, /never authorizes execution/)
-    assert.match(read(state), /^hopStrategy: ~$/m)
+    assert.match(text, /Always attempt the direct upgrade to the developer's target/)
+    assert.match(text, /assess_tools\.mjs recommend-target/)
+    assert.match(text, /Never auto-select/)
+    assert.match(text, /never authorizes execution|authorizes no execution/)
+    assert.match(text, /`direct-blocked`/)
+    assert.match(text, /`services-only`/)
+    assert.match(text, /\*\*Step 0 \(Two-input intake\) asks/)
+    for (const retired of ['--strategy', 'hopStrategy', '`every-minor`', '`risk-based`', 'defaulted, not asked']) {
+      assert.ok(!text.includes(retired), `${command} no longer mentions ${retired}`)
+    }
+    const stateText = read(state)
+    for (const key of ['intent', 'requestedTarget', 'resolvedTarget', 'finalTarget', 'complianceConstraints', 'resolutionEvidence']) {
+      assert.match(stateText, new RegExp(`^${key}: ~$`, 'm'), key)
+    }
+    assert.doesNotMatch(stateText, /hopStrategy/)
   }
 })
 

@@ -330,7 +330,7 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     mkdirSync(join(project, 'context'), { recursive: true })
     mkdirSync(join(project, '.commerce-upgrade/review'), { recursive: true })
     writeFileSync(join(project, '.github/context/.commerce-upgrade-version'), '1.0.10')
-    writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: ~\nphase: new\nhopStrategy: ~\n')
+    writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: ~\nphase: new\n')
     writeFileSync(join(project, 'context/upgrade-state.md'), 'fromVersion: 2.4.4\n')
     mkdirSync(join(project, '.github/context/.uct-capture-' + 'a'.repeat(32)))
     const first = nextSteps(project)
@@ -359,7 +359,7 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     rmSync(join(project, 'context'), { recursive: true })
     rmSync(join(project, '.github/context/.uct-capture-' + 'a'.repeat(32)), { recursive: true })
     writeFileSync(join(project, '.github/context/upgrade-state.md'),
-      'fromVersion: 2.4.4-p9\ntoVersion: 2.4.9\nimplementationType: luma\nphase: planned\nhopStrategy: single-hop\n')
+      'fromVersion: 2.4.4-p9\ntoVersion: 2.4.9\nimplementationType: luma\nphase: planned\n')
     const clean = nextSteps(project)
     assert.equal(clean.steps.find((s) => s.id === 'cleanup').status, 'done')
     assert.equal(clean.steps.find((s) => s.id === 'uct').title, 'UCT verified (external-runner)')

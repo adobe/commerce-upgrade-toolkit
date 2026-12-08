@@ -117,9 +117,18 @@ recoveryStatus: ~
 |---|---|---|
 
 ## Hop plan
-hopStrategy: ~
-# risk-based | single-hop | every-minor — chosen by the user in /upgrade-hop's combined planning
-# review (the architect only recommends). ~ = not chosen; the plan below is then provisional.
+intent: ~
+# specific | compliance | latest — how the target was chosen (the developer always confirms it)
+requestedTarget: ~
+# the version the developer asked for, if any
+resolvedTarget: ~
+# the version this plan upgrades to: the requested target, its nearest published release, or a confirmed intermediate
+finalTarget: ~
+# the developer's original target when resolvedTarget is a confirmed intermediate; ~ otherwise
+complianceConstraints: ~
+# one-line JSON list of {component, minimum} for intent compliance, for example [{"component":"mariadb","minimum":"10.6"}]
+resolutionEvidence: ~
+# one-line JSON list of {url, sha256} for the release, requirements and path-restriction sources used
 <!-- Populated by /upgrade-hop planning mode. Boundaries are architect judgment, not a fixed patch-by-patch list — see reason. -->
 
 | # | fromVersion | toVersion | effortTier | reason | encryptionRotationRequired | encryptionRotationMethod | encryptionRotationConfirmation |
