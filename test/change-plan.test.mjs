@@ -15,8 +15,13 @@ const helper = join(root, '.claude/scripts/review_change_plan.py');
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const python = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'],
   { encoding: 'utf8' }).stdout.trim();
-const php = spawnSync('php', ['-n', '-d', 'extension=tokenizer', '-r',
-  'exit(extension_loaded("tokenizer") ? 0 : 1);']).status === 0;
+// Request the tokenizer only when it is not compiled in: loading it again prints a startup warning that corrupts stdout.
+const phpFlags = (bin = 'php') => {
+  const probe = spawnSync(bin, ['-n', '-r', "echo function_exists('token_get_all') ? '1' : '0';"], { encoding: 'utf8', timeout: 10000 });
+  return probe.status === 0 && probe.stdout.trim() === '1' ? ['-n'] : ['-n', '-d', 'extension=tokenizer'];
+};
+const php = spawnSync('php', [...phpFlags(), '-r',
+  'exit(function_exists("token_get_all") ? 0 : 1);']).status === 0;
 const target = 'app/code/Example/Module/Model/Fix.xml';
 const put = (dir, path, content) => {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -486,7 +491,7 @@ test('normalized accepted IDs are tied, quarantine/type/diagnostic drift and for
   }));
 
 function inspect(before, after, options = {}) {
-  return spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+  return spawnSync('php', [...phpFlags(),
     join(root, '.claude/scripts/inspect_changed_php.php')], {
     input: JSON.stringify({ before, after }), encoding: 'utf8', ...options,
   });
@@ -522,7 +527,7 @@ test('PHP tokenizer catches introduced multiline/mixed case/qualified/indirect d
 test('both PHP inspectors flag loading tokens without executing them and preserve baseline accounting',
   { skip: !php }, () => {
     for (const prefix of ['.claude', '.github']) {
-      const check = (before, after) => spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+      const check = (before, after) => spawnSync('php', [...phpFlags(),
         join(root, prefix, 'scripts/inspect_changed_php.php')], {
         input: JSON.stringify({ before, after }), encoding: 'utf8',
       });
@@ -573,7 +578,7 @@ test('new PHP loading constructs block review and verification before submitted 
 test('both PHP inspectors flag absolute/traversing reads and preserve ordinary relative literals',
   { skip: !php }, () => {
     for (const helper of ['.claude', '.github']) {
-      const check = (value) => spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+      const check = (value) => spawnSync('php', [...phpFlags(),
         join(root, helper, 'scripts/inspect_changed_php.php')], {
         input: JSON.stringify({ before: '<?php\n',
           after: `<?php file_get_contents(${JSON.stringify(value)});` }), encoding: 'utf8',
