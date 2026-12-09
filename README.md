@@ -169,23 +169,60 @@ scans and normalization; the documentation agent composes reports. See the
 
 ### Natural-language prompts
 
-You can also describe what you want in the agent chat. Your agent interprets the request (GitHub
-Copilot can select the matching skill from plain language; in Claude Code the slash command is the
-most reliable trigger, so use it if the workflow does not start). The toolkit always attempts the
-direct upgrade, recommends but never selects a target for you, and every approval gate still applies.
+You can drive the whole upgrade by describing what you want in the agent chat. GitHub Copilot can
+select the matching skill from plain language; in Claude Code the slash command is the most reliable
+trigger, so use it if the workflow does not start. The toolkit always attempts the direct upgrade,
+recommends but never selects a target for you, and every approval gate still applies.
+
+**Give the agent the full picture in your first message.** Every answer you include is a question
+the agent does not have to stop and ask:
+
+```text
+Assess upgrading this project to Adobe Commerce 2.4.9.
+It is Adobe Commerce Cloud, a local development checkout with no production access.
+Read source only through the toolkit's controlled reader and never open auth.json, .env files,
+env.php or keys. If something cannot be read that way, mark it not assessed and keep going.
+This is read-only: change and install nothing.
+```
+
+Not sure of the target? Say so: "I want to upgrade but don't know which version. Recommend one."
+
+#### The journey in plain language
+
+| Step | You say | What happens | Your part |
+| --- | --- | --- | --- |
+| 1. Assess | "Assess upgrading to 2.4.9" (or the first-message example above) | `/upgrade-hop`: read-only compatibility, services, third-party and patch assessment with an HTML report | Confirm edition and target if you did not give them |
+| 2. Review | "Which third-party modules and patches will cause problems?" / "What are the High complexity items and why?" | Answers from the assessment report; nothing runs | Read the answer |
+| 3. Plan | "The assessment looks right. Build the task list." | `/upgrade-hop`: an ordered task list derived from the assessment | None |
+| 4. Analyze | "Continue with the upgrade." | `/upgrade-hop`: the next read-only phase (UCT findings), then it stops | None |
+| 5. Status | "Where do things stand, and what should I do next?" | `/upgrade-help`: read-only status and the exact next step | None |
+| 6. Execute | "The analysis looks good. Start the next task." | `/upgrade-hop-execute`: pre-execution gates, then one task at a time | Confirm the backup, approve each exact change |
+| 7. Resume | "Continue with the next task." | `/upgrade-hop-execute`: the next runnable task, never skipping a dependency | Approvals as above |
+| 8. Deploy | "Everything is fixed. Prepare the deployment runbook." | `/upgrade-hop-execute`: readiness checks and a runbook you run yourself; deploys nothing | Run the runbook |
+
+#### Other things you can ask
 
 | You say | What it starts |
 | --- | --- |
-| "Assess upgrading this project to Adobe Commerce 2.4.8." | `/upgrade-hop 2.4.8`: Assess phase |
-| "I want to upgrade but don't know which version. What do you recommend?" | `/upgrade-hop`: options with reasons, the recommended one pre-selected, you confirm |
-| "Upgrade straight to 2.4.9. Tell me if that is not possible." | `/upgrade-hop 2.4.9`: direct path; asks once, with evidence, only if it is blocked or unpublished |
+| "Upgrade straight to 2.4.9. Tell me if that is not possible." | Direct path; asks once, with evidence, only if it is blocked or unpublished |
 | "Adobe says our MariaDB is too old. What is the smallest upgrade that gets us to 10.6 or later?" | `/upgrade-hop --require mariadb=10.6`: lowest compliant release, or a services-only upgrade if your release already complies |
-| "Which third-party modules and patches will cause problems on the new version?" | Read the assessment report; ask follow-up questions about its rows |
-| "Continue with the upgrade." | `/upgrade-hop`: runs the next read-only phase, then stops |
-| "Where do things stand, and what should I do next?" | `/upgrade-help`: read-only status and the exact next command |
+| "We must be on MariaDB 10.6 by 2026-12-31. Will that be a problem on Cloud?" | The same compliance mode; the report warns when a deadline is overdue or inside the two-business-day Cloud service-change notice |
 | "How do I approve a sensitive change?" | `/upgrade-help approvals`: the exact `APPROVE <12 hex>` phrase you type yourself |
-| "The analysis looks good. Start fixing the first hop." | `/upgrade-hop-execute`: pre-execution gates and one confirmation before any change |
-| "Everything is fixed. Prepare the deployment runbook." | `/upgrade-hop-execute`: Deploy phase; produces a runbook you run yourself, deploys nothing |
+| "How do I set up UCT?" | `/upgrade-help uct`: the runbook steps |
+
+#### When the agent stops to ask
+
+Reply with only the decision. For example, if it asks how it may read source files:
+
+```text
+Use the controlled reader for reviewed source paths, no secrets. Mark anything unreadable as not
+assessed and continue.
+```
+
+Saying "it is a local instance" tells the agent there is no production access, but it cannot replace
+verified read exclusions for the agent's own file tools; the toolkit will still ask. Naming the
+controlled-reader route up front avoids the question. A step that cannot be completed is listed under
+the report's gaps as **Not assessed**, **Unknown** or **Blocked**, never reported as passed.
 
 Never put credentials, keys or tokens in a prompt. A request in plain language is not an approval:
 backups, exact diffs, key rotation and production deployment stay human-confirmed steps.
