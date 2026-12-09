@@ -57,7 +57,6 @@ install fails with `EACCES`, use the user-home install in Option B step 2 instea
 
 ```bash
 aio plugins:install @adobe/commerce-upgrade-toolkit
-aio commerce upgrade tools-setup --help
 ```
 
 If the plugin is already installed, run `aio plugins:update` to get the latest version
@@ -106,7 +105,6 @@ this user, skip installation. No `sudo` is needed.
 
 ```bash
 aio plugins:install @adobe/commerce-upgrade-toolkit
-aio commerce upgrade tools-setup --help
 ```
 
 **4. Set up the Commerce project**
