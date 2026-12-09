@@ -535,9 +535,15 @@ only):
     "delivery": { "phases": [], "risks": [], "clientDecisions": [], "branching": [] }
   },
   "complexity": { "small": 0, "medium": 0, "high": 0, "unknown": 0, "drivers": [] },
-  "gaps": []
+  "gaps": [],
+  "complianceRationale": { "rows": [], "warnings": [] }
 }
 ```
+
+`complianceRationale` is optional and additive: include it only for a compliance target, copied from the
+`compliance` result of `recommend-target`. The report shows it as a "Compliance rationale" sub-section at the top of chapter 5 (no new tab), with one row
+per constraint (component, minimum, source, deadline, installed state, resolved version and state) and the
+deadline warnings. Schema version 1 consumers ignore it.
 
 `gaps` lists every `NOT ASSESSED`/`UNKNOWN`/`BLOCKED` item and why; the report must show it.
 For `commerceCompatibility.status: not-assessed`, `scanMode`, both run references and `quarantineCount`

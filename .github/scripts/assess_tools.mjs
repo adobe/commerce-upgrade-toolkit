@@ -1306,7 +1306,72 @@ function cmpDotted(a, b) {
 // A release line is the base release (2.4.7 for 2.4.7, 2.4.7-p3 and 2.4.7-p4): -pN are patches on it.
 const line = (v) => v.replace(/-p\d+$/, '')
 
+
+// Per-constraint evidence for one release: satisfied | unmet | unverified
+function constraintState(matrix, c, version) {
+  if (c.component === 'other') return { c, state: 'unverified', why: `${text(c.description || 'other constraint')} cannot be checked automatically` }
+  if (c.component === 'security-patch') return { c, state: releaseCmp(version, c.minimum) >= 0 ? 'satisfied' : 'unmet' }
+  const have = matrix[version]?.services?.[c.component]
+  if (have === undefined) return { c, state: 'unverified', why: `no verified ${c.component} version for ${version}` }
+  return { c, state: cmpDotted(have, c.minimum) >= 0 ? 'satisfied' : 'unmet', have }
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+// Weekdays after `from` up to and including `to` (UTC); negative when `to` is before `from`.
+function businessDaysBetween(from, to) {
+  const a = Date.parse(`${from}T00:00:00Z`), b = Date.parse(`${to}T00:00:00Z`)
+  const step = b >= a ? 1 : -1
+  let n = 0
+  for (let t = a + step * 864e5; step > 0 ? t <= b : t >= b; t += step * 864e5) {
+    const d = new Date(t).getUTCDay()
+    if (d !== 0 && d !== 6) n += step
+  }
+  return n
+}
+// Cloud Production and Pro Staging service changes go through a Support ticket and need this much notice.
+const CLOUD_SERVICE_LEAD_BUSINESS_DAYS = 2
+
+// The "Compliance rationale" report section: per constraint, the installed and resolved state plus deadline
+// warnings. Facts only; it recommends nothing and never changes the option list.
+function complianceReport(facts, out) {
+  const { installed, matrix = {}, constraints, today = null, cloud = false } = facts
+  for (const c of constraints) {
+    if (c.deadline === undefined) continue
+    if (!DAY.test(c.deadline) || Number.isNaN(Date.parse(`${c.deadline}T00:00:00Z`))) throw new Error(`facts: constraint ${c.component} deadline must be YYYY-MM-DD`)
+  }
+  if (constraints.some((c) => c.deadline !== undefined) && !(DAY.test(today || '') && !Number.isNaN(Date.parse(`${today}T00:00:00Z`)))) {
+    throw new Error('facts: today (YYYY-MM-DD) is required when a constraint has a deadline')
+  }
+  const resolved = out.options.find((o) => o.recommended)?.version ?? null
+  const warnings = []
+  const rows = constraints.map((c) => {
+    const row = { component: c.component, minimum: c.minimum ?? null, source: c.source ? text(c.source) : null, deadline: c.deadline ?? null,
+      installedState: constraintState(matrix, c, installed).state, resolvedVersion: resolved,
+      resolvedState: resolved ? constraintState(matrix, c, resolved).state : null }
+    if (c.deadline !== undefined) {
+      const days = businessDaysBetween(today, c.deadline)
+      row.businessDaysLeft = days
+      if (row.installedState === 'satisfied') return row
+      if (c.deadline < today) warnings.push(`${c.component}: the ${c.deadline} deadline has passed (overdue)`)
+      else if (cloud && SERVICE_COMPONENTS.includes(c.component) && days < CLOUD_SERVICE_LEAD_BUSINESS_DAYS) {
+        warnings.push(`${c.component}: ${days} business day(s) to ${c.deadline}; a Cloud Production service change needs at least ${CLOUD_SERVICE_LEAD_BUSINESS_DAYS} business days' notice and validation in Staging first`)
+      }
+      if (out.status !== 'services-only' && out.options.length && SERVICE_COMPONENTS.includes(c.component) && row.installedState === 'unmet') {
+        warnings.push(`${c.component}: meeting the ${c.deadline} deadline may need a services-only change on the installed release before the Commerce upgrade; confirm with the release matrix`)
+      }
+    }
+    return row
+  })
+  return { rows, warnings }
+}
+
 export function recommendTarget(facts) {
+  const out = recommendCore(facts)
+  if (facts.constraints?.length) out.compliance = complianceReport(facts, out)
+  return out
+}
+
+function recommendCore(facts) {
   const need = (cond, msg) => { if (!cond) throw new Error(`facts: ${msg}`) }
   need(facts && typeof facts === 'object', 'must be an object')
   const { installed, requested = null, published, matrix = {}, constraints = [], blockers = [], edition = 'enterprise' } = facts
@@ -1332,13 +1397,7 @@ export function recommendTarget(facts) {
   const svc = (v, c) => matrix[v]?.services?.[c]
 
   // Per-constraint evidence for one release: satisfied | unmet | unverified
-  const checkConstraints = (version) => constraints.map((c) => {
-    if (c.component === 'other') return { c, state: 'unverified', why: `${text(c.description || 'other constraint')} cannot be checked automatically` }
-    if (c.component === 'security-patch') return { c, state: releaseCmp(version, c.minimum) >= 0 ? 'satisfied' : 'unmet' }
-    const have = svc(version, c.component)
-    if (have === undefined) return { c, state: 'unverified', why: `no verified ${c.component} version for ${version}` }
-    return { c, state: cmpDotted(have, c.minimum) >= 0 ? 'satisfied' : 'unmet', have }
-  })
+  const checkConstraints = (version) => constraints.map((c) => constraintState(matrix, c, version))
   const states = (version) => {
     const r = checkConstraints(version)
     return { all: r, satisfied: r.every((x) => x.state === 'satisfied'), unmet: r.some((x) => x.state === 'unmet'), unverified: r.filter((x) => x.state === 'unverified').map((x) => x.why) }

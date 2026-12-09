@@ -193,6 +193,11 @@ Facts: `installed` (lock-resolved), `requested` (or null), `published`, `matrix`
 `source`, `services`), `constraints` (`{component, minimum}`) and `blockers` (`{fromBefore, toAfter, reason, source}`).
 It fetches nothing and decides nothing for the user; it returns options, a `status` and at most one
 recommended option, never one that rests on unverified evidence.
+For a compliance target also pass each constraint's `source` and optional `deadline` (`YYYY-MM-DD`), plus
+`today` (required with any deadline) and `cloud: true` on Cloud. The result adds `compliance`: per-constraint
+installed and resolved state, and warnings for an overdue deadline or one inside the two-business-day Cloud
+service-change notice. Show these in the report's Compliance rationale section; they never skip a gate or
+change the options.
 
 ### Step 3: Target decision (direct first)
 

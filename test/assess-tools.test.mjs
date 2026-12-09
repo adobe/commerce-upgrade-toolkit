@@ -632,6 +632,32 @@ test('with no target the recommendation is the smaller jump unless the newest re
   assert.equal(recommendTarget(targetFacts({ published: ['2.4.7-p3'] })).status, 'no-candidate')
 })
 
+test('compliance rationale reports per-constraint state and deadline warnings', () => {
+  const c = (extra = {}) => ({ component: 'mariadb', minimum: '10.6', source: 'https://vendor.example/notice', ...extra })
+  const r = recommendTarget(targetFacts({ constraints: [c()] }))
+  assert.deepEqual(r.compliance.rows.map((x) => [x.component, x.installedState, x.resolvedVersion, x.resolvedState]), [['mariadb', 'unmet', '2.4.8', 'satisfied']])
+  assert.deepEqual(r.compliance.warnings, [], 'no deadline, no warning')
+
+  // 2026-12-09 is a Wednesday: Fri 2026-12-11 is 2 business days away, Thu 2026-12-10 is 1.
+  const near = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })], today: '2026-12-09', cloud: true }))
+  assert.equal(near.compliance.rows[0].businessDaysLeft, 1)
+  assert.ok(near.compliance.warnings.some((w) => /at least 2 business days/.test(w)))
+  const enough = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-11' })], today: '2026-12-09', cloud: true }))
+  assert.ok(!enough.compliance.warnings.some((w) => /business days' notice/.test(w)))
+  const nonCloud = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })], today: '2026-12-09' }))
+  assert.ok(!nonCloud.compliance.warnings.some((w) => /business days' notice/.test(w)))
+
+  const late = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-01' })], today: '2026-12-09' }))
+  assert.ok(late.compliance.warnings.some((w) => /overdue/.test(w)))
+  const met = recommendTarget(targetFacts({ constraints: [c({ minimum: '10.4', deadline: '2026-12-01' })], today: '2026-12-09' }))
+  assert.equal(met.status, 'services-only')
+  assert.deepEqual(met.compliance.warnings, [], 'an already-met constraint is never overdue')
+
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })] })), /today/)
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [c({ deadline: 'soon' })], today: '2026-12-09' })), /YYYY-MM-DD/)
+  assert.equal(recommendTarget(targetFacts()).compliance, undefined, 'no constraints, no section')
+})
+
 test('a compliance constraint picks the lowest release that verifiably satisfies it, or needs only a services upgrade', () => {
   const need = (minimum) => ({ constraints: [{ component: 'mariadb', minimum }] })
   const r = recommendTarget(targetFacts(need('10.6')))
