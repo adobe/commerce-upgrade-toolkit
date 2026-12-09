@@ -1,9 +1,9 @@
 ---
 name: upgrade-help
-description: "Guide the user through the Adobe Commerce upgrade toolkit: show where the project stands, name the exact next command and answer how-to questions. Read-only."
+description: "Show where the Commerce upgrade stands and the exact next step, and answer how-to questions (approvals, UCT setup, Docker, reports, resume). Use for: where are we, what next, how do I. Read-only."
 ---
 
-Guide the user through the Adobe Commerce upgrade toolkit: show where the project stands, name the exact next command and answer how-to questions. Read-only.
+Show where the Commerce upgrade stands and the exact next step, and answer how-to questions (approvals, UCT setup, Docker, reports, resume). Use for: where are we, what next, how do I. Read-only.
 
 Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md

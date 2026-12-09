@@ -1,9 +1,9 @@
 ---
 name: upgrade-hop
-description: "Assess, plan and analyse a Commerce upgrade, one read-only phase at a time: Assess first, then Plan, then Analyze."
+description: "Assess, plan and analyse an Adobe Commerce upgrade, one read-only phase at a time. Use for: upgrade assessment, which version to go to, UCT or compatibility scan, extension or patch compatibility, service compliance, continue the upgrade."
 ---
 
-Assess, plan and analyse a Commerce upgrade, one read-only phase at a time: Assess first, then Plan, then Analyze.
+Assess, plan and analyse an Adobe Commerce upgrade, one read-only phase at a time. Use for: upgrade assessment, which version to go to, UCT or compatibility scan, extension or patch compatibility, service compliance, continue the upgrade.
 
 Read @.github/context/upgrade-state.md if it exists.
 Read @.github/instructions/untrusted-data.instructions.md

@@ -1,9 +1,9 @@
 ---
 name: upgrade-hop-execute
-description: "Execute one analysed Commerce hop in dependency-safe, resumable chunks, then prepare the deployment-readiness review and deploy runbook once every hop is complete."
+description: "Execute an analysed Commerce upgrade hop one task at a time (start, fix or resume the next task), then prepare the deployment-readiness review and deploy runbook. Every change needs your approval; deploys nothing."
 ---
 
-Execute one analysed Commerce hop in dependency-safe, resumable chunks, then prepare the deployment-readiness review and deploy runbook once every hop is complete.
+Execute an analysed Commerce upgrade hop one task at a time (start, fix or resume the next task), then prepare the deployment-readiness review and deploy runbook. Every change needs your approval; deploys nothing.
 
 Read @.github/instructions/untrusted-data.instructions.md
 Read @.github/instructions/write-scope.instructions.md

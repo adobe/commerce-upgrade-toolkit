@@ -231,6 +231,22 @@ test('the retired /upgrade-assessment and /upgrade-deploy-prep commands are not 
   }
 });
 
+test('command descriptions carry the plain-language trigger phrases and are not truncated', () => {
+  for (const [name, phrases] of [
+    ['upgrade-hop', [/upgrade assessment/, /which version/, /UCT or compatibility scan/, /continue the upgrade/]],
+    ['upgrade-hop-execute', [/next task/, /deployment-readiness/, /deploys nothing/]],
+    ['upgrade-help', [/where are we/, /what next/, /Read-only\.$/]],
+  ]) {
+    for (const path of [`.claude/commands/${name}.md`, `.github/skills/${name}/SKILL.md`]) {
+      const line = path.startsWith('.claude')
+        ? read(path).split('\n')[0]
+        : read(path).match(/^description: "(.+)"$/m)?.[1];
+      assert.ok(line && !line.endsWith('...'), `${path} description is complete`);
+      for (const phrase of phrases) assert.match(line, phrase, path);
+    }
+  }
+});
+
 test('README prompts and docs only point at commands that exist', () => {
   const commands = new Set(readdirSync(join(root, '.claude/commands')).map((name) => `/${name.replace(/\.md$/, '')}`));
   assert.deepEqual([...commands].sort(), ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute']);

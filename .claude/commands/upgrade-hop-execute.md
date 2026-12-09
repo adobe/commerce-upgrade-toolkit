@@ -1,4 +1,4 @@
-Execute one analysed Commerce hop in dependency-safe, resumable chunks, then prepare the deployment-readiness review and deploy runbook once every hop is complete.
+Execute an analysed Commerce upgrade hop one task at a time (start, fix or resume the next task), then prepare the deployment-readiness review and deploy runbook. Every change needs your approval; deploys nothing.
 
 Read @.claude/guardrails/untrusted-data.md
 Read @.claude/guardrails/write-scope.md
