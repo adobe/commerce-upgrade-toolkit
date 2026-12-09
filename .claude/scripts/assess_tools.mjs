@@ -18,7 +18,7 @@ SPDX-License-Identifier: Apache-2.0
 // Usage:
 //   node assess_tools.mjs diff-uct <baseline.json> <target.json>
 //   node assess_tools.mjs rollup   <upgrade-assessment.json>
-//   node assess_tools.mjs validate <upgrade-assessment.json>
+//   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
@@ -47,7 +47,7 @@ import { join, sep, resolve, isAbsolute, relative } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const MAX_BYTES = 64 * 1024 * 1024
-export const LEVELS = ['Small', 'Medium', 'High', 'UNKNOWN']
+export const LEVELS = ['Low', 'Medium', 'High', 'UNKNOWN']
 const PATCH_ACTIONS = ['REVIEW', 'DROP', 'KEEP', 'KEEP_AND_REBASE', 'REWORK', 'REPLACE_WITH_VENDOR_RELEASE',
   'REPLACE_WITH_NEWER_PATCH', 'UPGRADE_PACKAGE']
 export const PATCH_RECOMMENDATIONS = ['RETAIN', 'REMOVE', 'REPLACE', 'ADAPT', 'MANUAL_REVIEW']
@@ -115,13 +115,13 @@ export function diffUct(baseline, target) {
 
 export function suggestComplexity({ businessLogic = false, schemaChange = false, integration = false,
   sensitive = false, blocked = false, evidence = true } = {}) {
-  if (!evidence) return { level: 'UNKNOWN', reason: 'insufficient evidence; never defaulted to Small' }
+  if (!evidence) return { level: 'UNKNOWN', reason: 'insufficient evidence; never defaulted to Low' }
   if (sensitive) return { level: 'High', reason: 'payment/auth/encryption code is never below High' }
   if (blocked) return { level: 'High', reason: 'blocked component with no known compatible release' }
   if (integration) return { level: 'High', reason: 'external or third-party integration impact' }
   if (businessLogic && schemaChange) return { level: 'High', reason: 'business logic and database schema change' }
   if (businessLogic) return { level: 'Medium', reason: 'touches business logic with minimal or no schema impact' }
-  return { level: 'Small', reason: 'configuration change or mechanical replacement' }
+  return { level: 'Low', reason: 'configuration change or mechanical replacement' }
 }
 
 // Deterministic patch triage. `fixedUpstream` and `applies` are true/false/'offset'/null (unknown).
@@ -177,7 +177,7 @@ export function uctPrerequisite({ inProjectExitCode = null, composerExitCode = n
 }
 
 export function rollup(data) {
-  const counts = { small: 0, medium: 0, high: 0, unknown: 0 }
+  const counts = { low: 0, medium: 0, high: 0, unknown: 0 }
   const rows = [
     ...(data.sections?.thirdParty?.rows || []),
     ...(data.sections?.customModules?.rows || []),
@@ -190,10 +190,134 @@ export function rollup(data) {
   const patchRows = data.sections?.patches?.rows || []
   const patchActions = {}
   for (const row of patchRows) patchActions[row.action] = (patchActions[row.action] || 0) + 1
-  return { counts, total: rows.length, patchActions }
+  return { counts, total: rows.length, patchActions, summary: complexitySummary(data) }
 }
 
-export function validate(data) {
+// ---- Complexity summary (five areas + overall), derived only from recorded rows ----
+// Severity order for rollups: Unknown ranks above Low so missing evidence never yields an optimistic result.
+const TIER_RANK = { Low: 0, UNKNOWN: 1, Medium: 2, High: 3 }
+export const SUMMARY_AREAS = [
+  ['codeCompatibility', 'Code Compatibility'],
+  ['cloudServices', 'Cloud Services'],
+  ['thirdParty', 'Third-Party Modules'],
+  ['customModules', 'Custom Modules'],
+  ['patches', 'Patches']
+]
+const SEARCH_SERVICE = /search|elasticsearch|opensearch/i
+const clip = (v, max = 160) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+const asTier = (v) => (LEVELS.includes(v) ? v : 'UNKNOWN')
+
+function rowLabel(row, i) {
+  return clip(row.package || row.module || row.patch || row.service || row.id || row.rule || row.code || `row ${i + 1}`, 80)
+}
+
+// Effective tier of one row: the recorded rating, raised (never lowered) by deterministic rules.
+function rowTier(kind, row) {
+  let tier = asTier(row.complexity)
+  const notes = []
+  const raise = (to, why) => {
+    if (TIER_RANK[to] > TIER_RANK[tier]) { tier = to; notes.push(why) }
+  }
+  if (!row.reason) raise('UNKNOWN', 'rating has no recorded reason')
+  if (kind === 'patches') {
+    const flagged = row.breakingChanges === true || row.customized === true || row.migrationRequired === true
+    switch (row.action) {
+      case 'DROP': break
+      case 'UPGRADE_PACKAGE': if (flagged) raise('Medium', 'package replacement has breaking changes, customization or migration'); break
+      case 'KEEP': if (row.businessLogic === true) raise('Medium', 'patched code is business logic'); break
+      case 'KEEP_AND_REBASE': case 'REWORK': raise('Medium', 'patch must be rebased or reworked'); break
+      case 'REVIEW': raise('UNKNOWN', 'patch action is REVIEW'); break
+      default: raise('UNKNOWN', 'patch action not recognised')
+    }
+    if (row.validationOutcome === 'UNABLE_TO_VALIDATE' && !['DROP', 'UPGRADE_PACKAGE'].includes(row.action)) {
+      raise('UNKNOWN', 'patch could not be dry-run validated')
+    }
+  } else if (kind === 'thirdParty') {
+    if (row.decision === 'BLOCKED') raise('High', 'no compatible release (blocked)')
+    if (row.modifiedInPlace === true) raise('High', 'extension modified in place')
+    if (row.decision === 'REVIEW') raise('UNKNOWN', 'decision is REVIEW')
+    if (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed') raise('UNKNOWN', 'target release not assessed')
+  } else if (kind === 'services') {
+    if (row.changeType === 'migration' && SEARCH_SERVICE.test(String(row.service || ''))) raise('High', 'search engine change is a platform-level change')
+  }
+  // Only a confirmed flag escalates; a path that merely looks sensitive is a hint to confirm, never a rating.
+  if (row.sensitive === true && tier !== 'UNKNOWN' && tier !== 'High') {
+    tier = 'High'
+    notes.push('payment/auth/encryption code is never below High')
+  }
+  const pathHint = row.sensitive === undefined && isSensitivePath(String(row.file || row.path || ''))
+  return { tier, note: notes[0] || null, pathHint }
+}
+
+function collectRows(kind, sec, path, what, rowsKey = 'rows') {
+  const out = { items: [], missing: [] }
+  if (sec?.status === 'not-assessed') {
+    out.missing.push(`${what} not assessed${sec.reason ? `: ${clip(sec.reason)}` : ''}`)
+    return out
+  }
+  const rows = Array.isArray(sec?.[rowsKey]) ? sec[rowsKey] : []
+  rows.forEach((row, i) => {
+    const r = rowTier(kind, row && typeof row === 'object' ? row : {})
+    out.items.push({ tier: r.tier, label: rowLabel(row || {}, i), why: clip(row?.reason || r.note || 'no reason recorded'),
+      ref: `${path}.${rowsKey}[${i}]`, pathHint: r.pathHint })
+  })
+  if (!rows.length && sec?.status !== 'assessed') out.missing.push(`no ${what} rows or assessed status recorded`)
+  return out
+}
+
+function summariseArea(label, parts) {
+  const items = parts.flatMap((p) => p.items)
+  const missing = parts.flatMap((p) => p.missing)
+  const counts = { low: 0, medium: 0, high: 0, unknown: missing.length }
+  let tier = missing.length ? 'UNKNOWN' : 'Low'
+  for (const item of items) {
+    counts[item.tier === 'UNKNOWN' ? 'unknown' : item.tier.toLowerCase()]++
+    if (TIER_RANK[item.tier] > TIER_RANK[tier]) tier = item.tier
+  }
+  const drivers = items.filter((it) => it.tier !== 'Low')
+    .sort((a, b) => TIER_RANK[b.tier] - TIER_RANK[a.tier])
+  const shown = drivers.slice(0, 3).map((it) => `${it.label} (${it.tier === 'UNKNOWN' ? 'Unknown' : it.tier}: ${it.why})`)
+  const tally = [['high', 'High'], ['medium', 'Medium'], ['unknown', 'Unknown'], ['low', 'Low']]
+    .filter(([k]) => counts[k] > 0).map(([k, n]) => `${counts[k]} ${n}`).join(', ')
+  const sentences = [tally ? `${tally}.` : 'No items recorded.']
+  if (shown.length) sentences.push(`Drivers: ${shown.join('; ')}${drivers.length > shown.length ? `; +${drivers.length - shown.length} more` : ''}.`)
+  if (missing.length) sentences.push(`Evidence needed: ${missing.join('; ')}.`)
+  const hints = items.filter((it) => it.pathHint).map((it) => it.label)
+  if (hints.length) sentences.push(`Sensitivity unconfirmed (path only, rating unchanged): ${hints.slice(0, 5).join(', ')}${hints.length > 5 ? `, +${hints.length - 5} more` : ''}.`)
+  const refs = drivers.map((it) => it.ref)
+  return { label, tier, reason: sentences.join(' '), counts,
+    evidenceRefs: refs.length ? refs.slice(0, 20) : ['sections'] }
+}
+
+export function complexitySummary(data) {
+  const s = data?.sections || {}
+  const commerce = s.commerceCompatibility || {}
+  const commerceParts = collectRows('commerce', commerce, 'sections.commerceCompatibility', 'Commerce (UCT) compatibility', 'differentialRows')
+  if (commerce.status === 'assessed' && Number.isInteger(commerce.quarantineCount) && commerce.quarantineCount > 0) {
+    commerceParts.missing.push(`${commerce.quarantineCount} quarantined UCT record(s) need human review`)
+  }
+  const sources = {
+    codeCompatibility: [collectRows('php', s.phpCompatibility, 'sections.phpCompatibility', 'PHP compatibility'), commerceParts],
+    cloudServices: [collectRows('services', s.services, 'sections.services', 'service')],
+    thirdParty: [collectRows('thirdParty', s.thirdParty, 'sections.thirdParty', 'third-party package')],
+    customModules: [collectRows('customModules', s.customModules, 'sections.customModules', 'custom module')],
+    patches: [collectRows('patches', s.patches, 'sections.patches', 'patch')]
+  }
+  const areas = {}
+  for (const [key, label] of SUMMARY_AREAS) areas[key] = summariseArea(label, sources[key])
+  let tier = 'Low'
+  for (const a of Object.values(areas)) if (TIER_RANK[a.tier] > TIER_RANK[tier]) tier = a.tier
+  const by = (t) => SUMMARY_AREAS.filter(([k]) => areas[k].tier === t).map(([, l]) => l)
+  const unknownAreas = by('UNKNOWN')
+  const parts = [['High', 'High'], ['Medium', 'Medium'], ['UNKNOWN', 'Unknown'], ['Low', 'Low']]
+    .map(([t, n]) => (by(t).length ? `${n}: ${by(t).join(', ')}` : null)).filter(Boolean)
+  const reason = `Highest area tier sets the overall tier (High > Medium > Unknown > Low). ${parts.join('. ')}.` +
+    (unknownAreas.length && tier !== 'UNKNOWN' ? ` Unknown areas still need evidence: ${unknownAreas.join(', ')}.` : '')
+  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, unknownAreas,
+    evidenceRefs: SUMMARY_AREAS.map(([k]) => `complexitySummary.areas.${k}`) } }
+}
+
+export function validate(data, { requireSummary = false } = {}) {
   const errors = []
   const walk = (node, path) => {
     if (Array.isArray(node)) node.forEach((item, i) => walk(item, `${path}[${i}]`))
@@ -300,6 +424,30 @@ export function validate(data) {
   for (const key of Object.keys(roll.counts)) {
     if (data.complexity && typeof data.complexity[key] === 'number' && data.complexity[key] !== roll.counts[key]) {
       errors.push(`complexity.${key} is ${data.complexity[key]} but rows give ${roll.counts[key]}`)
+    }
+  }
+  if (requireSummary && data.complexitySummary === undefined) {
+    errors.push("complexitySummary is required for report generation: run `rollup` and copy its summary into the data file")
+  }
+  if (data.complexitySummary !== undefined) {
+    const given = data.complexitySummary
+    const expected = roll.summary
+    for (const [key] of SUMMARY_AREAS) {
+      const area = given?.areas?.[key]
+      if (!area || typeof area !== 'object') { errors.push(`complexitySummary.areas.${key} is missing`); continue }
+      if (!LEVELS.includes(area.tier)) errors.push(`complexitySummary.areas.${key}.tier must be one of ${LEVELS.join('/')}`)
+      else if (area.tier !== expected.areas[key].tier) {
+        errors.push(`complexitySummary.areas.${key}.tier is ${area.tier} but the assessment rows give ${expected.areas[key].tier}`)
+      }
+      if (typeof area.reason !== 'string' || !area.reason.trim()) errors.push(`complexitySummary.areas.${key}.reason is required`)
+    }
+    const overall = given?.overall
+    if (!overall || typeof overall !== 'object') errors.push('complexitySummary.overall is missing')
+    else {
+      if (overall.tier !== expected.overall.tier) {
+        errors.push(`complexitySummary.overall.tier is ${overall.tier} but the area tiers give ${expected.overall.tier}`)
+      }
+      if (typeof overall.reason !== 'string' || !overall.reason.trim()) errors.push('complexitySummary.overall.reason is required')
     }
   }
   walk(data, '$')
@@ -465,9 +613,9 @@ export function applyTargetEvidence(row, evidence) {
     } else {
       const same = row.targetVersion === row.version
       const jump = major(row.targetVersion) !== null && major(row.version) !== null && major(row.targetVersion) > major(row.version)
-      Object.assign(row, same ? { decision: 'KEEP', complexity: 'Small', reason: 'Installed release resolves and passes UCT/PHP analysis for the target.' }
+      Object.assign(row, same ? { decision: 'KEEP', complexity: 'Low', reason: 'Installed release resolves and passes UCT/PHP analysis for the target.' }
         : jump ? { decision: 'UPGRADE_MAJOR', complexity: 'Medium', reason: `Resolved target ${row.targetVersion} is a new major release and passes UCT/PHP analysis; migration testing needed.` }
-          : { decision: 'UPGRADE_MINOR', complexity: 'Small', reason: `Resolved target ${row.targetVersion} passes UCT/PHP analysis.` })
+          : { decision: 'UPGRADE_MINOR', complexity: 'Low', reason: `Resolved target ${row.targetVersion} passes UCT/PHP analysis.` })
     }
   }
   return row
@@ -2077,8 +2225,8 @@ function main(argv) {
       console.log(escaped(diffUct(readJson(args[0]), readJson(args[1]))))
     } else if (cmd === 'rollup' && args.length === 1) {
       console.log(escaped(rollup(readJson(args[0]))))
-    } else if (cmd === 'validate' && args.length === 1) {
-      const errors = validate(readJson(args[0]))
+    } else if (cmd === 'validate' && (args.length === 1 || (args.length === 2 && args.includes('--require-summary')))) {
+      const errors = validate(readJson(args.find((a) => a !== '--require-summary')), { requireSummary: args.includes('--require-summary') })
       console.log(escaped({ valid: errors.length === 0, errors }))
       return errors.length ? 1 : 0
     } else if (cmd === 'uct-prerequisite' && args.length === 1) {

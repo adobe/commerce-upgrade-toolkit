@@ -45,7 +45,7 @@ Three read-only phases run in order; **Assess is always first**. Execution and d
 | 0 Detect | Edition, target, environment and `fromVersion` from `composer.lock`. Runs at the start of the first run (Step 0, Step 1), not as a separate invocation | PHASE 1 |
 | 1 Assess | Decide the target (direct first), assess compatibility, services, third-party modules, custom code and patches; write the HTML report | PHASE 1 |
 | 2 Plan | Derive the ordered task list from the assessment; services, encryption and per-hop proposals; roadmap report | PHASE 2 |
-| 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), effort tier, pre-hop report | PHASE 3 |
+| 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), internal effort tier (state only, never shown in reports), pre-hop report | PHASE 3 |
 
 **Routing.** Without `--phase`, ask the status helper which phase is next and run exactly that one:
 ```bash
@@ -217,6 +217,12 @@ release availability. One scan per hop when ignore-current is supported; the fal
 
 ### Step 3b: Assessment (read-only)
 
+**Complexity summary (mandatory for every new report).** After the evidence is collected and before
+`validate`, run `node .claude/scripts/assess_tools.mjs rollup context/upgrade-assessment.json`, copy
+its `summary` into `complexitySummary` in the data file, then run `validate --require-summary`. Never hand-write or edit
+tiers. Without a current `complexitySummary` the assessment report is not generated (existing JSON files
+without it still validate; regenerate the rollup to produce a new report).
+
 Apply the `upgrade-assessment` skill (read @.claude/skills/upgrade-assessment.md now) to `fromVersion` and the
 confirmed `resolvedTarget`: evidence in its order, complexity classification, the data file
 `context/upgrade-assessment.json` and one HTML report. **Assessment is read-only**: it never edits application
@@ -317,7 +323,7 @@ from `write-scope`: parent persists only complete reviewed proposals if child ca
 
 Template `.claude/context/upgrade-report-template.html` -> `output/upgrade-roadmap-{date}.html`.
 Supply {{FROM_VERSION}}, {{TO_VERSION}}, {{REPORT_DATE}}, {{PROJECT_NAME}} (confirmed or
-"Project name not confirmed"), {{EFFORT_TIER}} (highest hop), {{HOP_PLAN_ROWS}} (from/to/tier/reason),
+"Project name not confirmed"), {{HOP_PLAN_ROWS}} (from/to/reason; no effort column),
 {{HOP_PROGRESS_ROWS}} (planned/report links) and {{TOOLKIT_VERSION}}:
 installed version from `.claude/context/.commerce-upgrade-version`, unknown if unavailable.
 
@@ -430,8 +436,8 @@ provenance, unknowns and blockers. Never equate unavailable counts with zero or 
 Dispatch documentation agent with `upgrade-hop-report` PRE-HOP spec, state/findings and
 **Document report persistence handoff**; parent persists only reviewed proposals.
 Path `.claude/reports/hop-{n}-{fromVersion}-{targetVersion}-plan.html`.
-Include domain severity/effort, services, extensions, due deferred items and risks.
-Incomplete branch: UCT Not assessed, reason/human follow-up, scan counts/effort unavailable.
+Include domain severity, services, extensions, due deferred items and risks.
+Incomplete branch: UCT Not assessed, reason/human follow-up, scan counts unavailable.
 Do not mark an incomplete hop analysed.
 
 After verified read-back, record `hopVersionReports.{targetVersion}.pre`, Hop progress

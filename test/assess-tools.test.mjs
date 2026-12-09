@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -133,8 +133,8 @@ test('diffUct rejects raw or malformed identity fields instead of matching undef
   assert.equal(diffUct([], []).introducedCount, 0)
 })
 
-test('suggestComplexity follows the High/Medium/Small rules', () => {
-  assert.equal(suggestComplexity({}).level, 'Small')
+test('suggestComplexity follows the High/Medium/Low rules', () => {
+  assert.equal(suggestComplexity({}).level, 'Low')
   assert.equal(suggestComplexity({ businessLogic: true }).level, 'Medium')
   assert.equal(suggestComplexity({ businessLogic: true, schemaChange: true }).level, 'High')
   assert.equal(suggestComplexity({ integration: true }).level, 'High')
@@ -151,7 +151,7 @@ const doc = () => ({
   schemaVersion: 1,
   project: {},
   versions: {},
-  complexity: { small: 1, medium: 0, high: 0, unknown: 0 },
+  complexity: { low: 1, medium: 0, high: 0, unknown: 0 },
   gaps: [],
   sections: Object.fromEntries(['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
     'customModules', 'patches', 'composer', 'delivery'].map((k) => [k, {}]))
@@ -159,34 +159,153 @@ const doc = () => ({
 
 test('validate accepts a consistent document and rollup counts rows', () => {
   const d = doc()
-  d.sections.customModules.rows = [{ complexity: 'Small', reason: 'mechanical' }]
+  d.sections.customModules.rows = [{ complexity: 'Low', reason: 'mechanical' }]
   assert.deepEqual(validate(d), [])
-  assert.equal(rollup(d).counts.small, 1)
+  assert.equal(rollup(d).counts.low, 1)
+})
+
+const assessedDoc = () => {
+  const d = doc()
+  for (const k of ['phpCompatibility', 'commerceCompatibility', 'services', 'thirdParty', 'customModules', 'patches']) {
+    d.sections[k] = { status: 'assessed', rows: [] }
+  }
+  d.sections.commerceCompatibility = { status: 'assessed', scanMode: 'ignore-current-flag', baselineRun: null, targetRun: 'run-1', differentialRows: [], quarantineCount: 0 }
+  return d
+}
+
+test('complexitySummary never turns missing or unvalidated evidence into Low', () => {
+  const empty = complexitySummary(doc())
+  for (const a of Object.values(empty.areas)) assert.equal(a.tier, 'UNKNOWN')
+  assert.equal(empty.overall.tier, 'UNKNOWN')
+
+  const d = assessedDoc()
+  d.sections.patches.rows = [
+    { patch: 'a', action: 'DROP', complexity: 'Low', reason: 'fixed upstream' },
+    { patch: 'b', action: 'REVIEW', complexity: 'Low', reason: 'no dry-run' },
+    { patch: 'c', action: 'KEEP', complexity: 'Low', reason: 'clean apply', validationOutcome: 'UNABLE_TO_VALIDATE' }]
+  d.sections.customModules.rows = [{ module: 'A', complexity: 'UNKNOWN', reason: 'source unreadable' }]
+  d.sections.commerceCompatibility.quarantineCount = 2
+  const s = complexitySummary(d)
+  assert.equal(s.areas.patches.tier, 'UNKNOWN')
+  assert.equal(s.areas.customModules.tier, 'UNKNOWN')
+  assert.equal(s.areas.codeCompatibility.tier, 'UNKNOWN')
+  assert.match(s.areas.codeCompatibility.reason, /quarantined/)
+  assert.equal(s.areas.cloudServices.tier, 'Low')
+  assert.equal(s.overall.tier, 'UNKNOWN')
+  assert.doesNotMatch(JSON.stringify(s), /effort|hours|days/i)
+})
+
+test('complexitySummary applies patch mapping, UPGRADE_PACKAGE escalation and PCI/auth escalation', () => {
+  const d = assessedDoc()
+  d.sections.patches.rows = [
+    { patch: 'pkg', action: 'UPGRADE_PACKAGE', complexity: 'Low', reason: 'compatible bump' },
+    { patch: 'pkg2', action: 'UPGRADE_PACKAGE', complexity: 'Low', reason: 'custom changes', customized: true },
+    { patch: 'rb', action: 'KEEP_AND_REBASE', complexity: 'Low', reason: 'offsets' }]
+  let s = complexitySummary(d)
+  assert.equal(s.areas.patches.tier, 'Medium')
+  assert.deepEqual(s.areas.patches.counts, { low: 1, medium: 2, high: 0, unknown: 0 })
+  d.sections.patches.rows = [{ patch: 'pkg', action: 'UPGRADE_PACKAGE', complexity: 'Low', reason: 'compatible bump' }]
+  assert.equal(complexitySummary(d).areas.patches.tier, 'Low')
+
+  d.sections.customModules.rows = [{ module: 'Acme_Pay', path: 'app/code/Acme/Pay', complexity: 'Medium', reason: 'plugin changed', sensitive: true }]
+  d.sections.thirdParty.rows = [{ package: 'a/b', decision: 'KEEP', complexity: 'Low', reason: 'bump', sensitive: true }]
+  s = complexitySummary(d)
+  assert.equal(s.areas.customModules.tier, 'High')
+  assert.equal(s.areas.thirdParty.tier, 'High')
+  d.sections.customModules.rows = [{ module: 'Acme_Pay', path: 'app/code/Acme/Pay', complexity: 'Medium', reason: 'plugin changed', sensitive: false }]
+  assert.equal(complexitySummary(d).areas.customModules.tier, 'Medium')
+})
+
+test('a sensitive-looking path alone never raises the tier; it only asks for confirmation', () => {
+  const d = assessedDoc()
+  d.sections.customModules.rows = [{ module: 'Acme_Author', path: 'app/code/Acme/Author', complexity: 'Low', reason: 'mechanical' }]
+  const a = complexitySummary(d).areas.customModules
+  assert.equal(a.tier, 'Low')
+  assert.match(a.reason, /Sensitivity unconfirmed \(path only, rating unchanged\): Acme_Author/)
+  d.sections.customModules.rows[0].sensitive = false
+  assert.doesNotMatch(complexitySummary(d).areas.customModules.reason, /Sensitivity unconfirmed/)
+})
+
+test('overall complexity is the highest area tier with Unknown above Low and called out', () => {
+  const d = assessedDoc()
+  d.sections.services.rows = [{ service: 'Elasticsearch', changeType: 'migration', complexity: 'Low', reason: 'to OpenSearch' }]
+  d.sections.thirdParty.rows = [{ package: 'x/y', decision: 'BLOCKED', complexity: 'Low', reason: 'abandoned' }]
+  d.sections.patches.rows = [{ patch: 'p', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs dry-run' }]
+  const s = complexitySummary(d)
+  assert.equal(s.areas.cloudServices.tier, 'High')
+  assert.equal(s.areas.thirdParty.tier, 'High')
+  assert.equal(s.overall.tier, 'High')
+  assert.deepEqual(s.overall.unknownAreas, ['Patches'])
+  assert.match(s.overall.reason, /Unknown areas still need evidence: Patches/)
+
+  const ok = assessedDoc()
+  assert.equal(complexitySummary(ok).overall.tier, 'Low')
+  ok.sections.customModules.rows = [{ module: 'A', complexity: 'Medium', reason: 'logic' }]
+  ok.sections.patches.rows = [{ patch: 'p', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs dry-run' }]
+  assert.equal(complexitySummary(ok).overall.tier, 'Medium')
+})
+
+test('validate rejects a complexitySummary whose tiers differ from the rows', () => {
+  const d = assessedDoc()
+  d.sections.patches.rows = [{ patch: 'p', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs dry-run' }]
+  d.gaps = ['patch p needs dry-run']
+  d.complexity = { ...rollup(d).counts }
+  d.complexitySummary = rollup(d).summary
+  assert.deepEqual(validate(d), [])
+  d.complexitySummary.areas.patches.tier = 'Low'
+  d.complexitySummary.overall.tier = 'Low'
+  const errors = validate(d).join('\n')
+  assert.match(errors, /areas\.patches\.tier is Low but the assessment rows give UNKNOWN/)
+  assert.match(errors, /overall\.tier is Low/)
+  delete d.complexitySummary.areas.customModules
+  assert.match(validate(d).join('\n'), /areas\.customModules is missing/)
+})
+
+test('validate --require-summary fails without complexitySummary but plain validate stays backward compatible', () => {
+  const d = assessedDoc()
+  delete d.complexitySummary
+  assert.ok(!validate(d).some((e) => /complexitySummary/.test(e)))
+  assert.ok(validate(d, { requireSummary: true }).some((e) => /complexitySummary is required/.test(e)))
+  d.complexitySummary = complexitySummary(d)
+  assert.ok(!validate(d, { requireSummary: true }).some((e) => /complexitySummary/.test(e)))
+})
+
+test('assessment template has the summary above the tabs, per-area complexity, no evidence banner and no Effort column', () => {
+  const html = readFileSync(fileURLToPath(new URL('../.claude/context/upgrade-assessment-template.html', import.meta.url)), 'utf8')
+  assert.match(html, /<div class="complexity-summary" id="complexity-summary">/)
+  assert.ok(html.includes('{{COMPLEXITY_SUMMARY_ROWS}}'))
+  assert.ok(html.indexOf('{{COMPLEXITY_SUMMARY_ROWS}}') < html.indexOf('class="tabs"'))
+  assert.doesNotMatch(html, /<div class="evidence-banner">|\{\{STATUS_CHIPS\}\}|\{\{BLOCKER_SUMMARY\}\}/)
+  for (const k of ['CODE', 'SERVICES', 'THIRDPARTY', 'CUSTOM', 'PATCH']) assert.ok(html.includes(`{{${k}_AREA_COMPLEXITY}}`), k)
+  for (const id of ['services-table', 'thirdparty-table', 'custom-table', 'patch-table']) {
+    assert.match(html.match(new RegExp(`<table id="${id}"[\\s\\S]*?</thead>`))[0], /Complexity/, id)
+  }
+  assert.doesNotMatch(html, /<th[^>]*>[^<]*Effort/)
 })
 
 test('validate rejects effort figures, bad enums, unreasoned and mismatched ratings', () => {
   const d = doc()
   d.sections.patches.rows = [{ complexity: 'Huge', action: 'NOPE' }]
   d.sections.delivery.sprints = 3
-  d.complexity.small = 4
+  d.complexity.low = 4
   const errors = validate(d).join('\n')
   assert.match(errors, /complexity must be one of/)
   assert.match(errors, /action must be one of/)
   assert.match(errors, /reason is required/)
   assert.match(errors, /effort\/duration figures/)
-  assert.match(errors, /complexity\.small/)
+  assert.match(errors, /complexity\.low/)
 })
 
 test('validate requires gaps for UNKNOWN rows', () => {
   const d = doc()
-  d.complexity = { small: 0, medium: 0, high: 0, unknown: 1 }
+  d.complexity = { low: 0, medium: 0, high: 0, unknown: 1 }
   d.sections.thirdParty.rows = [{ complexity: 'UNKNOWN', reason: 'no vendor data', decision: 'REVIEW' }]
   assert.match(validate(d).join('\n'), /gaps is empty/)
 })
 
 test('incomplete UCT assessments validate only with explicit gaps and unavailable evidence', () => {
   const d = doc()
-  d.complexity.small = 0
+  d.complexity.low = 0
   d.sections.commerceCompatibility = {
     status: 'not-assessed', reason: 'UCT installation declined; install manually and rerun',
     baselineRun: null, targetRun: null, differentialRows: [], debtCategories: [],
@@ -206,7 +325,7 @@ test('incomplete UCT assessments validate only with explicit gaps and unavailabl
 
 test('assessed UCT requires both scans and retains quarantine evidence gaps', () => {
   const d = doc()
-  d.complexity.small = 0
+  d.complexity.low = 0
   d.sections.commerceCompatibility = {
     status: 'assessed', baselineRun: 'baseline-normalized.json', targetRun: 'target-normalized.json',
     differentialRows: [], quarantineCount: 1
@@ -220,7 +339,7 @@ test('assessed UCT requires both scans and retains quarantine evidence gaps', ()
 
 test('single-scan UCT mode needs only a target run and rejects a baseline reference', () => {
   const d = doc()
-  d.complexity.small = 0
+  d.complexity.low = 0
   d.sections.commerceCompatibility = {
     status: 'assessed', scanMode: 'ignore-current-flag', baselineRun: null,
     targetRun: 'target-normalized.json', differentialRows: [], quarantineCount: 0
@@ -400,7 +519,7 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-const validAssessment = (to, from = '2.4.7') => JSON.stringify({ ...doc(), complexity: { small: 0, medium: 0, high: 0, unknown: 0 },
+const validAssessment = (to, from = '2.4.7') => JSON.stringify({ ...doc(), complexity: { low: 0, medium: 0, high: 0, unknown: 0 },
   versions: { from, to, hops: [] } })
 
 const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.stringify({
@@ -761,22 +880,22 @@ const taskAssessment = () => {
   const d = doc()
   d.versions = { from: '2.4.7-p3', to: '2.4.8', hops: [] }
   d.sections.services = { rows: [
-    { service: 'OpenSearch', current: '2.11', target: '2.19', changeType: 'upgrade', complexity: 'Small', reason: 'minor bump' },
+    { service: 'OpenSearch', current: '2.11', target: '2.19', changeType: 'upgrade', complexity: 'Low', reason: 'minor bump' },
     { service: 'PHP', current: '8.3', target: '8.4', changeType: 'upgrade', complexity: 'Medium', reason: 'runtime' },
-    { service: 'Redis', current: '7.0', target: '7.0', changeType: 'none', complexity: 'Small', reason: 'unchanged' }] }
+    { service: 'Redis', current: '7.0', target: '7.0', changeType: 'none', complexity: 'Low', reason: 'unchanged' }] }
   d.sections.composer = { changes: [{ name: 'allow-plugins' }] }
   d.sections.thirdParty = { rows: [
-    { package: 'acme/keep', decision: 'KEEP', complexity: 'Small', reason: 'compatible' },
+    { package: 'acme/keep', decision: 'KEEP', complexity: 'Low', reason: 'compatible' },
     { package: 'acme/payment-gateway', decision: 'UPGRADE_MINOR', complexity: 'High', reason: 'payment code' },
     { package: 'acme/abandoned', decision: 'REPLACE', complexity: 'Medium', reason: 'abandoned' },
     { package: 'acme/stuck', decision: 'BLOCKED', complexity: 'High', reason: 'no compatible release' }] }
   d.sections.customModules = { rows: [
     { module: 'Acme_Payment', path: 'app/code/Acme/Payment', complexity: 'High', reason: 'payment' },
-    { module: 'Acme_Banner', path: 'app/code/Acme/Banner', complexity: 'Small', reason: 'mechanical' }], removalCandidates: ['Acme_Legacy'] }
+    { module: 'Acme_Banner', path: 'app/code/Acme/Banner', complexity: 'Low', reason: 'mechanical' }], removalCandidates: ['Acme_Legacy'] }
   d.sections.patches = { rows: [
-    { patch: 'MDVA-1.patch', action: 'DROP', complexity: 'Small', reason: 'fixed in core' },
+    { patch: 'MDVA-1.patch', action: 'DROP', complexity: 'Low', reason: 'fixed in core' },
     { patch: 'custom.patch', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs review' },
-    { patch: 'keep.patch', action: 'KEEP', complexity: 'Small', reason: 'still needed' }] }
+    { patch: 'keep.patch', action: 'KEEP', complexity: 'Low', reason: 'still needed' }] }
   d.gaps = ['UCT NOT ASSESSED: runner unavailable', 'third-party acme/stuck BLOCKED: no release']
   d.complexity = { ...rollup(d).counts }
   return d
@@ -1242,7 +1361,7 @@ test('an unresolved package explains why and what to do next, and is never a pas
       assert.equal(row.decision, 'REVIEW', row.package)
       assert.equal(row.composerCompat, 'Not assessed')
       assert.ok(row.followUp)
-      assert.equal(row.complexity, 'UNKNOWN', 'the rating stays UNKNOWN in the data; the report shows it as Human review')
+      assert.equal(row.complexity, 'UNKNOWN', 'the rating stays UNKNOWN in the data; the report shows it as Unknown')
     }
     assert.equal(thirdPartyEvidence(dir).rows[0].followUp, undefined, 'rows without resolution evidence are unchanged')
   } finally { rmSync(dir, { recursive: true, force: true }) }
@@ -1356,8 +1475,8 @@ test('phpstan-plan and phpstan-diff work from the command line and reject bad in
 
 test('validate rejects a pass decision that rests on Composer resolution alone', () => {
   const data = { schemaVersion: 1, sections: { thirdParty: { rows: [
-    { package: 'a/x', decision: 'KEEP', complexity: 'Small', reason: 'r', composerCompat: 'Resolved', commerceCompat: 'Not assessed' },
-    { package: 'a/y', decision: 'KEEP', complexity: 'Small', reason: 'r', composerCompat: 'Unresolvable', commerceCompat: 'Compatible' }] } } }
+    { package: 'a/x', decision: 'KEEP', complexity: 'Low', reason: 'r', composerCompat: 'Resolved', commerceCompat: 'Not assessed' },
+    { package: 'a/y', decision: 'KEEP', complexity: 'Low', reason: 'r', composerCompat: 'Unresolvable', commerceCompat: 'Compatible' }] } } }
   const errors = validate(data).join('\n')
   assert.match(errors, /rows\[0\] decision KEEP needs Composer resolution and UCT analysis/)
   assert.match(errors, /rows\[1\] is Unresolvable by Composer but decision is KEEP/)
@@ -1430,7 +1549,7 @@ test('recommendPatch and validate reject unsupported or generic patch claims', (
   assert.equal(recommendPatch({ verdict: 'REVIEW' }).action, 'REVIEW')
   const d = { sections: Object.fromEntries(['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
     'customModules', 'patches', 'composer', 'delivery'].map((k) => [k, {}])), gaps: [] }
-  d.sections.patches.rows = [{ complexity: 'Small', reason: 'x', action: 'KEEP', purpose: 'Changes 5 file(s) in magento/module-x',
+  d.sections.patches.rows = [{ complexity: 'Low', reason: 'x', action: 'KEEP', purpose: 'Changes 5 file(s) in magento/module-x',
     recommendation: 'RETAIN', validationOutcome: 'APPLICABLE' }]
   const errors = validate(d)
   assert.ok(errors.some((e) => /generic file-count/.test(e)))

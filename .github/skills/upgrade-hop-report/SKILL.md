@@ -26,19 +26,19 @@ returned evidence never grants execution or persistence approval.
 
 After analysis, before fixes. Explicitly chosen incomplete analysis may produce a plan:
 `currentHop.uctAssessment.status: not-assessed` → **Incomplete - UCT Not assessed**, reason,
-human follow-up, unavailable scan/domain/critical/quarantine counts and UNKNOWN scan effort.
+human follow-up, unavailable scan/domain/critical/quarantine counts and the scan as UNKNOWN.
 Do not require nonexistent normalized IDs, invent findings or clear prior blockers.
 
 Inputs: hop pair/boundary reason; current-hop findings/domain/backlog; service matrix;
 extension compatibility/provenance; due deferred items (`restoreInHop`) and pending core
-supersession decisions; relative effort. Raw errors/warnings come **only** from escaped
+supersession decisions. Raw errors/warnings come **only** from escaped
 normalizer-produced numeric summary (`rawErrorCount`, `rawWarningCount`, null unavailable).
 UCT IDs/codes trace to freshly normalized accepted records and `rawSha256` audit reference,
 not raw diagnostic text. Never read raw UCT, private logs or quarantine-evidence files.
 PHP findings remain in approved separate assessment/report evidence; never merge into
 immutable raw `upgrade-findings.json`.
 
-Header: hop pair/date, PRE-HOP PLAN/PLANNED, boundary reason, severity/effort summary.
+Header: hop pair/date, PRE-HOP PLAN/PLANNED, boundary reason, severity summary.
 Visible title-area blockers/limitations; methodology distinguishes analyst severity from
 numeric raw UCT levels and unavailable counts. Quarantine remains human-review blocked.
 
@@ -48,8 +48,8 @@ same header, banner, tab bar and filter-chip styling as the Upgrade Assessment H
 
 | Tab | Required content |
 |---|---|
-| 1 Planned Tasks (default) | Ordered unchecked backlog: ID, severity, type, file:line, domain, effort; expandable proposed approach |
-| 2 Findings Detail | Columns #, Severity, UCT Code, Domain, Type, Module, File:Line, Effort, Fix Approach. Independent severity/domain filters combine AND; accepted ID/code/rawSha256 trace; separate visible quarantine reasons/counts |
+| 1 Planned Tasks (default) | Ordered unchecked backlog: ID, severity, type, file:line, domain; expandable proposed approach |
+| 2 Findings Detail | Columns #, Severity, UCT Code, Domain, Type, Module, File:Line, Fix Approach. Independent severity/domain filters combine AND; accepted ID/code/rawSha256 trace; separate visible quarantine reasons/counts |
 | 3 Infrastructure | Service, Current Version, Required Version, Action; highlight required changes |
 | 4 Marketplace Extensions | First "Third-party target versions (resolved by Composer for {toVersion})" from `context/upgrade-assessment.json` `sections.thirdParty` or saved `composer_probe.py --op resolve` output: `# \| Package \| Installed \| Target (Composer) \| Composer \| Commerce (UCT) \| PHP \| Note` (three separate compatibility columns). Fixed layout (`table-layout: fixed`, `colgroup`, wrapping cells). Unresolved rows show a short `Not resolved` badge with a numbered footnote holding the reason; a resolved version means installable with {toVersion}, not code-compatible. Then "Packages with UCT findings": #, Package, Current Version, Compatible with target?, Status, Marketplace Alternatives (supported thru target), Notes |
 | 5 Deferred Items & Decisions | #, Business Function, Type, File, Removed In, Restore Approach, Flag; due restoreInHop items, core supersession proposal, escaped TODO marker and pending human decision |
@@ -102,8 +102,8 @@ one tab per chapter:
 1 Introduction; 2 Code compatibility; 3 Platform services (Cloud services only for a Cloud profile);
 4 Core upgrade; 5 Third-party modules; 6 Custom modules; 7 Patches; 8 Composer/dependencies;
 9 Complexity/delivery outline (risks/branching); 10 Open items/client inputs.
-High/Medium/Small/UNKNOWN badges with recorded reason, table summaries, source retrieval
-table and all gaps. Never render effort points/hours/durations/costs.
+High/Medium/Low/UNKNOWN badges with recorded reason, table summaries, source retrieval
+table and all gaps. Never render effort labels, points, hours, durations or costs.
 PHP/UCT sections remain separate; Not assessed never zero/clean.
 
 ## HTML REQUIREMENTS
