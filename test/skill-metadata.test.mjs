@@ -118,6 +118,14 @@ test('upgrade-help is read-only, runs only the next-steps helper and matches the
     .split(',').map((t) => t.replace(/[`\s]|^and/g, '').replace(/^and/, ''));
   assert.ok(topics?.length >= 8, 'topics are listed');
   for (const topic of topics) assert.match(runbook, new RegExp(`^## ${topic}: `, 'm'), `runbook section ${topic}`);
+  // Every phase the router can report, and its command, has a row in the help table.
+  const help = read('.claude/commands/upgrade-help.md');
+  for (const [phase, command] of [['assess', '/upgrade-hop'], ['plan', '/upgrade-hop'], ['analyze', '/upgrade-hop'],
+    ['execute', '/upgrade-hop-execute'], ['deploy', '/upgrade-hop-execute']]) {
+    const row = help.split('\n').find((l) => l.startsWith(`| \`${phase}\``));
+    assert.ok(row?.includes(`\`${command}`), `help maps phase ${phase} to ${command}`);
+  }
+  assert.match(help, /state file is missing/);
   for (const command of ['/upgrade-help', '/upgrade-hop', '/upgrade-hop-execute']) {
     assert.ok(runbook.includes(command), `runbook mentions ${command}`);
   }

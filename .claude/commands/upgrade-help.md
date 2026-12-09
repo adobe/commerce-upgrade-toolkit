@@ -32,12 +32,11 @@ invent items the helper did not report.
 
 ## Step 2: Say where the user is and what to type next
 
-| Status | Next command |
-|---|---|
 Use the helper's `Phase:` line as the source of truth; this table only explains it.
 
 | Phase reported | Next command |
 |---|---|
+| none (the state file is missing, so no `Phase:` line) | Not a workflow command: restore the state file with the toolkit update command (runbook topic `update`), then run `/upgrade-hop` |
 | `assess` (no current assessment) | `/upgrade-hop` (asks edition and target, or recommends one; read-only) |
 | `plan` | `/upgrade-hop` (derives the task list from the assessment) |
 | `analyze` | `/upgrade-hop` (UCT findings; reuses the assessment scan when nothing changed) |
