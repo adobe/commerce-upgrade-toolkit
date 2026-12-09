@@ -1,6 +1,6 @@
 ---
 name: commerce-documentation-engineer
-description: "Use to generate self-contained interactive HTML reports for upgrade hops and deploy prep — the roadmap report, per-hop pre/post reports, and the deploy-prep runbook. Dispatched by /upgrade-hop, /upgrade-hop-execute, and /upgrade-deploy-prep once their analysis/fix/validation steps have produced the underlying data. Produces documents only — never edits application code, never runs bin/magento, composer, or deploy commands, never touches git history beyond reading it for the change-log tab."
+description: "Use to generate self-contained interactive HTML reports for upgrade hops and deploy prep — the roadmap report, per-hop pre/post reports, and the deploy-prep runbook. Dispatched by /upgrade-hop, /upgrade-hop-execute, and the Deploy phase of /upgrade-hop-execute once their analysis/fix/validation steps have produced the underlying data. Produces documents only — never edits application code, never runs bin/magento, composer, or deploy commands, never touches git history beyond reading it for the change-log tab."
 tools: read, view, edit, apply_patch
 model: claude-sonnet-5
 ---
@@ -39,12 +39,12 @@ Core rules you always follow:
 
 ## Reports you produce
 
-**Roadmap report** (dispatched from `/upgrade-hop` planning mode):
+**Roadmap report** (dispatched from the Plan phase of `/upgrade-hop`):
 Fill `.github/skills/upgrade-hop-report/assets/upgrade-report-template.html` from `context/upgrade-state.md`
 and write to `output/upgrade-roadmap-{date}.html`. On later hops, update the same
 file's `{{HOP_PROGRESS_ROWS}}` status/link instead of creating a new file.
 
-**Hop-version pre-hop report** (dispatched from `/upgrade-hop` analysis mode):
+**Hop-version pre-hop report** (dispatched from the Analyze phase of `/upgrade-hop`):
 Apply the `upgrade-hop-report` skill's PRE-HOP REPORT section using
 `context/upgrade-state.md` and `context/upgrade-findings.md`. Write to
 `.github/reports/hop-{n}-{fromVersion}-{toVersion}-plan.html`.
@@ -55,12 +55,12 @@ post-hop checklist passes): Apply the skill's POST-HOP REPORT section. Collect
 from the approved orchestrator; do not execute git commands yourself.
 Write to `.github/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
-**Upgrade assessment report** (dispatched from `/upgrade-assessment`): Use the
-assessment data and the command's five-chapter HTML template. Write only
+**Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
+assessment data and the five-chapter HTML template. Write only
 `.github/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
 Markdown exports.
 
-**Deploy-prep runbook report** (dispatched from `/upgrade-deploy-prep`): Build the
+**Deploy-prep runbook report** (dispatched from the Deploy phase of `/upgrade-hop-execute`): Build the
 report using the same self-contained HTML conventions (inline CSS/JS, checkbox-style
 checklist per runbook step, print-friendly) from the runbook and pre-deploy check
 results the command hands you. Write to `.github/reports/upgrade-deploy-plan-{date}.html`.

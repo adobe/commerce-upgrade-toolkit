@@ -12,7 +12,7 @@ governing permissions and limitations under the License.
 SPDX-License-Identifier: Apache-2.0
 */
 
-// Dependency-free, read-only helpers for /upgrade-assessment. Output is JSON on stdout, with
+// Dependency-free, read-only helpers for /upgrade-hop and /upgrade-hop-execute. Output is JSON on stdout, with
 // < > & escaped. Inputs are untrusted data: parsed as JSON only, never executed.
 //
 // Usage:
@@ -21,6 +21,16 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json>
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
+//   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
+//   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
+//   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
+//   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
+//   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
+//   node assess_tools.mjs next-task <upgrade-tasks.json> [--task ID]   (the next runnable task, progress and what is blocked; reads only; exit 0 = a task is ready, 3 = all done, 2 = nothing runnable)
+//   node assess_tools.mjs validate-tasks <upgrade-tasks.json> [--assessment <upgrade-assessment.json>]   (checks the task list; exit 2 on errors)
+//   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
+//   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
+//   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
 //   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
@@ -32,6 +42,7 @@ SPDX-License-Identifier: Apache-2.0
 
 import { readFileSync, statSync, lstatSync, realpathSync, readdirSync, existsSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { join, sep, resolve, isAbsolute, relative } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
@@ -998,6 +1009,794 @@ function stateField(text, name) {
   return value === '' || value === '~' ? null : value
 }
 
+// Is the normalized UCT report on disk usable evidence for the current target? Existence alone is not
+// enough: a malformed, wrong-version or out-of-date report must never count as a finished scan.
+// status: none | valid | quarantined | invalid | stale
+const NORMALIZED_KEYS = ['accepted', 'blocked', 'counts', 'normalizerVersion', 'quarantine', 'rawSha256', 'targetVersion']
+
+export function scanEvidence(contextDir, stateText, { projectRoot = null } = {}) {
+  const file = join(contextDir, 'upgrade-findings.normalized.json')
+  const text = safeFile(file, 64 * 1024 * 1024)
+  if (text === null) return { status: 'none', reasons: [], quarantined: 0 }
+  let report
+  try { report = JSON.parse(text) } catch { return { status: 'invalid', reasons: ['the normalized report is not valid JSON'], quarantined: 0 } }
+  const bad = (why) => ({ status: 'invalid', reasons: [why], quarantined: 0 })
+  if (!report || typeof report !== 'object' || Array.isArray(report)
+    || JSON.stringify(Object.keys(report).sort()) !== JSON.stringify(NORMALIZED_KEYS)) return bad('the normalized report does not have the expected fields')
+  if (report.normalizerVersion !== 1) return bad('unsupported normalizer version')
+  if (!Array.isArray(report.accepted) || !Array.isArray(report.quarantine) || typeof report.blocked !== 'boolean') return bad('the normalized report has malformed finding lists')
+  const c = report.counts
+  if (!c || c.accepted !== report.accepted.length || c.quarantined !== report.quarantine.length
+    || c.total !== report.accepted.length + report.quarantine.length) return bad('the finding counts do not match the finding lists')
+  if (report.blocked !== (report.quarantine.length > 0)) return bad('the blocked flag does not match the quarantine list')
+  const quarantined = report.quarantine.length
+  const target = stateField(stateText, 'toVersion')
+  if (target && report.targetVersion !== target) {
+    return { status: 'stale', quarantined, reasons: [`the report is for ${report.targetVersion}, but the target is ${target}`] }
+  }
+  const drift = recordedInputsDrift(stateText, projectRoot)
+  if (drift.length) return { status: 'stale', quarantined, reasons: [`the project changed since the evidence was recorded (${drift.join(', ')})`] }
+  const raw = safeFile(join(contextDir, 'upgrade-findings.json'), 64 * 1024 * 1024)
+  if (raw !== null && createHash('sha256').update(raw).digest('hex') !== report.rawSha256) {
+    return { status: 'stale', quarantined, reasons: ['the raw UCT capture changed after this report was normalized'] }
+  }
+  return { status: quarantined ? 'quarantined' : 'valid', reasons: [], quarantined }
+}
+
+// Installed Adobe Commerce / Magento Open Source version, taken from the product package locked in
+// composer.lock. The Cloud metapackage pins a supported range (for example 2.4.7 while the product is
+// 2.4.7-p3), so it is reported separately and is never used as the installed version.
+const COMMERCE_VERSION = /^\d+\.\d+\.\d+(-p\d+)?$/
+const PRODUCT_PACKAGES = { enterprise: 'magento/product-enterprise-edition', community: 'magento/product-community-edition' }
+
+export function installedCommerceVersion(projectDir, { cliVersion = null } = {}) {
+  const reasons = []
+  let lock = null
+  try { lock = readJson(join(projectDir, 'composer.lock')) } catch { /* handled below */ }
+  const unknown = (why) => ({ status: 'unknown', version: null, source: null, edition: 'unknown',
+    metapackageVersion: null, versionDivergence: null, reasons: [why, ...reasons] })
+  if (!lock || !Array.isArray(lock.packages)) return unknown('composer.lock is missing or unreadable')
+  const clean = (v) => (typeof v === 'string' ? v.replace(/^v/, '') : null)
+  const locked = (name) => clean(lock.packages.find((p) => p && p.name === name)?.version)
+  const ent = locked(PRODUCT_PACKAGES.enterprise)
+  const com = locked(PRODUCT_PACKAGES.community)
+  const base = locked('magento/magento2-base')
+  const meta = locked('magento/magento-cloud-metapackage')
+  const edition = meta ? 'cloud' : ent ? 'enterprise' : com ? 'community' : 'unknown'
+  let name = null
+  let version = null
+  if (ent && com && ent !== com) reasons.push(`both product packages are locked with different versions (enterprise ${ent}, community ${com})`)
+  if (ent) { name = PRODUCT_PACKAGES.enterprise; version = ent } else if (com) { name = PRODUCT_PACKAGES.community; version = com }
+  else if (base) { name = 'magento/magento2-base'; version = base; reasons.push('no product package locked: using magento2-base, which does not establish the edition') }
+  if (!version) return { ...unknown('no Magento product package is locked'), metapackageVersion: meta }
+  let status = 'resolved'
+  if (!COMMERCE_VERSION.test(version)) { reasons.push(`locked version "${version}" is not a release version`); status = 'unknown' }
+  if (ent && com && ent !== com) status = 'review'
+  if (name === 'magento/magento2-base' && status === 'resolved') status = 'review'
+  if (status !== 'unknown' && cliVersion) {
+    const cli = clean(cliVersion)
+    if (cli !== version) { reasons.push(`live bin/magento --version reports ${cli} but composer.lock has ${version}`); status = 'review' }
+  }
+  const divergence = meta && version && meta !== version ? `metapackage ${meta} vs installed ${version}` : null
+  return { status, version: status === 'unknown' ? null : version, source: `composer.lock:${name}`, edition,
+    metapackageVersion: meta, versionDivergence: divergence, reasons }
+}
+
+// Which Composer method can carry the core upgrade? `require-commerce` is not Composer itself: it is
+// added by magento/composer-root-update-plugin, so what matters is whether the project has it. Chooses
+// deterministically from probed facts and returns exact argv for an approved run; it executes nothing.
+const RELEASE = /^(\d+)\.(\d+)\.(\d+)(?:-p(\d+))?$/
+function releaseKey(v) {
+  const m = RELEASE.exec(v || '')
+  if (!m) throw new Error(`bad release version: ${v}`)
+  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 0 : Number(m[4])]
+}
+function releaseCmp(a, b) {
+  const x = releaseKey(a), y = releaseKey(b)
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
+  return 0
+}
+
+export function upgradeMethod({ from, target, edition, composer, requireCommerce, pluginUnavailable = false, metapackageCurrent = null, metapackageUpper = null }) {
+  if (!['cloud', 'enterprise', 'community'].includes(edition)) throw new Error('bad edition')
+  const composerMajor = Number(/^(\d+)\./.exec(composer || '')?.[1])
+  if (!Number.isInteger(composerMajor)) throw new Error('bad composer version')
+  if (releaseCmp(from, target) >= 0) throw new Error('target must be newer than the installed version')
+  const pkg = edition === 'cloud' ? 'magento/magento-cloud-metapackage'
+    : edition === 'enterprise' ? 'magento/product-enterprise-edition' : 'magento/product-community-edition'
+  const reasons = []
+  const base = { edition, package: pkg, from, target, composer, requireCommerce: !!requireCommerce }
+  const done = (method, risk, extra = {}) => ({ ...base, method, risk, reasons, requiresExactActionApproval: method !== 'blocked', ...extra })
+
+  // Adobe's upgrade guide: below 2.4.1 the project must first reach a Composer 2-compatible release (2.4.2).
+  if (releaseCmp(from, '2.4.1') < 0 && releaseCmp(target, '2.4.2') > 0) {
+    reasons.push('Installed version is older than 2.4.1. Adobe requires upgrading to 2.4.2 with Composer 1 before moving to Composer 2 for later releases.')
+    return done('intermediate-first', 'high', { suggestedIntermediate: '2.4.2', requiresExactActionApproval: false })
+  }
+  if (composerMajor < 2 && releaseCmp(target, '2.4.2') > 0) {
+    reasons.push('Composer 2 is required for targets after 2.4.2 (Adobe upgrade guide). Upgrade Composer first; a human-run step.')
+    return done('blocked', 'high', { requiresExactActionApproval: false })
+  }
+  const constraint = edition === 'cloud'
+    ? (metapackageCurrent && metapackageUpper ? `>=${metapackageCurrent} <${metapackageUpper}` : null)
+    : target
+  if (edition === 'cloud' && !constraint) reasons.push('Resolve the real published metapackage versions first (composer_probe.py --op versions); a plain release such as 2.4.9 may not exist as a metapackage version.')
+  const pin = constraint ?? '<resolve first>'
+  // Adobe's forms: on-premises `require-commerce <package> <version>`; Cloud `require-commerce "<package>":"<constraint>"`.
+  const requireArgs = edition === 'cloud' ? [`${pkg}:${pin}`] : [pkg, pin]
+  const preview = ['composer', 'update', '--with-all-dependencies', '--dry-run']
+  const apply = ['composer', 'update', '--with-all-dependencies', '--no-interaction']
+  if (requireCommerce) {
+    reasons.push('The project already provides composer require-commerce.')
+    return done('require-commerce', 'standard', { constraint, commands: [
+      ['composer', 'require-commerce', ...requireArgs, '--no-update'], preview, apply] })
+  }
+  if (composerMajor < 2 && !pluginUnavailable) {
+    pluginUnavailable = true
+    reasons.push('Composer 1 is in use and the plugin has not been verified to work with it, so it is not installed automatically.')
+  }
+  if (!pluginUnavailable) {
+    reasons.push('composer require-commerce is added by magento/composer-root-update-plugin, which this project does not provide yet. Install it (exact-action approval; it changes composer.json), then probe again.')
+    return done('install-plugin-first', 'standard', { constraint, commands: [
+      ['composer', 'require', 'magento/composer-root-update-plugin', '^2.0.3', '--no-update'],
+      ['composer', 'update', 'magento/composer-root-update-plugin', '--no-interaction']] })
+  }
+  reasons.push('The Composer update plugin cannot be used here, so the legacy path applies: it does not sync the root composer.json for you. Human-run, higher risk.')
+  return done('legacy-human', 'higher', { constraint, humanRun: true, commands: [
+    ['composer', 'require', `${pkg}:${pin}`, '--no-update'], preview, apply],
+    followUp: 'Sync the root composer.json with the project template for the target tag by hand (see the template-sync step).' })
+}
+
+// Classify the Docker flavour from one `docker ps` listing (name<TAB>image per line). Image names are
+// the primary evidence, because Warden-managed projects are recognisable by their `wardenenv/*` images
+// even when the project has no `.warden/warden-env.yml`. Prefixes are display metadata only.
+const GLOBAL_SERVICE = /(^|[-_/])(traefik|dnsmasq|mailhog|mailpit|phpmyadmin|portainer|tunnel)([-_:/]|$)/i
+const IMAGE_HOST_PREFIX = /^(?:docker\.io|ghcr\.io|index\.docker\.io)\//
+
+export function classifyDocker(listing, { wardenEnvFile = false, markshustCompose = false } = {}) {
+  const rows = String(listing || '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const [name, image = ''] = line.split('\t')
+    return { name, image: image.replace(IMAGE_HOST_PREFIX, '').toLowerCase() }
+  })
+  if (!rows.length) return { dockerType: 'unknown', evidence: ['no containers listed; empty Docker does not prove a plain host'], containers: [] }
+  const isPhp = (r) => /php-?fpm|(^|[-_])php([-_]|$)/.test(r.name) || /php-?fpm|\/php(:|$)/.test(r.image)
+  const projectRows = rows.filter((r) => !GLOBAL_SERVICE.test(r.name) && !GLOBAL_SERVICE.test(r.image))
+  const wardenImages = rows.filter((r) => r.image.startsWith('wardenenv/'))
+  const projectWarden = projectRows.filter((r) => r.image.startsWith('wardenenv/'))
+  const evidence = []
+  const out = (dockerType, extra = {}) => ({ dockerType, evidence, containers: projectRows.map((r) => r.name), ...extra })
+  if (projectWarden.some(isPhp) || (wardenEnvFile && projectRows.some(isPhp))) {
+    evidence.push(projectWarden.length ? `wardenenv/* images: ${projectWarden.map((r) => r.image).join(', ')}` : '.warden/warden-env.yml present')
+    return out('warden', { prefixHint: 'warden shell --', note: 'run from the project directory; Warden resolves the environment from the working directory' })
+  }
+  if (markshustCompose && projectRows.some(isPhp)) {
+    evidence.push('docker-compose.yml identifies markshust with a php-fpm container')
+    return out('markshust', { prefixHint: 'docker compose exec phpfpm' })
+  }
+  if (!projectRows.length) {
+    evidence.push(wardenImages.length ? 'only Warden global services (traefik, dnsmasq, ...) are running' : 'only shared services are running')
+    return out('unknown', { note: 'no project containers: start the project environment or confirm host execution with the human' })
+  }
+  evidence.push('project containers found, but no Warden or markshust signal')
+  return out('custom', { candidates: projectRows.filter(isPhp).map((r) => r.name), note: 'inspect the candidate containers (environment-detection Step 1a)' })
+}
+
+// Pre-execution gates in the order they must pass. Each is recorded in upgrade-state.md as a flat
+// key (~ | passed | blocked); the overall status is always derived here, never trusted from the file.
+export const GATES = [
+  { id: 'scope', key: 'gateScope', title: 'Scope and identity' },
+  { id: 'frontend', key: 'gateFrontend', title: 'Frontend type' },
+  { id: 'config-backup', key: 'gateConfigBackup', title: 'Gate 1: configuration/key backup' },
+  { id: 'db-media', key: 'gateDbMedia', title: 'Gate 2: database and media backup' },
+  { id: 'git', key: 'gateGit', title: 'Gate 3: git working tree' },
+  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' }
+]
+
+export function evaluateGates(stateText, { projectRoot = null } = {}) {
+  const gates = GATES.map((g) => {
+    const raw = stateField(stateText, g.key) ?? (g.legacyKey ? stateField(stateText, g.legacyKey) : null)
+    return { id: g.id, title: g.title, status: raw === 'passed' || raw === 'blocked' ? raw : 'open' }
+  })
+  // A later gate may not be recorded as passed while an earlier one has not passed.
+  const violations = []
+  let firstUnpassed = null
+  for (const g of gates) {
+    if (g.status !== 'passed') { firstUnpassed ??= g; continue }
+    if (firstUnpassed) violations.push(`${g.title} is recorded as passed while ${firstUnpassed.title} is ${firstUnpassed.status}`)
+  }
+  if (projectRoot) {
+    for (const e of validateState(stateText, projectRoot).errors) if (/ is passed but /.test(e)) violations.push(e)
+  }
+  const recorded = stateField(stateText, 'preExecutionGates')
+  const allPassed = gates.every((g) => g.status === 'passed')
+  if (recorded === 'passed' && !allPassed) violations.push('preExecutionGates is recorded as passed but not every gate passed')
+  const overall = violations.length || gates.some((g) => g.status === 'blocked') ? 'blocked'
+    : allPassed ? 'passed' : 'open'
+  return { overall, gates, violations }
+}
+
+// Backup references are labels for a human-held backup, never its contents. Reject anything inside this
+// repository (a path the agent could read or commit) and anything carrying credentials.
+const REF_SCHEME = /^(?:https?|s3|gs|az|sftp|ssh):\/\/[^\s]+$|^(?:vault|ticket|ref):[^\s]+$/i
+
+export function validateBackupRef(ref, projectRoot) {
+  const value = typeof ref === 'string' ? ref.trim() : ''
+  if (!value) return { valid: false, reason: 'no reference recorded' }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f]/.test(value)) return { valid: false, reason: 'the reference contains control characters' }
+  if (REF_SCHEME.test(value)) {
+    if (/\/\/[^/@\s]+:[^/@\s]*@/.test(value) || /[?&](?:token|key|secret|password|sig|signature)=/i.test(value)) {
+      return { valid: false, reason: 'the reference embeds credentials; record a plain location or a vault/ticket id instead' }
+    }
+    return { valid: true }
+  }
+  if (!isAbsolute(value)) {
+    return { valid: false, reason: 'use an absolute path outside this project, or a URI/vault/ticket reference: a relative or home path may point inside the repository' }
+  }
+  const root = resolve(projectRoot)
+  const rel = relative(root, resolve(value))
+  if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) {
+    return { valid: false, reason: 'the path is inside the project; keep backups outside the repository so they cannot be read, changed or committed by the workflow' }
+  }
+  return { valid: true }
+}
+
+const HOP_ENUMS = {
+  currentHopPhase: ['new', 'analysed', 'executing', 'complete'],
+  chunk1Status: ['not-started', 'in-progress', 'complete', 'failed-partial', 'no-change'],
+  platformUpgradeStatus: ['pending', 'in-progress', 'complete', 'failed'],
+  platformUpgradeMethod: ['require-commerce', 'install-plugin-first', 'legacy-human', 'intermediate-first'],
+  recoveryStatus: ['none', 'in-progress', 'failed', 'suspended-pending-rerun']
+}
+
+export function validateState(stateText, projectRoot) {
+  const errors = []
+  for (const key of ['preExecutionGates', ...GATES.map((g) => g.key)]) {
+    const v = stateField(stateText, key)
+    if (v !== null && !['passed', 'blocked'].includes(v)) errors.push(`${key}: "${v}" is not passed or blocked`)
+  }
+  for (const [key, allowed] of Object.entries(HOP_ENUMS)) {
+    const v = stateField(stateText, key)
+    if (v !== null && !allowed.includes(v)) errors.push(`${key}: "${v}" is not one of ${allowed.join(', ')}`)
+  }
+  const target = stateField(stateText, 'currentHopTarget')
+  if (target !== null && !COMMERCE_VERSION.test(target)) errors.push(`currentHopTarget: "${target}" is not a release version`)
+  const chunks = stateField(stateText, 'completedChunks')
+  if (chunks !== null && !/^[1-6](?:,[1-6])*$/.test(chunks)) errors.push('completedChunks: use comma-separated chunk numbers 1-6')
+  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef']) {
+    const v = stateField(stateText, key)
+    if (v === null || (key === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v))) continue
+    const r = validateBackupRef(v, projectRoot)
+    if (!r.valid) errors.push(`${key}: ${r.reason}`)
+  }
+  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'] }
+  for (const [gate, refs] of Object.entries(needs)) {
+    if (stateField(stateText, gate) !== 'passed') continue
+    for (const ref of refs) {
+      const v = stateField(stateText, ref)
+      const ok = v !== null && ((ref === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v)) || validateBackupRef(v, projectRoot).valid)
+      if (!ok) errors.push(`${gate} is passed but ${ref} is not a valid recorded reference`)
+    }
+  }
+  const log = /^## Mutation log\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(stateText || '')
+  for (const line of (log ? log[1] : '').split('\n')) {
+    if (!line.startsWith('|') || /^\|\s*(?:Time|-)/.test(line)) continue
+    const cells = line.split('|').slice(1, -1).map((c) => c.trim())
+    if (cells.length !== 3 || !/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?Z$/.test(cells[0]) || !/^[a-z0-9:_-]+$/.test(cells[1]) || !cells[2]) {
+      errors.push(`mutation log row is malformed: expected "| UTC time | event-token | reference |"`)
+      break
+    }
+  }
+  return { valid: errors.length === 0, errors }
+}
+
+// ---- Target recommendation (direct-path policy) ----
+// The agent supplies VERIFIED facts (published releases from the probe, the supported-services matrix and
+// documented path restrictions from official pages); this decides deterministically which version to
+// recommend. It fetches nothing, never selects a target for the user, and never pre-selects an option
+// that rests on unverified evidence. A smaller jump wins every tie.
+const SERVICE_COMPONENTS = ['php', 'composer', 'mariadb', 'mysql', 'opensearch', 'elasticsearch', 'rabbitmq', 'redis', 'valkey']
+const DOTTED = /^\d+(?:\.\d+){0,2}$/
+
+function cmpDotted(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1
+  return 0
+}
+// A release line is the base release (2.4.7 for 2.4.7, 2.4.7-p3 and 2.4.7-p4): -pN are patches on it.
+const line = (v) => v.replace(/-p\d+$/, '')
+
+
+// Per-constraint evidence for one release: satisfied | unmet | unverified
+function constraintState(matrix, c, version) {
+  if (c.component === 'other') return { c, state: 'unverified', why: `${text(c.description || 'other constraint')} cannot be checked automatically` }
+  if (c.component === 'security-patch') return { c, state: releaseCmp(version, c.minimum) >= 0 ? 'satisfied' : 'unmet' }
+  const have = matrix[version]?.services?.[c.component]
+  if (have === undefined) return { c, state: 'unverified', why: `no verified ${c.component} version for ${version}` }
+  return { c, state: cmpDotted(have, c.minimum) >= 0 ? 'satisfied' : 'unmet', have }
+}
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+// Weekdays after `from` up to and including `to` (UTC); negative when `to` is before `from`.
+function businessDaysBetween(from, to) {
+  const a = Date.parse(`${from}T00:00:00Z`), b = Date.parse(`${to}T00:00:00Z`)
+  const step = b >= a ? 1 : -1
+  let n = 0
+  for (let t = a + step * 864e5; step > 0 ? t <= b : t >= b; t += step * 864e5) {
+    const d = new Date(t).getUTCDay()
+    if (d !== 0 && d !== 6) n += step
+  }
+  return n
+}
+// Cloud Production and Pro Staging service changes go through a Support ticket and need this much notice.
+const CLOUD_SERVICE_LEAD_BUSINESS_DAYS = 2
+
+// The "Compliance rationale" report section: per constraint, the installed and resolved state plus deadline
+// warnings. Facts only; it recommends nothing and never changes the option list.
+function complianceReport(facts, out) {
+  const { installed, matrix = {}, constraints, today = null, cloud = false } = facts
+  for (const c of constraints) {
+    if (c.deadline === undefined) continue
+    if (!DAY.test(c.deadline) || Number.isNaN(Date.parse(`${c.deadline}T00:00:00Z`))) throw new Error(`facts: constraint ${c.component} deadline must be YYYY-MM-DD`)
+  }
+  if (constraints.some((c) => c.deadline !== undefined) && !(DAY.test(today || '') && !Number.isNaN(Date.parse(`${today}T00:00:00Z`)))) {
+    throw new Error('facts: today (YYYY-MM-DD) is required when a constraint has a deadline')
+  }
+  const resolved = out.options.find((o) => o.recommended)?.version ?? null
+  const warnings = []
+  const rows = constraints.map((c) => {
+    const row = { component: c.component, minimum: c.minimum ?? null, source: c.source ? text(c.source) : null, deadline: c.deadline ?? null,
+      installedState: constraintState(matrix, c, installed).state, resolvedVersion: resolved,
+      resolvedState: resolved ? constraintState(matrix, c, resolved).state : null }
+    if (c.deadline !== undefined) {
+      const days = businessDaysBetween(today, c.deadline)
+      row.businessDaysLeft = days
+      if (row.installedState === 'satisfied') return row
+      if (c.deadline < today) warnings.push(`${c.component}: the ${c.deadline} deadline has passed (overdue)`)
+      else if (cloud && SERVICE_COMPONENTS.includes(c.component) && days < CLOUD_SERVICE_LEAD_BUSINESS_DAYS) {
+        warnings.push(`${c.component}: ${days} business day(s) to ${c.deadline}; a Cloud Production service change needs at least ${CLOUD_SERVICE_LEAD_BUSINESS_DAYS} business days' notice and validation in Staging first`)
+      }
+      if (out.status !== 'services-only' && out.options.length && SERVICE_COMPONENTS.includes(c.component) && row.installedState === 'unmet') {
+        warnings.push(`${c.component}: meeting the ${c.deadline} deadline may need a services-only change on the installed release before the Commerce upgrade; confirm with the release matrix`)
+      }
+    }
+    return row
+  })
+  return { rows, warnings }
+}
+
+export function recommendTarget(facts) {
+  const out = recommendCore(facts)
+  if (facts.constraints?.length) out.compliance = complianceReport(facts, out)
+  return out
+}
+
+function recommendCore(facts) {
+  const need = (cond, msg) => { if (!cond) throw new Error(`facts: ${msg}`) }
+  need(facts && typeof facts === 'object', 'must be an object')
+  const { installed, requested = null, published, matrix = {}, constraints = [], blockers = [], edition = 'enterprise' } = facts
+  need(RELEASE.test(installed || ''), 'installed must be a release version')
+  need(requested === null || RELEASE.test(requested), 'requested must be a release version')
+  need(Array.isArray(published) && published.every((v) => RELEASE.test(v)), 'published must be a list of release versions')
+  for (const [version, entry] of Object.entries(matrix)) {
+    need(RELEASE.test(version), `matrix key ${version} is not a release version`)
+    for (const [component, value] of Object.entries(entry?.services || {})) {
+      need(SERVICE_COMPONENTS.includes(component) && DOTTED.test(String(value)), `matrix ${version}.${component} is invalid`)
+    }
+  }
+  for (const c of constraints) {
+    need(c && (SERVICE_COMPONENTS.includes(c.component) || c.component === 'security-patch' || c.component === 'other'), 'unknown constraint component')
+    need(c.component === 'other' || (c.component === 'security-patch' ? RELEASE.test(c.minimum || '') : DOTTED.test(String(c.minimum))), `constraint ${c.component} needs a valid minimum`)
+  }
+  for (const b of blockers) need(b && typeof b.reason === 'string' && b.reason && typeof b.source === 'string' && b.source && (b.fromBefore || b.toAfter), 'a path restriction needs a reason, a source and a boundary')
+
+  const sorted = [...new Set(published)].sort(releaseCmp)
+  const candidates = sorted.filter((v) => releaseCmp(v, installed) > 0)
+  const blocking = (target) => blockers.find((b) => (!b.fromBefore || releaseCmp(installed, b.fromBefore) < 0) && (!b.toAfter || releaseCmp(target, b.toAfter) > 0))
+  const supported = (v) => matrix[v]?.supported !== false
+  const svc = (v, c) => matrix[v]?.services?.[c]
+
+  // Per-constraint evidence for one release: satisfied | unmet | unverified
+  const checkConstraints = (version) => constraints.map((c) => constraintState(matrix, c, version))
+  const states = (version) => {
+    const r = checkConstraints(version)
+    return { all: r, satisfied: r.every((x) => x.state === 'satisfied'), unmet: r.some((x) => x.state === 'unmet'), unverified: r.filter((x) => x.state === 'unverified').map((x) => x.why) }
+  }
+  const prerequisites = (version) => {
+    const out = []
+    for (const c of SERVICE_COMPONENTS) {
+      const from = svc(installed, c), to = svc(version, c)
+      if (from !== undefined && to !== undefined && cmpDotted(from, to) !== 0) out.push(`${c}: ${from} to ${to}`)
+    }
+    return out
+  }
+  const unverifiedFor = (version) => {
+    const out = [...states(version).unverified]
+    if (!matrix[version]) out.push(`no supported-services data for ${version}`)
+    return out
+  }
+  const option = (kind, version, reasons, extra = {}) => ({ kind, version, reasons, prerequisites: prerequisites(version),
+    unverified: unverifiedFor(version), source: matrix[version]?.source ?? null, recommended: false, ...extra })
+
+  const out = { installed, requested, options: [], services_only: null, notes: [], status: 'ok' }
+  if (!candidates.length && !requested) { out.status = 'no-candidate'; out.notes.push('no published release is newer than the installed version'); return out }
+
+  // Requested target: validate first; it is respected unless unpublished or blocked.
+  if (requested) {
+    if (releaseCmp(requested, installed) <= 0) { out.status = 'invalid-target'; out.notes.push('the target must be newer than the installed version'); return out }
+    const exact = sorted.includes(requested)
+    let target = requested
+    if (!exact) {
+      const next = candidates.find((v) => releaseCmp(v, requested) >= 0) ?? [...candidates].reverse().find((v) => releaseCmp(v, requested) < 0)
+      out.notes.push(`${requested} is not a published release`)
+      if (!next) { out.status = 'no-candidate'; return out }
+      out.options.push(option('nearest-published', next, [`${requested} is not published; ${next} is the nearest published release`]))
+      target = next
+    }
+    const block = blocking(target)
+    if (block) {
+      const reachable = candidates.filter((v) => (!block.toAfter || releaseCmp(v, block.toAfter) <= 0) && supported(v))
+      const byLine = []
+      for (const v of [...reachable].reverse()) if (!byLine.some((x) => line(x) === line(v))) byLine.push(v)
+      out.status = 'direct-blocked'
+      out.blocker = { reason: block.reason, source: block.source, target }
+      out.options = byLine.slice(0, 3).map((v, i) => option(i === 0 ? 'intermediate' : 'alternative', v,
+        i === 0 ? [`highest supported release reachable directly from ${installed} (${block.reason})`] : ['alternative stopping point']))
+      const first = out.options.find((o) => o.unverified.length === 0)
+      if (first) first.recommended = true
+      else if (out.options.length) out.notes.push('no intermediate has verified supporting evidence, so none is pre-selected')
+      if (!out.options.length) out.status = 'no-candidate'
+      return out
+    }
+    if (exact) out.options.push(option('requested', requested, ['the version you asked for; no documented restriction blocks a direct upgrade']))
+    const only = out.options[out.options.length - 1]
+    if (only && only.unverified.length === 0) only.recommended = true
+    return out
+  }
+
+  // No target given: build up to three comparable options.
+  const latest = candidates[candidates.length - 1]
+  const patchOnLine = [...candidates].reverse().find((v) => line(v) === line(installed))
+  const compliant = constraints.length ? candidates.find((v) => states(v).satisfied && supported(v) && !blocking(v)) : null
+  const installedStates = constraints.length ? states(installed) : null
+
+  if (constraints.length && installedStates.satisfied && matrix[installed]) {
+    out.services_only = { reason: 'the installed release already supports versions that satisfy every constraint', source: matrix[installed].source ?? null }
+    out.status = 'services-only'
+    out.notes.push('only a services upgrade is needed; no Commerce upgrade')
+    return out
+  }
+  if (compliant) out.options.push(option('nearest-compliant', compliant, [`lowest published release whose verified services satisfy every constraint`]))
+  else if (constraints.length) out.notes.push('no published release satisfies every verified constraint')
+  const lowestSupported = !supported(installed) && matrix[installed] ? candidates.find((v) => supported(v) && !blocking(v)) : null
+  if (lowestSupported) out.options.push(option('lowest-supported', lowestSupported, ['the installed release is out of support; this is the smallest jump to a supported release']))
+  if (patchOnLine && !out.options.some((o) => o.version === patchOnLine)) out.options.push(option('latest-patch-on-line', patchOnLine, ['newest patch on your current minor line: no framework or runtime floor change expected']))
+  if (!out.options.some((o) => o.version === latest)) out.options.push(option('latest-stable', latest, ['newest published release']))
+  out.options.splice(3)
+
+  // Ordered rule for the one recommended option; unverified options are never pre-selected.
+  const eligible = (o) => o.unverified.length === 0 && supported(o.version)
+  const pick = (kind) => out.options.find((o) => o.kind === kind && eligible(o))
+  let chosen = null
+  if (constraints.length) chosen = pick('nearest-compliant')
+  else if (lowestSupported) chosen = pick('lowest-supported')
+  else if (patchOnLine) chosen = pick('latest-patch-on-line')
+  if (!chosen && !constraints.length) {
+    const lat = pick('latest-stable')
+    const pat = pick('latest-patch-on-line')
+    chosen = lat && pat && lat.prerequisites.length > pat.prerequisites.length ? pat : (lat ?? pat)
+  }
+  if (chosen) {
+    chosen.recommended = true
+    if (constraints.length && !chosen.reasons.includes('smaller jump')) chosen.reasons.push('smaller jump wins')
+  } else out.notes.push('no option is fully verified, so none is pre-selected; gather the missing evidence first')
+  if (!chosen) out.status = 'needs-evidence'
+  return out
+}
+
+// ---- Upgrade task list derived from the assessment (Plan phase) ----
+// Deterministic: the same assessment always yields the same ordered tasks with the same ids. Tasks come
+// only from assessment rows and gaps, carry the assessment's own complexity, and never hold effort or
+// duration figures. Third-party, patch and service tasks are human-run or decisions in this release;
+// only platform and custom-code tasks are proposed by the agent, each behind its approval gates.
+export const TASK_TYPES = ['service', 'core', 'composer', 'third-party', 'patch', 'custom-code', 'decommission', 'checklist', 'decision']
+export const TASK_ACTORS = ['agent-proposed', 'human-run', 'decision']
+export const TASK_STATUSES = ['pending', 'in-progress', 'done', 'blocked', 'skipped']
+export const TASK_GATES = ['backup', 'service-health-evidence', 'exact-action-approval', 'exact-diff-approval',
+  'security-review', 'security-gate', 'dirty-baseline']
+const TASK_STAGE = { gap: 0, service: 1, core: 2, composer: 3, 'third-party': 4, patch: 5, 'custom-code': 6, decommission: 6, checklist: 7 }
+
+const slug = (v) => String(v).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'item'
+const text = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+
+export function planTasks(assessment, { fingerprint = null } = {}) {
+  const errors = validate(assessment)
+  if (errors.length) throw new Error('assessment is not valid: ' + errors[0])
+  const sections = assessment.sections
+  const rows = (name) => (Array.isArray(sections[name]?.rows) ? sections[name].rows : [])
+  const tasks = []
+  const used = new Set()
+  const level = (row) => (LEVELS.includes(row?.complexity) ? row.complexity : null)
+  const add = (type, key, task) => {
+    let id = `${type === 'decision' ? 'gap' : type}:${slug(key)}`
+    for (let n = 2; used.has(id); n++) id = `${type === 'decision' ? 'gap' : type}:${slug(key)}-${n}`
+    used.add(id)
+    tasks.push({ id, type, workstream: type, status: 'pending', complexity: null, dependsOn: [], gates: [], ...task,
+      source: { section: task.source.section, key: text(task.source.key) } })
+    return id
+  }
+  const gaps = (Array.isArray(assessment.gaps) ? assessment.gaps : []).map((gap, i) => {
+    const label = typeof gap === 'string' ? gap : text(gap?.item ?? gap?.title ?? gap?.reason ?? JSON.stringify(gap))
+    const blocking = /\bBLOCKED\b/i.test(typeof gap === 'string' ? gap : JSON.stringify(gap))
+    return add('decision', `${i + 1}`, { title: `Resolve open item: ${text(label, 160)}`, actor: 'decision', blocking,
+      source: { section: 'gaps', key: String(i + 1) } })
+  })
+  const blockingGaps = tasks.filter((t) => t.blocking).map((t) => t.id)
+
+  const services = rows('services').filter((r) => String(r.changeType ?? r.change ?? r.type ?? '').toLowerCase() !== 'none')
+    .map((r, i) => add('service', r.service ?? `service-${i + 1}`, {
+      title: `Service ${text(r.service ?? 'service')}: ${text(r.current ?? r.currentVersion ?? '?')} to ${text(r.target ?? r.targetVersion ?? '?')}`,
+      actor: 'human-run', complexity: level(r), gates: ['backup', 'service-health-evidence'],
+      source: { section: 'services', key: r.service ?? `service-${i + 1}` } }))
+  const core = add('core', 'platform', { title: `Upgrade the Commerce platform to ${text(assessment.versions?.to ?? 'the target')}`,
+    actor: 'agent-proposed', gates: ['backup', 'exact-action-approval', 'dirty-baseline'], dependsOn: [...services, ...blockingGaps],
+    source: { section: 'core', key: 'platform' } })
+  const composer = Array.isArray(sections.composer?.changes) && sections.composer.changes.length
+    ? add('composer', 'changes', { title: 'Apply the proposed composer.json and dev-dependency changes', actor: 'agent-proposed',
+      gates: ['exact-diff-approval'], dependsOn: [core], source: { section: 'composer', key: 'changes' } }) : null
+  const afterCore = [core, ...(composer ? [composer] : [])]
+
+  const thirdParty = rows('thirdParty').filter((r) => r.decision !== 'KEEP').map((r) => {
+    const name = r.package ?? r.name ?? 'package'
+    const open = ['REVIEW', 'BLOCKED'].includes(r.decision)
+    return add('third-party', name, { title: `${open ? 'Decide on' : 'Apply'} ${r.decision} for ${text(name)}`,
+      actor: open ? 'decision' : 'human-run', complexity: level(r), dependsOn: afterCore,
+      gates: SENSITIVE_PATH.test(name) ? ['security-review'] : [], source: { section: 'thirdParty', key: name } })
+  })
+  rows('patches').filter((r) => r.action !== 'KEEP').map((r) => add('patch', r.patch ?? 'patch', {
+    title: `Patch ${text(r.patch ?? 'patch')}: ${text(r.action)}`, actor: r.action === 'REVIEW' ? 'decision' : 'human-run',
+    complexity: level(r), dependsOn: afterCore, source: { section: 'patches', key: r.patch ?? 'patch' } }))
+
+  const custom = rows('customModules').map((r) => {
+    const name = r.module ?? r.name ?? 'module'
+    const sensitive = SENSITIVE_PATH.test(`${name} ${r.path ?? ''}`)
+    return add('custom-code', name, { title: `Make custom module ${text(name)} compatible`, actor: 'agent-proposed', complexity: level(r),
+      expandsInAnalyze: true, dependsOn: [...afterCore, ...thirdParty],
+      gates: ['exact-diff-approval', 'security-gate', ...(sensitive ? ['security-review'] : [])], source: { section: 'customModules', key: name } })
+  })
+  const removal = (Array.isArray(sections.customModules?.removalCandidates) ? sections.customModules.removalCandidates : []).map((r, i) => {
+    const name = typeof r === 'string' ? r : (r.module ?? r.name ?? `candidate-${i + 1}`)
+    return add('decommission', name, { title: `Decide whether to remove ${text(name)}`, actor: 'decision', dependsOn: afterCore,
+      source: { section: 'customModules', key: `removal:${name}` } })
+  })
+  const frontend = add('checklist', 'frontend', { title: 'Review theme and frontend overrides (frontend-upgrade-analysis checklist)',
+    actor: 'human-run', dependsOn: [...custom, ...removal, ...(custom.length || removal.length ? [] : afterCore)], source: { section: 'delivery', key: 'frontend' } })
+  const testing = add('checklist', 'testing', { title: 'Run functional, integration, performance and regression testing',
+    actor: 'human-run', dependsOn: [frontend], source: { section: 'delivery', key: 'testing' } })
+  add('checklist', 'go-live', { title: 'Prepare go-live and post-go-live monitoring', actor: 'human-run', dependsOn: [testing],
+    source: { section: 'delivery', key: 'go-live' } })
+
+  const stage = (t) => TASK_STAGE[t.id.startsWith('gap:') ? 'gap' : t.type]
+  tasks.forEach((t, i) => { t.order = i })
+  tasks.sort((a, b) => stage(a) - stage(b) || a.order - b.order)
+  tasks.forEach((t, i) => { t.order = i + 1; if (!t.blocking) delete t.blocking })
+  return { schemaVersion: 1, fromVersion: assessment.versions?.from ?? null, toVersion: assessment.versions?.to ?? null,
+    hop: 1, assessmentFingerprint: fingerprint, tasks }
+}
+
+export function validateTasks(doc, assessment = null) {
+  const errors = []
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return ['root must be an object']
+  if (doc.schemaVersion !== 1) errors.push('schemaVersion must be 1')
+  if (!Array.isArray(doc.tasks) || !doc.tasks.length) return [...errors, 'tasks must be a non-empty array']
+  const walk = (node, path) => {
+    if (Array.isArray(node)) node.forEach((item, i) => walk(item, `${path}[${i}]`))
+    else if (node && typeof node === 'object') {
+      for (const [key, value] of Object.entries(node)) {
+        if (FORBIDDEN_KEYS.test(key)) errors.push(`${path}.${key}: effort/duration figures are not allowed`)
+        walk(value, `${path}.${key}`)
+      }
+    }
+  }
+  walk(doc, 'tasks')
+  const ids = new Set()
+  doc.tasks.forEach((t, i) => {
+    const at = `tasks[${i}]`
+    if (!t || typeof t !== 'object') { errors.push(`${at} must be an object`); return }
+    if (typeof t.id !== 'string' || !/^[a-z-]+:[a-z0-9-]+$/.test(t.id)) errors.push(`${at}.id must look like type:name`)
+    else if (ids.has(t.id)) errors.push(`${at}.id ${t.id} is duplicated`)
+    else ids.add(t.id)
+    if (!TASK_TYPES.includes(t.type)) errors.push(`${at}.type must be one of ${TASK_TYPES.join('/')}`)
+    if (!TASK_ACTORS.includes(t.actor)) errors.push(`${at}.actor must be one of ${TASK_ACTORS.join('/')}`)
+    if (!TASK_STATUSES.includes(t.status)) errors.push(`${at}.status must be one of ${TASK_STATUSES.join('/')}`)
+    if (t.complexity !== null && t.complexity !== undefined && !LEVELS.includes(t.complexity)) errors.push(`${at}.complexity must be ${LEVELS.join('/')} or null`)
+    if (typeof t.title !== 'string' || !t.title.trim()) errors.push(`${at}.title is required`)
+    if (!t.source || typeof t.source.section !== 'string' || typeof t.source.key !== 'string' || !t.source.key) errors.push(`${at}.source must name the assessment section and key`)
+    if (!Array.isArray(t.dependsOn)) errors.push(`${at}.dependsOn must be an array`)
+    if (!Array.isArray(t.gates) || t.gates.some((g) => !TASK_GATES.includes(g))) errors.push(`${at}.gates must only contain ${TASK_GATES.join('/')}`)
+    if (t.actor === 'agent-proposed' && t.type === 'custom-code' && !(t.gates || []).includes('exact-diff-approval')) errors.push(`${at}: agent-proposed code changes need the exact-diff-approval gate`)
+  })
+  const byId = new Map(doc.tasks.filter((t) => t && typeof t.id === 'string').map((t) => [t.id, t]))
+  for (const t of byId.values()) {
+    for (const d of Array.isArray(t.dependsOn) ? t.dependsOn : []) {
+      if (d === t.id) errors.push(`${t.id} depends on itself`)
+      else if (!byId.has(d)) errors.push(`${t.id} depends on missing task ${d}`)
+    }
+  }
+  const state = new Map()
+  const visit = (id, trail) => {
+    if (state.get(id) === 2) return
+    if (state.get(id) === 1) { errors.push(`dependency cycle: ${[...trail, id].join(' -> ')}`); return }
+    state.set(id, 1)
+    for (const d of byId.get(id)?.dependsOn || []) if (byId.has(d) && d !== id) visit(d, [...trail, id])
+    state.set(id, 2)
+  }
+  for (const id of byId.keys()) visit(id, [])
+  if (assessment) {
+    const keys = new Set(doc.tasks.map((t) => `${t.source?.section}\u0000${t.source?.key}`))
+    const has = (section, key) => keys.has(`${section}\u0000${key}`)
+    ;(Array.isArray(assessment.gaps) ? assessment.gaps : []).forEach((_, i) => { if (!has('gaps', String(i + 1))) errors.push(`assessment gap ${i + 1} has no task`) })
+    for (const [section, field] of [['thirdParty', 'decision'], ['patches', 'action']]) {
+      for (const r of assessment.sections?.[section]?.rows || []) {
+        if (r[field] === 'KEEP') continue
+        const key = section === 'patches' ? (r.patch ?? 'patch') : (r.package ?? r.name ?? 'package')
+        if (!has(section, key)) errors.push(`${section} row ${text(key)} (${r[field]}) has no task`)
+      }
+    }
+    for (const r of assessment.sections?.customModules?.rows || []) {
+      if (!has('customModules', r.module ?? r.name ?? 'module')) errors.push(`custom module ${text(r.module ?? r.name)} has no task`)
+    }
+  }
+  return errors
+}
+
+// Which task should run next? Reads the task list only. A task is runnable when it is pending or in-progress and
+// every dependency is done or skipped. In-progress tasks come first so interrupted work resumes before new work
+// starts. Nothing here changes a status: the workflow records progress, under its metadata scope, after the
+// task's own gates have passed.
+const TASK_CHUNK = { service: 1, core: 1, composer: 1, 'third-party': 6, patch: 6, 'custom-code': '2-5', decommission: 6, checklist: null, decision: null }
+
+export function nextTask(doc, { only = null } = {}) {
+  const errors = validateTasks(doc)
+  if (errors.length) throw new Error('task list is not valid: ' + errors[0])
+  const byId = new Map(doc.tasks.map((t) => [t.id, t]))
+  const finished = (t) => t.status === 'done' || t.status === 'skipped'
+  const counts = Object.fromEntries(TASK_STATUSES.map((st) => [st, doc.tasks.filter((t) => t.status === st).length]))
+  const waitingOn = (t) => t.dependsOn.filter((d) => !finished(byId.get(d)))
+  const view = (t) => ({ id: t.id, type: t.type, title: t.title, actor: t.actor, status: t.status, complexity: t.complexity ?? null,
+    gates: t.gates, source: t.source, workstream: t.type, chunk: TASK_CHUNK[t.type] ?? null, expandsInAnalyze: t.expandsInAnalyze === true })
+  const base = { total: doc.tasks.length, counts, blocked: [] }
+  if (only !== null) {
+    const t = byId.get(only)
+    if (!t) throw new Error(`no such task: ${only}`)
+    if (finished(t)) return { ...base, status: 'already-done', task: view(t) }
+    const waiting = waitingOn(t)
+    if (waiting.length) return { ...base, status: 'blocked', task: view(t), waitingOn: waiting, reason: 'earlier tasks must finish first; a requested task never skips its dependencies' }
+    return { ...base, status: 'ready', task: view(t) }
+  }
+  const open = doc.tasks.filter((t) => !finished(t))
+  if (!open.length) return { ...base, status: 'all-done', task: null }
+  const runnable = open.filter((t) => t.status !== 'blocked' && waitingOn(t).length === 0)
+  const ordered = [...runnable.filter((t) => t.status === 'in-progress'), ...runnable.filter((t) => t.status !== 'in-progress')]
+  base.blocked = open.filter((t) => t.status === 'blocked' || waitingOn(t).length).map((t) => ({
+    id: t.id, reason: t.status === 'blocked' ? 'marked blocked' : `waiting on ${waitingOn(t).join(', ')}` }))
+  if (!ordered.length) return { ...base, status: 'stuck', task: null }
+  return { ...base, status: 'ready', task: view(ordered[0]) }
+}
+
+// Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
+// reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
+// Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
+const FP_SCHEMA = 1
+const sha256 = (data) => createHash('sha256').update(data).digest('hex')
+const UCT_VERSION = /^\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.]+)?$/
+const PHP_TOKEN = /^\d{1,2}\.\d{1,2}(?:\.\d{1,2})?$/
+const UCT_FLAG = /^--?[a-z][a-z0-9-]*(?:=[A-Za-z0-9._:-]+)?$/
+
+function plainFileSha(path) {
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || st.isSymbolicLink() || st.size > MAX_BYTES) return null
+    return sha256(readFileSync(path))
+  } catch { return null }
+}
+
+function gitFacts(root) {
+  const run = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 15000,
+    stdio: ['ignore', 'pipe', 'ignore'], env: { PATH: process.env.PATH || '/usr/bin:/bin', LC_ALL: 'C',
+      GIT_OPTIONAL_LOCKS: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } })
+  try {
+    const head = run(['rev-parse', 'HEAD']).trim()
+    if (!/^[0-9a-f]{40,64}$/.test(head)) return { head: null, dirty: null }
+    return { head, dirty: run(['status', '--porcelain', '--untracked-files=no']).trim().length > 0 }
+  } catch { return { head: null, dirty: null } }
+}
+
+export function normalizeUctFlags(flags) {
+  const tokens = String(flags || '').split(/\s+/).filter(Boolean)
+  for (const t of tokens) if (!UCT_FLAG.test(t)) throw new Error(`bad UCT flag: ${t}`)
+  return [...new Set(tokens)].sort().join(' ')
+}
+
+export function evidenceFingerprint(projectDir, { target, uctVersion, uctFlags = '', targetPhp, git = gitFacts } = {}) {
+  if (!COMMERCE_VERSION.test(target || '')) throw new Error('bad target version')
+  if (!UCT_VERSION.test(uctVersion || '')) throw new Error('bad UCT version')
+  if (!PHP_TOKEN.test(targetPhp || '')) throw new Error('bad target PHP version')
+  const root = resolve(projectDir)
+  const installed = installedCommerceVersion(root)
+  const g = git(root)
+  const inputs = { schema: FP_SCHEMA, fromVersion: installed.version, edition: installed.edition, targetVersion: target,
+    composerLockSha256: plainFileSha(join(root, 'composer.lock')), composerJsonSha256: plainFileSha(join(root, 'composer.json')),
+    gitHead: g.head, uctVersion, uctFlags: normalizeUctFlags(uctFlags), targetPhp }
+  const blockers = []
+  if (installed.status !== 'resolved') blockers.push(`installed version is ${installed.status}`)
+  if (!inputs.composerLockSha256) blockers.push('composer.lock is missing or unreadable')
+  if (!g.head) blockers.push('git HEAD is unknown')
+  if (g.dirty) blockers.push('tracked files have uncommitted changes, so this state cannot be identified by HEAD')
+  const canonical = JSON.stringify(Object.fromEntries(Object.entries(inputs).sort(([a], [b]) => (a < b ? -1 : 1))))
+  return { fingerprint: sha256(canonical), inputs, reusable: blockers.length === 0, blockers }
+}
+
+// Compare the current fingerprint with the one recorded in upgrade-state.md (assessmentFingerprint plus
+// its inputs on one line as JSON). Anything but an exact, reusable match means the evidence must be re-run.
+export function checkFingerprint(stateText, current) {
+  const stored = stateField(stateText, 'assessmentFingerprint')
+  if (!stored) return { status: 'none', changed: [], reason: 'no fingerprint is recorded; run the scan' }
+  if (!current.reusable) return { status: 'not-reusable', changed: [], reason: current.blockers.join('; ') }
+  if (stored === current.fingerprint) return { status: 'match', changed: [], reason: 'nothing the evidence depends on has changed' }
+  let before = null
+  try { before = JSON.parse(stateField(stateText, 'assessmentInputs') || 'null') } catch { /* fall through */ }
+  const changed = before && typeof before === 'object'
+    ? Object.keys(current.inputs).filter((k) => JSON.stringify(before[k]) !== JSON.stringify(current.inputs[k]))
+    : []
+  return { status: 'changed', changed, reason: changed.length ? `changed: ${changed.join(', ')}` : 'the recorded inputs are unavailable, so the change cannot be itemised' }
+}
+
+// Which recorded evidence inputs differ from the project now? Files only, no commands (the full check, which
+// includes git, is `fingerprint --check`). Empty when nothing was recorded or nothing differs.
+export function recordedInputsDrift(stateText, projectRoot) {
+  const recorded = stateField(stateText, 'assessmentInputs')
+  if (!projectRoot || !recorded) return []
+  let before = null
+  try { before = JSON.parse(recorded) } catch { return [] }
+  if (!before || typeof before !== 'object') return []
+  const now = { composerLockSha256: plainFileSha(join(projectRoot, 'composer.lock')),
+    composerJsonSha256: plainFileSha(join(projectRoot, 'composer.json')),
+    fromVersion: installedCommerceVersion(projectRoot).version }
+  return Object.keys(now).filter((k) => k in before && before[k] !== now[k])
+}
+
+// Is context/upgrade-assessment.json present, valid, for the current target and unchanged project files?
+// status: none | invalid | stale | current
+export function assessmentStatus(contextDir, stateText, projectRoot = null) {
+  const text = safeFile(join(contextDir, 'upgrade-assessment.json'), MAX_BYTES)
+  if (text === null) return { status: 'none', reasons: [] }
+  let data
+  try { data = JSON.parse(text) } catch { return { status: 'invalid', reasons: ['the assessment file is not valid JSON'] } }
+  const errors = validate(data)
+  if (errors.length) return { status: 'invalid', reasons: [errors[0]] }
+  const target = stateField(stateText, 'resolvedTarget') ?? stateField(stateText, 'toVersion')
+  if (target && data.versions?.to && data.versions.to !== target) {
+    return { status: 'stale', reasons: [`the assessment is for ${data.versions.to}, but the target is ${target}`] }
+  }
+  const drift = recordedInputsDrift(stateText, projectRoot)
+  if (drift.length) return { status: 'stale', reasons: [`the project changed since the assessment (${drift.join(', ')})`] }
+  return { status: 'current', reasons: [] }
+}
+
+// The one place that decides which workflow phase runs next. assess/plan/analyze belong to /upgrade-hop and
+// execute/deploy to /upgrade-hop-execute. A finished hop toward an intermediate version starts a new round.
+export function workflowPhase({ assessment, hasTasks, hopPhase, finalTarget, resolvedTarget }) {
+  const moreWork = finalTarget && finalTarget !== resolvedTarget
+  let phase
+  if (hopPhase === 'complete') phase = moreWork ? 'assess' : 'deploy'
+  else if (assessment !== 'current') phase = 'assess'
+  else if (!hasTasks) phase = 'plan'
+  else if (hopPhase === 'analysed' || hopPhase === 'executing') phase = 'execute'
+  else phase = 'analyze'
+  return { phase, command: ['execute', 'deploy'].includes(phase) ? '/upgrade-hop-execute' : '/upgrade-hop' }
+}
+
 /**
  * Read-only guided status: inspects fixed, non-secret project paths and returns ordered next
  * actions. It never runs commands, probes containers or reads credentials; "todo" items are
@@ -1037,21 +1836,34 @@ export function nextSteps(projectDir, { agent } = {}) {
       { mode: 'human', invoke: 'show-cleanup-commands', label: 'Show me the cleanup commands (I run them)', humanCommands: commands })
   } else add('cleanup', 'done', 'No stale state or unfinished captures found', null)
 
-  const planned = stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new'
+  const hasTasks = safeFile(join(contextDir, 'upgrade-tasks.json')) !== null
+  const planned = (stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new') || hasTasks
+  const assessed = assessmentStatus(contextDir, stateText, root)
+  const assessTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion') || '')
+    ? (stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion')) : null
   if (!stateText) add('state', 'blocked', 'Project state file is missing',
     `Run the update command so ${base}/context/upgrade-state.md is created from the template.`,
     { mode: 'human', invoke: 'show-update-command', label: 'Show me how to restore the state file' })
-  else if (!planned) add('plan', 'todo', 'Plan the upgrade path',
-    'Run /upgrade-hop with no argument. Answer the two questions (edition, target version); the rest is detected or defaulted.',
-    { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
-  else add('plan', 'done', 'Upgrade path planned', null)
+  else {
+    if (assessed.status === 'current') add('assess', 'done', 'Assessment is current', null)
+    else add('assess', 'todo', assessed.status === 'none' ? 'Assess the upgrade' : `The assessment cannot be used (${assessed.status})`,
+      assessed.status === 'none'
+        ? 'Run /upgrade-hop. It asks for the edition and the target (or recommends one), then assesses compatibility, services, third-party modules and patches. Read-only.'
+        : assessed.reasons.join('; ') + '. Run /upgrade-hop to assess again; the old assessment is not evidence.',
+      { mode: 'agent', invoke: 'assessment-phase', label: 'Assess the upgrade now', target: assessTarget })
+    if (planned) add('plan', 'done', 'Upgrade path planned', null)
+    else add('plan', assessed.status === 'current' ? 'todo' : 'info', 'Plan the upgrade path and its tasks',
+      'Run /upgrade-hop. It derives the ordered task list from the assessment; no new research.',
+      { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
+  }
 
   const prereq = safeFile(join(root, '.commerce-upgrade', 'review', 'uct-prerequisite.json'), 4096)
   let uct = null
   try { uct = prereq ? uctPrerequisite(JSON.parse(prereq)) : null } catch { /* invalid record */ }
   let hostUct = false
   try { hostUct = lstatSync(join(root, 'var', 'commerce-upgrade', 'uct-standalone', 'bin', 'uct')).isFile() } catch { /* not installed */ }
-  const normalized = safeFile(join(contextDir, 'upgrade-findings.normalized.json'), 64 * 1024 * 1024) !== null
+  const evidence = scanEvidence(contextDir, stateText, { projectRoot: root })
+  const normalized = evidence.status === 'valid' || evidence.status === 'quarantined'
   if (uct?.scanAllowed) add('uct', 'done', `UCT verified (${uct.mode})`, null)
   // A normalized report can only exist if UCT ran and its output was captured, which is stronger
   // evidence than a recorded probe; it must not be followed by a stale "verify the runner" suggestion.
@@ -1063,11 +1875,51 @@ export function nextSteps(projectDir, { agent } = {}) {
     'If the project container runs PHP below 8.4, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Probe for UCT now (in-container, then external runner)' })
 
-  if (normalized) add('scan', 'done', 'A normalized UCT report exists', 'Confirm it is for the current version pair; the workflow rechecks this before use.')
-  else add('scan', planned ? 'todo' : 'info', 'Run the UCT scan',
-    'Run /upgrade-hop with a target version, for example /upgrade-hop 2.4.9. One scan per hop; a single-hop plan needs one. It can take 15+ minutes on a large project.',
-    { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)',
-      target: /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null })
+  const scanTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null
+  if (normalized) add('scan', 'done', `A normalized UCT report exists for ${evidence.status === 'quarantined' ? 'the target, with quarantined records' : 'the target'}`, null)
+  else if (evidence.status === 'invalid' || evidence.status === 'stale') add('scan', 'todo', `The UCT report cannot be used (${evidence.status})`,
+    evidence.reasons.join('; ') + '. Re-run the scan with /upgrade-hop <version> --rescan; the old report is not evidence.',
+    { mode: 'agent', invoke: 'analysis-mode', label: 'Re-run the UCT scan now (can take 15+ minutes)', target: scanTarget })
+  else add('scan', planned && assessed.status === 'current' ? 'todo' : 'info', 'Analyze the hop (UCT findings)',
+    'Run /upgrade-hop. A scan from the assessment is reused when the evidence fingerprint matches; otherwise one scan runs (it can take 15+ minutes on a large project).',
+    { mode: 'agent', invoke: 'analysis-mode', label: 'Run the UCT scan now (can take 15+ minutes)', target: scanTarget })
+
+  // Open review items the helper can verify from fixed, non-secret files. A scan that finished
+  // is not a clean result while quarantined records or an unapproved/blocked gate remain.
+  const quarantined = normalized ? evidence.quarantined : 0
+  if (quarantined) add('quarantine', 'blocked', `${quarantined} quarantined UCT record(s) need human review`,
+    'Each is a counted blocker, not a pass. Review them with the quarantine reasons, then re-scan or record the human decision; never delete the capture.',
+    { mode: 'human' })
+
+  const latestByFinding = new Map()
+  for (const entry of listDir(join(root, '.commerce-upgrade', 'review'))) {
+    if (!entry.isFile() || !/^security-gate-hop\d+-chunk\d+-[0-9a-f]{12}\.json$/.test(entry.name)) continue
+    try {
+      const record = JSON.parse(safeFile(join(root, '.commerce-upgrade', 'review', entry.name), 4 * 1024 * 1024))
+      const key = typeof record.finding === 'string' ? record.finding : entry.name
+      const seen = latestByFinding.get(key)
+      if (!seen || String(record.recordedAt) > String(seen.recordedAt)) latestByFinding.set(key, record)
+    } catch { /* ignore unreadable record */ }
+  }
+  const gateOpen = [...latestByFinding.values()].filter((r) => r.status === 'blocked' || r.status === 'pending-approval')
+  const pendingApproval = gateOpen.filter((r) => r.status === 'pending-approval').length
+  const blockedGate = gateOpen.length - pendingApproval
+  if (pendingApproval) add('approvals', 'todo', `${pendingApproval} change plan(s) wait for your typed approval`,
+    'Run security_gate.py approve in your own terminal for each plan and type the exact phrase it prints (APPROVE <12 hex>). An agent cannot do this for you.',
+    { mode: 'human' })
+  if (blockedGate) add('security-gate', 'blocked', `${blockedGate} change plan(s) blocked by the security gate`,
+    'Read the blockers in the gate record, correct the plan, review it again and re-run the gate.', { mode: 'human' })
+  // Gates matter once a scan exists or execution has started; before that they are not yet due.
+  const executionStarted = evidence.status !== 'none' || ['install-ready', 'fixing', 'validated', 'regression'].includes(stateField(stateText, 'phase'))
+  if (executionStarted) {
+    const g = evaluateGates(stateText, { projectRoot: root })
+    const open = g.gates.filter((x) => x.status !== 'passed').map((x) => `${x.title} (${x.status})`)
+    if (g.violations.length) add('pre-execution-gates', 'blocked', 'Pre-execution gate record is inconsistent',
+      g.violations.join('; ') + '. Re-run the gates in order with the human; a later gate cannot pass first.', { mode: 'human' })
+    else if (g.overall === 'blocked') add('pre-execution-gates', 'blocked', 'A pre-execution gate is blocked', open.join('; '), { mode: 'human' })
+    else if (g.overall === 'open') add('pre-execution-gates', 'todo', 'Pre-execution gates are not all confirmed', open.join('; '), { mode: 'human' })
+    else add('pre-execution-gates', 'done', 'All pre-execution gates passed', null)
+  }
 
   const first = steps.find((s) => s.status === 'todo' || s.status === 'blocked') || null
   // Ready-made choices for the structured "what next" question, in dependency order. Choosing
@@ -1076,7 +1928,10 @@ export function nextSteps(projectDir, { agent } = {}) {
     .map((s) => ({ id: s.id, label: s.label, mode: s.mode, invoke: s.invoke,
       ...(s.target !== undefined ? { target: s.target } : {}),
       ...(s.humanCommands ? { humanCommands: s.humanCommands } : {}) }))
-  return { agent: detected, next: first ? { id: first.id, title: first.title, action: first.action } : null, options, steps }
+  const routed = stateText ? workflowPhase({ assessment: assessed.status, hasTasks, hopPhase: stateField(stateText, 'currentHopPhase'),
+    finalTarget: stateField(stateText, 'finalTarget'), resolvedTarget: stateField(stateText, 'resolvedTarget') }) : { phase: null, command: null }
+  return { agent: detected, phase: routed.phase, command: routed.command,
+    next: first ? { id: first.id, title: first.title, action: first.action } : null, options, steps }
 }
 
 function renderSteps(result) {
@@ -1085,7 +1940,9 @@ function renderSteps(result) {
   const modes = { agent: 'I do it', decision: 'you decide', human: 'you run it' }
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
-    result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding.',
+    ...(result.phase ? [`\nPhase: ${result.phase} -> ${result.command}`] : []),
+    result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding among the items this helper checks.',
+    '\nNot checked here: service versions. Pre-execution gates are tracked once a scan exists.',
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')
 }
 
@@ -1110,7 +1967,7 @@ export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
   }
 }
 
-// Non-executing plan for the PHPStan baseline method (see /upgrade-assessment 3.1). Returns the exact
+// Non-executing plan for the PHPStan baseline method (see the upgrade-assessment skill, 3.1). Returns the exact
 // config files and commands for the current-PHP baseline and the target-PHP run; never runs anything.
 // Everything lives under var/commerce-upgrade/tools/phpstan, the one directory every Docker setup
 // shares between host and container, so the files written from the host are visible to the runner.
@@ -1233,6 +2090,84 @@ function main(argv) {
       const result = nextSteps(args[0], { agent })
       // Text mode prints only fixed strings and regex-validated names (no free text from files).
       console.log(args.includes('--text') ? renderSteps(result) : escaped(result))
+    } else if (cmd === 'installed-version' && args.length >= 1) {
+      const i = args.indexOf('--cli')
+      const cli = i > 0 ? args[i + 1] : null
+      if (cli !== null && !COMMERCE_VERSION.test(cli || '')) throw new Error('bad --cli version')
+      const result = installedCommerceVersion(args[0], { cliVersion: cli })
+      console.log(escaped(result))
+      return result.status === 'resolved' ? 0 : 2
+    } else if (cmd === 'upgrade-method') {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const rc = opt('--require-commerce')
+      if (!['yes', 'no'].includes(rc)) throw new Error('--require-commerce yes|no required')
+      const result = upgradeMethod({ from: opt('--from'), target: opt('--target'), edition: opt('--edition'), composer: opt('--composer'),
+        requireCommerce: rc === 'yes', pluginUnavailable: args.includes('--plugin-unavailable'),
+        metapackageCurrent: opt('--metapackage-current') || null, metapackageUpper: opt('--metapackage-upper') || null })
+      console.log(escaped(result))
+      return ['blocked', 'intermediate-first'].includes(result.method) ? 2 : 0
+    } else if (cmd === 'docker-flavor' && args.length >= 1) {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
+        wardenEnvFile: opt('--warden-env-file') === 'yes', markshustCompose: opt('--markshust-compose') === 'yes' })
+      console.log(escaped(result))
+    } else if (cmd === 'recommend-target' && args.length === 1) {
+      const result = recommendTarget(readJson(args[0]))
+      console.log(escaped(result))
+      return result.options.some((o) => o.recommended) || result.status === 'services-only' ? 0 : 2
+    } else if (cmd === 'plan-tasks' && args.length >= 1) {
+      const i = args.indexOf('--fingerprint')
+      const fp = i > 0 ? args[i + 1] : null
+      if (fp !== null && !/^[0-9a-f]{64}$/.test(fp || '')) throw new Error('bad --fingerprint')
+      console.log(escaped(planTasks(readJson(args[0]), { fingerprint: fp })))
+    } else if (cmd === 'next-task' && args.length >= 1) {
+      const i = args.indexOf('--task')
+      const only = i > 0 ? args[i + 1] : null
+      if (only !== null && !/^[a-z-]+:[a-z0-9-]+$/.test(only || '')) throw new Error('bad --task id')
+      const result = nextTask(readJson(args[0]), { only })
+      console.log(escaped(result))
+      return result.status === 'ready' || result.status === 'already-done' ? 0 : result.status === 'all-done' ? 3 : 2
+    } else if (cmd === 'validate-tasks' && args.length >= 1) {
+      const i = args.indexOf('--assessment')
+      const errors = validateTasks(readJson(args[0]), i > 0 ? readJson(args[i + 1]) : null)
+      console.log(escaped({ valid: errors.length === 0, errors }))
+      return errors.length ? 2 : 0
+    } else if (cmd === 'fingerprint' && args.length >= 1) {
+      const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
+      const result = evidenceFingerprint(args[0], { target: opt('--target'), uctVersion: opt('--uct-version'),
+        uctFlags: opt('--uct-flags') || '', targetPhp: opt('--target-php') })
+      if (args.includes('--check')) {
+        const agent = opt('--agent')
+        if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+        const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+          safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+        if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+        const check = checkFingerprint(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), result)
+        console.log(escaped({ ...result, check }))
+        return check.status === 'match' ? 0 : 2
+      }
+      console.log(escaped(result))
+      return result.reusable ? 0 : 2
+    } else if (cmd === 'state-validate' && args.length >= 1) {
+      const i = args.indexOf('--agent')
+      const agent = i > 0 ? args[i + 1] : undefined
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+        safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+      if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+      const result = validateState(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), resolve(args[0]))
+      console.log(escaped(result))
+      return result.valid ? 0 : 2
+    } else if (cmd === 'gates' && args.length >= 1) {
+      const i = args.indexOf('--agent')
+      const agent = i > 0 ? args[i + 1] : undefined
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const base = FLAVOURS[agent || Object.keys(FLAVOURS).find((n) =>
+        safeFile(join(resolve(args[0]), FLAVOURS[n], 'context', '.commerce-upgrade-version')) !== null)]
+      if (!base) throw new Error('no installed toolkit flavour; pass --agent')
+      const result = evaluateGates(safeFile(join(resolve(args[0]), base, 'context', 'upgrade-state.md')), { projectRoot: resolve(args[0]) })
+      console.log(escaped(result))
+      return result.overall === 'passed' ? 0 : 2
     } else if (cmd === 'patches' && args.length >= 1) {
       const i = args.indexOf('--target')
       const target = i > 0 ? args[i + 1] : undefined
@@ -1261,7 +2196,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

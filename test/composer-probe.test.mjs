@@ -101,6 +101,12 @@ test('composer probe rejects credential-bearing prefixes and unvalidated tokens 
     assert.equal(seen, null);
     assert.match(result.stderr, /rejected/);
   }
+  for (const prefix of [['docker', 'exec', '--user', 'root', 'php'], ['docker', 'exec', '-u', '0', 'php'],
+    ['docker', 'exec', '-u', 'www-data:root', 'php'], ['docker', 'exec', '-u'], ['docker', 'exec', '--user', 'a;b', 'php']]) {
+    const { result, seen } = run('ok', ['--op', 'outdated'], { prefix });
+    assert.equal(result.status, 1, prefix.join(' '));
+    assert.equal(seen, null);
+  }
   for (const args of [['--op', 'versions'], ['--op', 'versions', '--package', 'Vendor/Ext'],
     ['--op', 'versions', '--package', '../x/y'], ['--op', 'release', '--package', 'vendor/ext'],
     ['--op', 'release', '--package', 'vendor/ext', '--version', '2.0; rm'], ['--op', 'outdated', '--package', 'vendor/ext']]) {
@@ -373,4 +379,18 @@ test('fetch archives one package and extracts plain files into the scratch sourc
     assert.equal(evil.status, 1);
     assert.equal(JSON.parse(evil.stdout).kind, 'unsafe-archive');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('composer probe accepts a plain non-root user for the container prefix', () => {
+  const check = (prefix) => spawnSync('python3', ['-B', '-c', `
+import sys, json
+sys.path.insert(0, ${JSON.stringify(join(root, '.claude/scripts'))})
+import composer_probe as m
+try: print(json.dumps(m.prefix_argv(json.loads(sys.argv[1]))))
+except ValueError: print("rejected")
+`, JSON.stringify(prefix)], { encoding: 'utf8' }).stdout.trim();
+  assert.equal(check(['docker', 'exec', '-u', 'www-data', 'php']), '["docker", "exec", "-u", "www-data", "php"]');
+  assert.equal(check(['docker', 'exec', '--user', 'app', 'php']), '["docker", "exec", "--user", "app", "php"]');
+  for (const bad of [['docker', 'exec', '-u', 'root', 'php'], ['docker', 'exec', '-u', '0', 'php'],
+    ['docker', 'exec', '--user', 'www-data:root', 'php'], ['docker', 'exec', '-u']]) assert.equal(check(bad), 'rejected', bad.join(' '));
 });

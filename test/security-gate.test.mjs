@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync, realpathSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,16 @@ function fixture(run) {
 }
 
 // changes: [{ path, after (string|null), before (string|null), sensitive? }]
-function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue }) {
+const writePolicySha = sha(readFileSync(join(root, '.claude/scripts/write-policy.json')));
+
+// Mirrors the receipt review_change_plan.py writes after a completed review of this exact plan.
+function writeReceipt(dir, planSha, overrides = {}) {
+  put(dir, `.commerce-upgrade/review/review-receipt-${planSha.slice(0, 12)}.json`, JSON.stringify({
+    schemaVersion: 1, event: 'reviewed', planSha256: planSha, reviewPolicySha256: writePolicySha,
+    blockers: [], ...overrides }));
+}
+
+function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue, reviewed = true }) {
   const entries = changes.map((c, i) => {
     const entry = { path: c.path, before: null, after: null, beforeSha256: null, afterSha256: null,
       diffSha256: sha(`diff-${c.path}`), sensitive: Boolean(c.sensitive), ...(issue ? { issue } : {}) };
@@ -89,6 +98,7 @@ function makePlan(dir, { hop = 1, chunk = 3, name, changes, issue }) {
   const rel = `.commerce-upgrade/review/${name ?? `plan-h${hop}c${chunk}`}.json`;
   const text = JSON.stringify(plan);
   put(dir, rel, text);
+  if (reviewed) writeReceipt(dir, sha(text));
   return { rel, sha: sha(text) };
 }
 
@@ -476,7 +486,7 @@ test('editing the rule pack invalidates an accepted gate record', () => fixture(
   const copy = join(dir, 'gate-copy');
   mkdirSync(copy);
   for (const file of ['security_gate.py', 'normalize_uct.py', 'security-gate-policy.json',
-    'semgrep-magento-security.yml']) {
+    'semgrep-magento-security.yml', 'write-policy.json']) {
     writeFileSync(join(copy, file), readFileSync(join(root, '.claude/scripts', file)));
   }
   const run = (action, rel) => spawnSync('python3', ['-B', join(copy, 'security_gate.py'), action, rel,
@@ -558,4 +568,120 @@ test('a rule-targeted PHP file missing from the scanned inventory still fails cl
   const result = gate(dir, 'gate', [plan.rel], 'emptyscan');
   assert.equal(result.status, BLOCKED);
   assert.match(result.stdout, /scanner-coverage-empty/);
+}));
+
+test('the gate never accepts a plan whose review did not complete', () => fixture((dir) => {
+  const none = makePlan(dir, { name: 'a', changes: [{ path: PLAIN, after: php }], reviewed: false });
+  const missing = gate(dir, 'gate', [none.rel]);
+  assert.equal(missing.status, BLOCKED, missing.stdout);
+  assert.match(missing.stdout, /BLOCKER: review-missing/);
+  assert.doesNotMatch(missing.stdout, /ACCEPTED/i);
+
+  const other = makePlan(dir, { name: 'b', chunk: 2, changes: [{ path: PLAIN, after: php }], reviewed: false });
+  writeReceipt(dir, none.sha);
+  writeFileSync(join(dir, `.commerce-upgrade/review/review-receipt-${other.sha.slice(0, 12)}.json`),
+    readFileSync(join(dir, `.commerce-upgrade/review/review-receipt-${none.sha.slice(0, 12)}.json`)));
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'receipt for another plan');
+
+  writeReceipt(dir, other.sha, { reviewPolicySha256: sha('older policy') });
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'stale write policy');
+
+  writeReceipt(dir, other.sha, { event: 'rejected' });
+  assert.match(gate(dir, 'gate', [other.rel]).stdout, /BLOCKER: review-missing/, 'failed review');
+
+  writeReceipt(dir, other.sha);
+  assert.equal(gate(dir, 'gate', [other.rel]).status, OK);
+}));
+
+test('a missing scanner explains the searched PATH and reports an install found elsewhere', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: PLAIN, before: null, after: php }] });
+  const home = join(dir, 'home');
+  put(home, '.local/bin/ghost-semgrep', '#!/bin/sh\n');
+  chmodSync(join(home, '.local/bin/ghost-semgrep'), 0o755);
+  const run = (command, env) => spawnSync('python3', ['-B', gateScript, 'gate', plan.rel, '--project-root', dir,
+    '--scanner-cmd', JSON.stringify(command)], { encoding: 'utf8', env: { ...process.env, ...env } });
+
+  const found = run(['ghost-semgrep'], { HOME: home, PATH: '/usr/bin:/bin' });
+  assert.equal(found.status, BLOCKED);
+  assert.match(found.stdout, /BLOCKER: scanner-unavailable/);
+  assert.match(found.stdout, /HINT: ghost-semgrep not found on PATH \(searched: \/usr\/bin:\/bin\)/);
+  assert.match(found.stdout, new RegExp(`HINT: found ${join(home, '.local/bin/ghost-semgrep')}, but .* is not on PATH`));
+
+  const absent = run(['ghost-semgrep'], { HOME: join(dir, 'empty-home'), PATH: '/usr/bin:/bin' });
+  assert.match(absent.stdout, /HINT: ghost-semgrep not found on PATH/);
+  assert.doesNotMatch(absent.stdout, /HINT: found/);
+
+  const onPath = run(['ghost-semgrep'], { HOME: home, PATH: `${join(home, '.local/bin')}:/usr/bin` });
+  assert.doesNotMatch(onPath.stdout, /HINT: found/, 'an install already on PATH is not reported as elsewhere');
+}));
+
+// Content-sensitive stand-in: flags every line containing DANGEROUS (HIGH) or VERYBAD (CRITICAL).
+const LINE_SCANNER = `
+import json, os, sys
+seen = sorted(os.path.relpath(os.path.join(d, f), ".") for d, _, fs in os.walk(".") for f in fs if f != ".semgrepignore")
+results = []
+for name in seen:
+    for number, line in enumerate(open(name, encoding="utf-8").read().splitlines(), 1):
+        for word, sev in (("DANGEROUS", "HIGH"), ("VERYBAD", "CRITICAL")):
+            if word in line:
+                results.append({"check_id": "x.commerce-upgrade.sim-" + word.lower(), "path": name,
+                                "start": {"line": number}, "end": {"line": number},
+                                "extra": {"severity": "ERROR", "message": "simulated",
+                                          "metadata": {"commerce_upgrade_severity": sev, "remediation": "fix it"}}})
+print(json.dumps({"results": results, "errors": [], "paths": {"scanned": seen, "skipped": []}}))
+`;
+
+function lineScanner(dir) {
+  const script = join(dir, 'line_scanner.py');
+  writeFileSync(script, LINE_SCANNER);
+  return JSON.stringify(['python3', script]);
+}
+
+test('findings that already existed unchanged in the before-state do not block an unrelated edit', () => fixture((dir) => {
+  const before = '<?php\n$a = DANGEROUS(1);\n$b = 1;\n$c = DANGEROUS(2);\n';
+  const run = (changes, action = 'gate', extra = {}) => {
+    const plan = makePlan(dir, { chunk: 3, ...extra, changes });
+    return { plan, result: spawnSync('python3', ['-B', gateScript, action, plan.rel, '--project-root', dir,
+      '--scanner-cmd', lineScanner(dir)], { encoding: 'utf8' }) };
+  };
+
+  const unrelated = run([{ path: PLAIN, before, after: before.replace('$b = 1;', '$b = 2;') }], 'gate', { name: 'u', hop: 2 });
+  assert.equal(unrelated.result.status, OK, unrelated.result.stdout);
+  assert.match(unrelated.result.stdout, /\[baseline: pre-existing, not blocking\]/);
+  const record = JSON.parse(readFileSync(join(dir, `.commerce-upgrade/review/security-gate-hop2-chunk3-${unrelated.plan.sha.slice(0, 12)}.json`), 'utf8'));
+  assert.equal(record.baselined, 2);
+  assert.equal(record.counts.HIGH, 2, 'baseline findings stay visible in the counts');
+
+  const added = run([{ path: PLAIN, before, after: before + '$d = DANGEROUS(3);\n' }], 'gate', { name: 'n', hop: 3 });
+  assert.equal(added.result.status, BLOCKED, 'a new finding blocks');
+  assert.match(added.result.stdout, /BLOCKER: blocking-findings/);
+
+  const edited = run([{ path: PLAIN, before, after: before.replace('DANGEROUS(1)', 'DANGEROUS(1, 9)') }], 'gate', { name: 'e', hop: 4 });
+  assert.equal(edited.result.status, BLOCKED, 'an edited vulnerable line is new code');
+
+  const moved = run([{ path: PLAIN, before, after: '<?php\n$x = 0;\n' + before.slice(6) }], 'gate', { name: 'm', hop: 5 });
+  assert.equal(moved.result.status, OK, 'unchanged lines that only moved are still pre-existing');
+
+  const duplicated = run([{ path: PLAIN, before: '<?php\n$a = DANGEROUS(1);\n', after: '<?php\n$a = DANGEROUS(1);\n$a = DANGEROUS(1);\n' }], 'gate', { name: 'd', hop: 6 });
+  assert.equal(duplicated.result.status, BLOCKED, 'each old finding excuses only one current finding');
+
+  const created = run([{ path: PLAIN, before: null, after: before }], 'gate', { name: 'c', hop: 7 });
+  assert.equal(created.result.status, BLOCKED, 'a new file has no baseline');
+
+  const critical = '<?php\n$a = VERYBAD(1);\n$b = 1;\n';
+  const crit = run([{ path: PLAIN, before: critical, after: critical.replace('$b = 1;', '$b = 2;') }], 'gate', { name: 'k', hop: 8 });
+  assert.equal(crit.result.status, BLOCKED, 'CRITICAL findings are never baselined');
+}));
+
+test('the post-upgrade scan honours the original before-state across chunks', () => fixture((dir) => {
+  const original = '<?php\n$a = DANGEROUS(1);\n$b = 1;\n';
+  const next = original.replace('$b = 1;', '$b = 2;');
+  const plan = makePlan(dir, { chunk: 3, changes: [{ path: PLAIN, before: original, after: next }] });
+  const scan = lineScanner(dir);
+  const accepted = spawnSync('python3', ['-B', gateScript, 'gate', plan.rel, '--project-root', dir, '--scanner-cmd', scan], { encoding: 'utf8' });
+  assert.equal(accepted.status, OK, accepted.stdout);
+  put(dir, PLAIN, next);
+  const final = spawnSync('python3', ['-B', gateScript, 'final', '--plans', plan.rel, '--project-root', dir, '--scanner-cmd', scan], { encoding: 'utf8' });
+  assert.equal(final.status, OK, final.stdout);
+  assert.match(final.stdout, /baseline/);
 }));

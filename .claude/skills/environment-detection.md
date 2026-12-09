@@ -24,6 +24,12 @@ Approved single listing; distinguish failure from empty:
 docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null
 ```
 Reuse captured output for all classification/services; no second `docker ps`/`warden env ps`.
+Save the listing to a scratch file and classify it deterministically (image names are the primary
+evidence, so Warden is recognised from `wardenenv/*` images even without `.warden/warden-env.yml`):
+```bash
+node .claude/scripts/assess_tools.mjs docker-flavor <listing-file> [--warden-env-file yes|no] [--markshust-compose yes|no]
+```
+Use its `dockerType`, `containerPrefix` hint and `candidates`; `custom` still goes to Step 1a.
 Empty Docker does not prove plain; host/root must be confirmed. Failure/unknown stays incomplete.
 
 Global-only traefik/dnsmasq/mailhog/phpmyadmin/portainer without project .env/warden config
@@ -59,6 +65,19 @@ Locate DB/search/broker in captured list; approved actual versions, not image ta
 Verify DB server separately from client; search/broker through confirmed service queries.
 Plain uses approved host checks, not another Docker listing. Unverified/unreachable = unknown.
 
+### Step 2b — Is `var/` shared with the host?
+
+Check once and record `varSharedWithHost` in state. Write a marker under the project's `var/` from the
+host, then look for it in the container (`{containerPrefix} ls var/<marker>`), and remove it afterwards.
+Not visible means `false` (typical for Warden volume-mounted projects): then UCT capture, PHPStan and
+Composer resolve cannot rely on files written on the host. Use `composer_probe.py --on-host`, the isolated
+UCT runner (`uct-install` Step 3b) or an explicit copy-in/copy-out step; do not hand-create directories in
+the container or retry the same file-mode capture.
+
+**Composer prefix and users.** `composer_probe.py` accepts a plain non-root account in the prefix
+(`-u www-data`, `--user app`) but rejects root, numeric ids and `user:group`. Build prefixes with a named
+non-root user, never `-u root` or `-u 0`.
+
 ## Step 3 — Magento version and edition
 
 Verify root: Warden/markshust /app or /var/www/html are hints, plain is confirmed checkout.
@@ -87,10 +106,12 @@ Live versions override tags/path guesses; preserve discrepancies, no silent merg
 
 **A Cloud metapackage pin that differs from the installed product is not an environment
 mismatch.** The `composer.lock` metapackage version and the installed product/CLI version can
-legitimately differ (for example 2.4.8-p2 vs 2.4.8-p5). Record it as
-`versionDivergence: metapackage {X} vs installed {Y}` (informational), take the installed version
-from the live `bin/magento --version`, and list reconciling the pin as a follow-up for the
-human. It never goes in `envMismatches` and never makes `status` incomplete or blocks planning.
+legitimately differ (for example metapackage 2.4.7 vs product 2.4.7-p3). Record it as
+`versionDivergence: metapackage {X} vs installed {Y}` (informational). The installed version is the
+locked `magento/product-enterprise-edition` (or `product-community-edition`) version, never the
+metapackage: run `node .claude/scripts/assess_tools.mjs installed-version . --cli <bin/magento --version>`.
+Exit 0 is `resolved`; `review` (lock and live CLI differ, or both products locked) goes to the human and
+neither value is silently chosen. List reconciling the pin as a follow-up for the human. It never goes in `envMismatches` and never makes `status` incomplete or blocks planning.
 
 ## Step 4 — Cloud runtime and template (live, not just composer.json)
 

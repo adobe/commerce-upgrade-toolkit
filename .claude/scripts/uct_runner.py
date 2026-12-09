@@ -163,8 +163,14 @@ def main():
         print("UCT runner rejected: " + str(error), file=sys.stderr)
         return 1
     try:
-        return subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, timeout=timeout,
+        code = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, timeout=timeout,
                               check=False).returncode
+        if code != 0 and args.from_container:
+            print("UCT runner hint: an application container's image often starts through an entrypoint "
+                  "that uses sudo, which this runner's no-new-privileges setting blocks. If the failure "
+                  "mentions sudo or the entrypoint, use a dedicated image with PHP 8.4+ and Node "
+                  "(--image, uct-install Step 3b) instead of --from-container.", file=sys.stderr)
+        return code
     except subprocess.TimeoutExpired:
         print("UCT runner timed out", file=sys.stderr)
         return 124

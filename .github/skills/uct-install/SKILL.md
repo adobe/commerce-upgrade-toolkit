@@ -1,12 +1,12 @@
 ---
 name: uct-install
-description: "Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assessment` or `/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT."
+description: "Verify installed Upgrade Compatibility Tool (UCT) before the Assess and Analyze phases of `/upgrade-hop` scan. The Plan phase does not require UCT."
 ---
 
 # Skill: uct-install
 
-Verify installed Upgrade Compatibility Tool (UCT) before `/upgrade-assessment` or
-`/upgrade-hop <version>` scans. No-argument roadmap planning does not require UCT.
+Verify installed Upgrade Compatibility Tool (UCT) before the Assess and Analyze phases of
+`/upgrade-hop` scan. The Plan phase does not require UCT.
 
 Read @.github/instructions/write-scope.instructions.md
 Read @.github/instructions/untrusted-data.instructions.md
@@ -126,6 +126,11 @@ a container-run file capture cannot reach the host: the capture file is empty on
 the container wrote it, because the project directory in the container is a Docker volume that only
 shares `var/` with the host. The runner mounts the host project read-only at its own host path, so
 it needs the project source on the host and UCT under `var/commerce-upgrade/uct-standalone`.
+
+Application-container images (for example Warden's) often start through an entrypoint that uses
+`sudo`, which the runner's `no-new-privileges` setting blocks, so `--from-container` can fail for that reason
+alone. Prefer a dedicated image with PHP 8.4+ and Node when one exists locally (check `docker images` for
+one, for example a local `*-uct-runner:php8.4`), and fall back to the existing image otherwise.
 
 Prefer an image that already exists: `--from-container <php container>` runs UCT in that container's
 own image (read-only `docker inspect`; the image must provide PHP 8.4+ and Node, which UCT's

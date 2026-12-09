@@ -8,10 +8,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -241,14 +242,14 @@ test('both agent flavors gate scan reports without adding UCT to roadmap plannin
       ? `${prefix}/commands/${name}.md` : `${prefix}/skills/${name}/SKILL.md`
     const skill = prefix === '.claude' ? '.claude/skills/uct-install.md'
       : '.github/skills/uct-install/SKILL.md'
-    const assess = read(command('upgrade-assessment'))
-    assert.ok(assess.indexOf('### Step 0a: UCT prerequisite') < assess.indexOf('## Step 2: Collect evidence'))
-    assert.match(assess, /Never install dependencies in this command except/)
-    assert.match(assess, /quarantineCount: null/)
     const hop = read(command('upgrade-hop'))
-    const analysis = hop.split('## ANALYSIS MODE')[1]
+    const assess = hop.split('## PHASE 1: ASSESS')[1].split('## PHASE 2: PLAN')[0]
+    assert.ok(assess.indexOf('**UCT prerequisite.**') < assess.indexOf('Write `context/upgrade-assessment.json`'))
+    assert.match(assess, /Never install dependencies except/)
+    assert.match(assess, /quarantineCount: null/)
+    const analysis = hop.split('## PHASE 3: ANALYZE')[1]
     assert.ok(analysis.indexOf('**UCT prerequisite') < analysis.indexOf('Apply the `upgrade-uca-scan`'))
-    assert.doesNotMatch(hop.split('## ANALYSIS MODE')[0], /Assessment prerequisite|uctPrerequisite/)
+    assert.doesNotMatch(hop.split('## PHASE 2: PLAN')[1].split('## PHASE 3: ANALYZE')[0], /Assessment prerequisite|uctPrerequisite/)
     assert.match(analysis, /Leave the hop unanalysed/)
     assert.match(analysis, /Do not mark an incomplete hop analysed/)
     assert.doesNotMatch(analysis, /skill to install and run the scan|falls back automatically to a\nstandalone install/)
@@ -329,14 +330,15 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     mkdirSync(join(project, 'context'), { recursive: true })
     mkdirSync(join(project, '.commerce-upgrade/review'), { recursive: true })
     writeFileSync(join(project, '.github/context/.commerce-upgrade-version'), '1.0.10')
-    writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: ~\nphase: new\nhopStrategy: ~\n')
+    writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: ~\nphase: new\n')
     writeFileSync(join(project, 'context/upgrade-state.md'), 'fromVersion: 2.4.4\n')
     mkdirSync(join(project, '.github/context/.uct-capture-' + 'a'.repeat(32)))
     const first = nextSteps(project)
     assert.equal(first.agent, 'github-copilot')
     assert.equal(first.next.id, 'cleanup')
     const status = Object.fromEntries(first.steps.map((s) => [s.id, s.status]))
-    assert.equal(status.plan, 'todo')
+    assert.equal(status.assess, 'todo')
+    assert.equal(status.plan, 'info', 'planning waits for the assessment')
     assert.equal(status['hop-strategy'], undefined)
     assert.equal(status.uct, 'todo')
     assert.match(first.steps.find((s) => s.id === 'uct').action, /Step 3b/)
@@ -344,8 +346,9 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     assert.equal(byId.cleanup.mode, 'human')
     assert.ok(byId.cleanup.humanCommands.some((c) => c === 'mv context/upgrade-state.md /tmp/commerce-upgrade-old-upgrade-state.md'))
     assert.ok(byId.cleanup.humanCommands.some((c) => /^rm -rf \.github\/context\/\.uct-capture-a{32}$/.test(c)))
-    assert.equal(byId.plan.mode, 'agent')
-    assert.equal(byId.plan.invoke, 'planning-mode')
+    assert.equal(byId.assess.mode, 'agent')
+    assert.equal(byId.assess.invoke, 'assessment-phase')
+    assert.equal(byId.plan, undefined, 'only the next phase is offered')
     assert.equal(byId['hop-strategy'], undefined)
     assert.equal(byId.uct.invoke, 'uct-prerequisite-probe')
     assert.ok(!first.options.some((o) => o.mode === 'agent' && o.id === 'cleanup'), 'cleanup is never agent-run')
@@ -358,13 +361,14 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
     rmSync(join(project, 'context'), { recursive: true })
     rmSync(join(project, '.github/context/.uct-capture-' + 'a'.repeat(32)), { recursive: true })
     writeFileSync(join(project, '.github/context/upgrade-state.md'),
-      'fromVersion: 2.4.4-p9\ntoVersion: 2.4.9\nimplementationType: luma\nphase: planned\nhopStrategy: single-hop\n')
+      'fromVersion: 2.4.4-p9\ntoVersion: 2.4.9\nimplementationType: luma\nphase: planned\n')
     const clean = nextSteps(project)
     assert.equal(clean.steps.find((s) => s.id === 'cleanup').status, 'done')
     assert.equal(clean.steps.find((s) => s.id === 'uct').title, 'UCT verified (external-runner)')
-    assert.equal(clean.next.id, 'scan')
-    assert.deepEqual(clean.options.map((o) => o.id), ['scan'])
+    assert.equal(clean.next.id, 'assess', 'the assessment is the first step')
+    assert.deepEqual(clean.options.map((o) => o.id), ['assess'])
     assert.equal(clean.options[0].target, '2.4.9')
+    assert.deepEqual([clean.phase, clean.command], ['assess', '/upgrade-hop'])
     writeFileSync(join(project, '.github/context/upgrade-findings.json'), '{"issues":[{"fileName": "/app/app/code/A/B.php"}]}')
     const stale = nextSteps(project)
     assert.equal(stale.next.id, 'cleanup')
@@ -388,11 +392,805 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
     assert.equal(before.status, 'todo')
     assert.match(before.title, /external PHP 8.4 runner/, 'without any scan evidence the runner check is still offered')
 
-    writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), '{"accepted":[],"quarantine":[]}')
+    writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), validNormalized('2.4.9', 0))
     const after = nextSteps(project)
     const uct = after.steps.find((s) => s.id === 'uct')
     assert.deepEqual([uct.status, uct.title], ['done', 'UCT verified (a scan has produced a normalized report)'])
     assert.ok(!after.options.some((o) => o.id === 'uct'), 'no stale uct-prerequisite-probe option remains')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+const validAssessment = (to, from = '2.4.7') => JSON.stringify({ ...doc(), complexity: { small: 0, medium: 0, high: 0, unknown: 0 },
+  versions: { from, to, hops: [] } })
+
+const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.stringify({
+  normalizerVersion: 1, targetVersion: target, accepted: [],
+  quarantine: Array.from({ length: quarantined }, (_, i) => ({ id: i + 1 })),
+  counts: { accepted: 0, quarantined, total: quarantined }, blocked: quarantined > 0, rawSha256: raw })
+
+const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
+  .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
+  + 'configKeyRef: vault:backups/config-2026\ndbBackupRef: s3://backups/db-2026.sql.gz\nmediaBackupRef: n/a\n'
+
+test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
+  try {
+    const project = join(root, 'shop')
+    const ctx = join(project, '.github/context')
+    const review = join(project, '.commerce-upgrade/review')
+    mkdirSync(ctx, { recursive: true })
+    mkdirSync(review, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n' + ALL_PASSED)
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), validAssessment('2.4.9', '2.4.8'))
+    writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
+    const normalized = (q) => validNormalized('2.4.9', q)
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
+    const render = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)), 'next-steps', project, '--agent', 'github-copilot', '--text'], { encoding: 'utf8' }).stdout
+    const clean = nextSteps(project)
+    assert.equal(clean.next, null)
+    assert.match(render(), /Nothing outstanding among the items this helper checks/)
+    assert.match(render(), /Not checked here: service versions/)
+
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(13))
+    const quarantined = nextSteps(project)
+    assert.equal(quarantined.next.id, 'quarantine')
+    assert.equal(quarantined.steps.find((x) => x.id === 'quarantine').status, 'blocked')
+    assert.match(quarantined.next.title, /13 quarantined UCT record/)
+    assert.doesNotMatch(render(), /Nothing outstanding/)
+
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), normalized(0))
+    const gate = (name, status, recordedAt, finding) => writeFileSync(join(review, name),
+      JSON.stringify({ status, recordedAt, finding }))
+    gate('security-gate-hop1-chunk3-aaaaaaaaaaaa.json', 'pending-approval', '2026-01-01T00:00:00Z', 'issue:uct:1')
+    gate('security-gate-hop1-chunk3-bbbbbbbbbbbb.json', 'blocked', '2026-01-01T00:00:00Z', 'issue:uct:2')
+    gate('security-gate-hop1-chunk3-cccccccccccc.json', 'blocked', '2026-01-01T00:00:00Z', 'issue:uct:3')
+    gate('security-gate-hop1-chunk3-dddddddddddd.json', 'accepted', '2026-01-02T00:00:00Z', 'issue:uct:3')
+    const open = nextSteps(project)
+    const byId = Object.fromEntries(open.steps.map((x) => [x.id, x]))
+    assert.match(byId.approvals.title, /^1 change plan/)
+    assert.match(byId['security-gate'].title, /^1 change plan/, 'a retry that was accepted supersedes its blocked record')
+    assert.equal(byId.approvals.mode, 'human')
+    assert.ok(!open.options.some((o) => o.id === 'approvals'), 'approval is never an agent action')
+
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\ngateEncryption: blocked\n')
+    assert.equal(nextSteps(project).steps.find((x) => x.id === 'pre-execution-gates').status, 'blocked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the installed Commerce version comes from the locked product, never the Cloud metapackage', () => {
+  const root = mkdtempSync(join(tmpdir(), 'installed-version-'))
+  try {
+    const lock = (packages) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: packages.map(([name, version]) => ({ name, version })) }))
+    const meta = ['magento/magento-cloud-metapackage', '2.4.7']
+    lock([meta, ['magento/product-enterprise-edition', '2.4.7-p3'], ['magento/magento2-base', '2.4.7-p3']])
+    const cloud = installedCommerceVersion(root)
+    assert.deepEqual([cloud.status, cloud.version, cloud.edition, cloud.metapackageVersion],
+      ['resolved', '2.4.7-p3', 'cloud', '2.4.7'])
+    assert.equal(cloud.versionDivergence, 'metapackage 2.4.7 vs installed 2.4.7-p3')
+    assert.equal(cloud.source, 'composer.lock:magento/product-enterprise-edition')
+
+    lock([meta, ['magento/product-enterprise-edition', 'v2.4.7-p3']])
+    assert.equal(installedCommerceVersion(root).version, '2.4.7-p3', 'a leading v is dropped')
+    lock([['magento/product-enterprise-edition', '2.4.8']])
+    assert.equal(installedCommerceVersion(root).versionDivergence, null)
+    lock([['magento/product-community-edition', '2.4.6-p4']])
+    assert.deepEqual([installedCommerceVersion(root).edition, installedCommerceVersion(root).version], ['community', '2.4.6-p4'])
+
+    const agree = installedCommerceVersion(root, { cliVersion: '2.4.6-p4' })
+    assert.equal(agree.status, 'resolved')
+    const clash = installedCommerceVersion(root, { cliVersion: '2.4.6-p5' })
+    assert.equal(clash.status, 'review')
+    assert.equal(clash.version, '2.4.6-p4', 'the lock is not silently replaced by the CLI value')
+    assert.match(clash.reasons[0], /2\.4\.6-p5 .* composer\.lock has 2\.4\.6-p4/)
+
+    lock([meta])
+    const onlyMeta = installedCommerceVersion(root)
+    assert.deepEqual([onlyMeta.status, onlyMeta.version, onlyMeta.metapackageVersion], ['unknown', null, '2.4.7'])
+    lock([['magento/product-enterprise-edition', 'dev-main']])
+    assert.equal(installedCommerceVersion(root).status, 'unknown')
+    lock([['magento/product-enterprise-edition', '2.4.7'], ['magento/product-community-edition', '2.4.6']])
+    assert.equal(installedCommerceVersion(root).status, 'review')
+    lock([['magento/magento2-base', '2.4.7']])
+    assert.equal(installedCommerceVersion(root).status, 'review', 'base alone does not establish the edition')
+    rmSync(join(root, 'composer.lock'))
+    assert.equal(installedCommerceVersion(root).status, 'unknown')
+
+    lock([meta, ['magento/product-enterprise-edition', '2.4.7-p3']])
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const cli = spawnSync(process.execPath, [tool, 'installed-version', root, '--cli', '2.4.7-p3'], { encoding: 'utf8' })
+    assert.equal(cli.status, 0)
+    assert.equal(JSON.parse(cli.stdout).version, '2.4.7-p3')
+    assert.equal(spawnSync(process.execPath, [tool, 'installed-version', root, '--cli', 'abc'], { encoding: 'utf8' }).status, 1)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a UCT report only counts as evidence when it is well formed, current and for the target', () => {
+  const root = mkdtempSync(join(tmpdir(), 'scan-evidence-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    const state = 'fromVersion: 2.4.8\ntoVersion: 2.4.9\nphase: planned\n'
+    writeFileSync(join(ctx, 'upgrade-state.md'), state)
+    const put = (text) => writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), text)
+    const status = () => scanEvidence(ctx, state).status
+    assert.equal(status(), 'none')
+
+    put(validNormalized('2.4.9'))
+    assert.equal(status(), 'valid')
+    put(validNormalized('2.4.9', 3))
+    assert.deepEqual([status(), scanEvidence(ctx, state).quarantined], ['quarantined', 3])
+
+    for (const [text, reason] of [
+      ['not json', /not valid JSON/],
+      ['{"accepted":[],"quarantine":[]}', /expected fields/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9')), normalizerVersion: 2 }), /normalizer version/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9')), counts: { accepted: 5, quarantined: 0, total: 5 } }), /counts do not match/],
+      [JSON.stringify({ ...JSON.parse(validNormalized('2.4.9', 2)), blocked: false }), /blocked flag/],
+    ]) {
+      put(text)
+      const evidence = scanEvidence(ctx, state)
+      assert.equal(evidence.status, 'invalid', text)
+      assert.match(evidence.reasons[0], reason)
+    }
+
+    put(validNormalized('2.4.8'))
+    const wrong = scanEvidence(ctx, state)
+    assert.equal(wrong.status, 'stale')
+    assert.match(wrong.reasons[0], /for 2\.4\.8, but the target is 2\.4\.9/)
+
+    const raw = '{"issues":[]}'
+    const digest = createHash('sha256').update(raw).digest('hex')
+    writeFileSync(join(ctx, 'upgrade-findings.json'), raw)
+    put(validNormalized('2.4.9', 0, digest))
+    assert.equal(status(), 'valid')
+    writeFileSync(join(ctx, 'upgrade-findings.json'), raw + ' ')
+    assert.match(scanEvidence(ctx, state).reasons[0], /raw UCT capture changed/)
+
+    const steps = nextSteps(root).steps
+    assert.equal(steps.find((x) => x.id === 'scan').status, 'todo')
+    assert.match(steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
+    assert.equal(nextSteps(root).options.find((o) => o.id === 'scan').target, '2.4.9')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('Docker flavour is recognised from image names, not only from a Warden env file', () => {
+  const ps = (...rows) => rows.map((r) => r.join('\t')).join('\n')
+  const warden = classifyDocker(ps(['nsw-php-fpm-1', 'wardenenv/php-fpm:8.3'], ['nsw-db-1', 'wardenenv/mariadb:10.6'],
+    ['traefik', 'traefik:v2'], ['dnsmasq', 'wardenenv/dnsmasq:latest']))
+  assert.equal(warden.dockerType, 'warden', 'no .warden/warden-env.yml is needed')
+  assert.equal(warden.prefixHint, 'warden shell --')
+  assert.deepEqual(warden.containers, ['nsw-php-fpm-1', 'nsw-db-1'], 'global services are not project containers')
+  assert.equal(classifyDocker(ps(['a-php-fpm-1', 'ghcr.io/wardenenv/php-fpm:8.4'])).dockerType, 'warden')
+
+  assert.equal(classifyDocker(ps(['x-phpfpm-1', 'markshust/magento-php:8.3-fpm']), { markshustCompose: true }).dockerType, 'markshust')
+  assert.equal(classifyDocker(ps(['x-phpfpm-1', 'markshust/magento-php:8.3-fpm'])).dockerType, 'custom', 'markshust needs its compose evidence')
+  const custom = classifyDocker(ps(['shop-app-1', 'acme/php-fpm:8.3'], ['shop-db-1', 'mysql:8']))
+  assert.deepEqual([custom.dockerType, custom.candidates], ['custom', ['shop-app-1']])
+  assert.equal(classifyDocker(ps(['dnsmasq', 'wardenenv/dnsmasq:latest'], ['traefik', 'traefik:v2'])).dockerType, 'unknown', 'only global services is not an environment')
+  assert.equal(classifyDocker('').dockerType, 'unknown')
+  assert.equal(classifyDocker(ps(['db', 'wardenenv/mariadb:10.6'])).dockerType, 'custom', 'no php container: not enough for Warden')
+  assert.equal(classifyDocker(ps(['y-php-fpm-1', 'acme/php-fpm:8.3']), { wardenEnvFile: true }).dockerType, 'warden', 'the env file is still accepted')
+})
+
+test('the Composer upgrade method follows what the project can actually do', () => {
+  const base = { from: '2.4.7-p3', target: '2.4.8', edition: 'enterprise', composer: '2.7.1', requireCommerce: true }
+  const m = upgradeMethod(base)
+  assert.equal(m.method, 'require-commerce')
+  assert.deepEqual(m.commands[0], ['composer', 'require-commerce', 'magento/product-enterprise-edition', '2.4.8', '--no-update'])
+  assert.ok(m.commands[1].includes('--dry-run') && !m.commands[2].includes('--dry-run'), 'a dry-run preview precedes the real update')
+  assert.equal(m.requiresExactActionApproval, true)
+
+  const noPlugin = upgradeMethod({ ...base, requireCommerce: false })
+  assert.equal(noPlugin.method, 'install-plugin-first')
+  assert.match(noPlugin.reasons[0], /magento\/composer-root-update-plugin/)
+  assert.deepEqual(noPlugin.commands[0].slice(0, 3), ['composer', 'require', 'magento/composer-root-update-plugin'])
+
+  const legacy = upgradeMethod({ ...base, requireCommerce: false, pluginUnavailable: true })
+  assert.deepEqual([legacy.method, legacy.risk, legacy.humanRun], ['legacy-human', 'higher', true])
+  assert.match(legacy.followUp, /template/)
+
+  const cloud = upgradeMethod({ ...base, edition: 'cloud', target: '2.4.9-p1' })
+  assert.equal(cloud.constraint, null)
+  assert.match(cloud.reasons.join(' '), /real published metapackage versions/)
+  const pinned = upgradeMethod({ ...base, edition: 'cloud', target: '2.4.9-p1', metapackageCurrent: '2.4.8', metapackageUpper: '2.4.10' })
+  assert.deepEqual(pinned.commands[0], ['composer', 'require-commerce', 'magento/magento-cloud-metapackage:>=2.4.8 <2.4.10', '--no-update'])
+
+  const old = upgradeMethod({ ...base, from: '2.3.7', composer: '1.10.26', requireCommerce: false })
+  assert.deepEqual([old.method, old.suggestedIntermediate, old.requiresExactActionApproval], ['intermediate-first', '2.4.2', false])
+  assert.equal(upgradeMethod({ ...base, from: '2.4.2', composer: '1.10.26' }).method, 'blocked')
+  const c1 = upgradeMethod({ ...base, from: '2.4.1', target: '2.4.2', composer: '1.10.26', requireCommerce: false })
+  assert.equal(c1.method, 'legacy-human', 'a Composer 1 project up to 2.4.2 is not blocked, but the plugin is not assumed to work')
+  assert.match(c1.reasons[0], /Composer 1/)
+
+  assert.throws(() => upgradeMethod({ ...base, target: '2.4.7' }), /newer/)
+  assert.throws(() => upgradeMethod({ ...base, edition: 'x' }), /edition/)
+  assert.throws(() => upgradeMethod({ ...base, composer: 'abc' }), /composer/)
+  assert.throws(() => upgradeMethod({ ...base, target: '2.4.9; rm -rf' }), /bad release/)
+})
+
+const svc = (mariadb, php, opensearch = '2.19') => ({ supported: true, source: 'https://docs.example/requirements', services: { mariadb, php, opensearch } })
+const targetFacts = (over = {}) => ({
+  installed: '2.4.7-p3', edition: 'cloud',
+  published: ['2.4.7-p3', '2.4.7-p4', '2.4.8', '2.4.8-p1', '2.4.9-p1'],
+  matrix: { '2.4.7-p3': svc('10.4', '8.3'), '2.4.7-p4': svc('10.4', '8.3'), '2.4.8': svc('10.6', '8.4'),
+    '2.4.8-p1': svc('10.6', '8.4'), '2.4.9-p1': svc('11.4', '8.4') },
+  constraints: [], blockers: [], ...over })
+
+test('with no target the recommendation is the smaller jump unless the newest release adds nothing riskier', () => {
+  const r = recommendTarget(targetFacts())
+  assert.equal(r.status, 'ok')
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]), [['latest-patch-on-line', '2.4.7-p4'], ['latest-stable', '2.4.9-p1']])
+  assert.deepEqual(r.options.filter((o) => o.recommended).map((o) => o.version), ['2.4.7-p4'], 'the patch line avoids the mariadb and php changes')
+  assert.ok(r.options[1].prerequisites.includes('mariadb: 10.4 to 11.4') && r.options[1].prerequisites.includes('php: 8.3 to 8.4'))
+  assert.deepEqual(r.options[0].prerequisites, [])
+
+  const noPatch = recommendTarget(targetFacts({ published: ['2.4.7-p3', '2.4.8', '2.4.9-p1'] }))
+  assert.deepEqual(noPatch.options.map((o) => o.kind), ['latest-stable'])
+  assert.equal(noPatch.options[0].recommended, true)
+  assert.equal(recommendTarget(targetFacts({ published: ['2.4.7-p3'] })).status, 'no-candidate')
+})
+
+test('compliance rationale reports per-constraint state and deadline warnings', () => {
+  const c = (extra = {}) => ({ component: 'mariadb', minimum: '10.6', source: 'https://vendor.example/notice', ...extra })
+  const r = recommendTarget(targetFacts({ constraints: [c()] }))
+  assert.deepEqual(r.compliance.rows.map((x) => [x.component, x.installedState, x.resolvedVersion, x.resolvedState]), [['mariadb', 'unmet', '2.4.8', 'satisfied']])
+  assert.deepEqual(r.compliance.warnings, [], 'no deadline, no warning')
+
+  // 2026-12-09 is a Wednesday: Fri 2026-12-11 is 2 business days away, Thu 2026-12-10 is 1.
+  const near = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })], today: '2026-12-09', cloud: true }))
+  assert.equal(near.compliance.rows[0].businessDaysLeft, 1)
+  assert.ok(near.compliance.warnings.some((w) => /at least 2 business days/.test(w)))
+  const enough = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-11' })], today: '2026-12-09', cloud: true }))
+  assert.ok(!enough.compliance.warnings.some((w) => /business days' notice/.test(w)))
+  const nonCloud = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })], today: '2026-12-09' }))
+  assert.ok(!nonCloud.compliance.warnings.some((w) => /business days' notice/.test(w)))
+
+  const late = recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-01' })], today: '2026-12-09' }))
+  assert.ok(late.compliance.warnings.some((w) => /overdue/.test(w)))
+  const met = recommendTarget(targetFacts({ constraints: [c({ minimum: '10.4', deadline: '2026-12-01' })], today: '2026-12-09' }))
+  assert.equal(met.status, 'services-only')
+  assert.deepEqual(met.compliance.warnings, [], 'an already-met constraint is never overdue')
+
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [c({ deadline: '2026-12-10' })] })), /today/)
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [c({ deadline: 'soon' })], today: '2026-12-09' })), /YYYY-MM-DD/)
+  assert.equal(recommendTarget(targetFacts()).compliance, undefined, 'no constraints, no section')
+})
+
+test('a compliance constraint picks the lowest release that verifiably satisfies it, or needs only a services upgrade', () => {
+  const need = (minimum) => ({ constraints: [{ component: 'mariadb', minimum }] })
+  const r = recommendTarget(targetFacts(need('10.6')))
+  assert.equal(r.options[0].kind, 'nearest-compliant')
+  assert.deepEqual([r.options[0].version, r.options[0].recommended], ['2.4.8', true], 'the lowest compliant release, not the latest')
+  assert.match(r.options[0].reasons.join(' '), /smaller jump wins/)
+
+  const already = recommendTarget(targetFacts(need('10.4')))
+  assert.equal(already.status, 'services-only')
+  assert.match(already.services_only.reason, /already supports/)
+  assert.equal(already.options.length, 0)
+
+  const none = recommendTarget(targetFacts(need('12.0')))
+  assert.equal(none.status, 'needs-evidence')
+  assert.match(none.notes.join(' '), /no published release satisfies every verified constraint/)
+
+  const patchLevel = recommendTarget(targetFacts({ constraints: [{ component: 'security-patch', minimum: '2.4.7-p4' }] }))
+  assert.deepEqual([patchLevel.options[0].version, patchLevel.options[0].recommended], ['2.4.7-p4', true])
+
+  const unverified = targetFacts(need('10.6'))
+  delete unverified.matrix['2.4.8'].services.mariadb
+  delete unverified.matrix['2.4.8-p1'].services.mariadb
+  const u = recommendTarget(unverified)
+  assert.ok(!u.options.some((o) => o.recommended && o.version === '2.4.8'), 'unverified evidence is never pre-selected')
+  assert.notEqual(u.options.find((o) => o.recommended)?.version, '2.4.8')
+
+  const other = recommendTarget(targetFacts({ constraints: [{ component: 'other', description: 'vendor notice 1234' }] }))
+  assert.equal(other.status, 'needs-evidence', 'a freeform constraint can never be verified automatically')
+  assert.throws(() => recommendTarget(targetFacts({ constraints: [{ component: 'mariadb', minimum: 'x' }] })), /valid minimum/)
+})
+
+test('a requested target is respected unless unpublished or blocked by a documented restriction', () => {
+  const exact = recommendTarget(targetFacts({ requested: '2.4.8' }))
+  assert.deepEqual(exact.options.map((o) => [o.kind, o.version, o.recommended]), [['requested', '2.4.8', true]])
+
+  const typo = recommendTarget(targetFacts({ requested: '2.4.9' }))
+  assert.deepEqual(typo.options.map((o) => [o.kind, o.version, o.recommended]), [['nearest-published', '2.4.9-p1', true]])
+  assert.match(typo.notes[0], /2\.4\.9 is not a published release/)
+
+  assert.equal(recommendTarget(targetFacts({ requested: '2.4.7-p3' })).status, 'invalid-target')
+  assert.equal(recommendTarget(targetFacts({ requested: '2.4.6' })).status, 'invalid-target')
+
+  const unverifiedTarget = targetFacts({ requested: '2.4.8' })
+  delete unverifiedTarget.matrix['2.4.8']
+  const nv = recommendTarget(unverifiedTarget)
+  assert.equal(nv.options[0].recommended, false, 'shown, but not pre-selected without evidence')
+  assert.match(nv.options[0].unverified[0], /no supported-services data/)
+})
+
+test('a blocked direct path proposes the highest reachable intermediate with alternatives and the evidence', () => {
+  const facts = targetFacts({
+    installed: '2.4.4', requested: '2.4.8',
+    published: ['2.4.4', '2.4.5-p9', '2.4.6', '2.4.6-p5', '2.4.7', '2.4.8'],
+    matrix: Object.fromEntries(['2.4.5-p9', '2.4.6', '2.4.6-p5', '2.4.7', '2.4.8'].map((v) => [v, svc('10.6', '8.3')])),
+    blockers: [{ fromBefore: '2.4.6', toAfter: '2.4.6-p5', reason: 'framework migration requires 2.4.6 first', source: 'https://docs.example/release-notes' }] })
+  const r = recommendTarget(facts)
+  assert.equal(r.status, 'direct-blocked')
+  assert.deepEqual(r.blocker, { reason: 'framework migration requires 2.4.6 first', source: 'https://docs.example/release-notes', target: '2.4.8' })
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]), [['intermediate', '2.4.6-p5'], ['alternative', '2.4.5-p9']])
+  assert.deepEqual(r.options.map((o) => o.recommended), [true, false])
+
+  assert.equal(recommendTarget({ ...facts, requested: '2.4.6-p5' }).status, 'ok', 'a target inside the limit is not blocked')
+  assert.equal(recommendTarget({ ...facts, installed: '2.4.6' }).status, 'ok', 'an installed release past the boundary is not blocked')
+  const gone = { ...svc('10.6', '8.3'), supported: false }
+  const justPatch = { ...facts, matrix: { ...facts.matrix, '2.4.6-p5': gone } }
+  assert.equal(recommendTarget(justPatch).options[0].version, '2.4.6', 'the next reachable supported release is suggested instead')
+  const unsupported = { ...facts, matrix: { ...facts.matrix, '2.4.6-p5': gone, '2.4.6': gone } }
+  assert.equal(recommendTarget(unsupported).options[0].version, '2.4.5-p9', 'an unsupported release is never suggested')
+  const noEvidence = recommendTarget({ ...facts, matrix: {} })
+  assert.equal(noEvidence.status, 'direct-blocked')
+  assert.ok(noEvidence.options.every((o) => !o.recommended), 'no pre-selection without evidence')
+  assert.throws(() => recommendTarget({ ...facts, blockers: [{ toAfter: '2.4.6', reason: 'x' }] }), /reason, a source/)
+})
+
+test('an out-of-support installed release moves to the lowest supported release first', () => {
+  const facts = targetFacts()
+  facts.matrix['2.4.7-p3'].supported = false
+  facts.matrix['2.4.7-p4'].supported = false
+  const r = recommendTarget(facts)
+  assert.deepEqual(r.options.map((o) => [o.kind, o.version]).slice(0, 2), [['lowest-supported', '2.4.8'], ['latest-patch-on-line', '2.4.7-p4']])
+  assert.deepEqual(r.options.filter((o) => o.recommended).map((o) => o.version), ['2.4.8'], 'the smallest jump to a supported release')
+  assert.throws(() => recommendTarget({ installed: 'x', published: [] }), /installed must be a release version/)
+  assert.throws(() => recommendTarget({ installed: '2.4.7', published: ['2.4.8-beta1'] }), /published must be a list/)
+})
+
+test('recommend-target works from the command line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recommend-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const run = (facts) => { writeFileSync(join(dir, 'f.json'), JSON.stringify(facts)); return spawnSync(process.execPath, [tool, 'recommend-target', join(dir, 'f.json')], { encoding: 'utf8' }) }
+    const ok = run(targetFacts())
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(JSON.parse(ok.stdout).options.find((o) => o.recommended).version, '2.4.7-p4')
+    assert.equal(run(targetFacts({ constraints: [{ component: 'mariadb', minimum: '10.4' }] })).status, 0, 'services-only is a clear answer')
+    assert.equal(run(targetFacts({ constraints: [{ component: 'mariadb', minimum: '12.0' }] })).status, 2)
+    assert.equal(run({ installed: 'x' }).status, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+const taskAssessment = () => {
+  const d = doc()
+  d.versions = { from: '2.4.7-p3', to: '2.4.8', hops: [] }
+  d.sections.services = { rows: [
+    { service: 'OpenSearch', current: '2.11', target: '2.19', changeType: 'upgrade', complexity: 'Small', reason: 'minor bump' },
+    { service: 'PHP', current: '8.3', target: '8.4', changeType: 'upgrade', complexity: 'Medium', reason: 'runtime' },
+    { service: 'Redis', current: '7.0', target: '7.0', changeType: 'none', complexity: 'Small', reason: 'unchanged' }] }
+  d.sections.composer = { changes: [{ name: 'allow-plugins' }] }
+  d.sections.thirdParty = { rows: [
+    { package: 'acme/keep', decision: 'KEEP', complexity: 'Small', reason: 'compatible' },
+    { package: 'acme/payment-gateway', decision: 'UPGRADE_MINOR', complexity: 'High', reason: 'payment code' },
+    { package: 'acme/abandoned', decision: 'REPLACE', complexity: 'Medium', reason: 'abandoned' },
+    { package: 'acme/stuck', decision: 'BLOCKED', complexity: 'High', reason: 'no compatible release' }] }
+  d.sections.customModules = { rows: [
+    { module: 'Acme_Payment', path: 'app/code/Acme/Payment', complexity: 'High', reason: 'payment' },
+    { module: 'Acme_Banner', path: 'app/code/Acme/Banner', complexity: 'Small', reason: 'mechanical' }], removalCandidates: ['Acme_Legacy'] }
+  d.sections.patches = { rows: [
+    { patch: 'MDVA-1.patch', action: 'DROP', complexity: 'Small', reason: 'fixed in core' },
+    { patch: 'custom.patch', action: 'REVIEW', complexity: 'UNKNOWN', reason: 'needs review' },
+    { patch: 'keep.patch', action: 'KEEP', complexity: 'Small', reason: 'still needed' }] }
+  d.gaps = ['UCT NOT ASSESSED: runner unavailable', 'third-party acme/stuck BLOCKED: no release']
+  d.complexity = { ...rollup(d).counts }
+  return d
+}
+
+test('the task list is derived deterministically from the assessment, in dependency order', () => {
+  const a = taskAssessment()
+  const plan = planTasks(a, { fingerprint: 'a'.repeat(64) })
+  assert.deepEqual([plan.schemaVersion, plan.fromVersion, plan.toVersion, plan.hop, plan.assessmentFingerprint], [1, '2.4.7-p3', '2.4.8', 1, 'a'.repeat(64)])
+  assert.deepEqual(planTasks(a, { fingerprint: 'a'.repeat(64) }), plan, 'same assessment, same tasks and ids')
+  const ids = plan.tasks.map((t) => t.id)
+  assert.deepEqual(validateTasks(plan, a), [])
+
+  assert.deepEqual(ids.filter((i) => i.startsWith('gap:')), ['gap:1', 'gap:2'], 'every gap becomes a task')
+  assert.ok(!ids.includes('service:redis'), 'an unchanged service needs no task')
+  assert.ok(!ids.some((i) => /keep/.test(i)), 'KEEP rows and patches need no task')
+  assert.deepEqual(ids.filter((i) => i.startsWith('service:')), ['service:opensearch', 'service:php'])
+  const by = Object.fromEntries(plan.tasks.map((t) => [t.id, t]))
+  assert.deepEqual(by['core:platform'].dependsOn, ['service:opensearch', 'service:php', 'gap:2'], 'services and blocking gaps come first')
+  assert.deepEqual(by['composer:changes'].dependsOn, ['core:platform'])
+  assert.deepEqual(by['third-party:acme-payment-gateway'].gates, ['security-review'])
+  assert.deepEqual([by['third-party:acme-stuck'].actor, by['third-party:acme-abandoned'].actor, by['patch:custom-patch'].actor, by['patch:mdva-1-patch'].actor],
+    ['decision', 'human-run', 'decision', 'human-run'])
+  assert.deepEqual(by['custom-code:acme-payment'].gates, ['exact-diff-approval', 'security-gate', 'security-review'])
+  assert.deepEqual(by['custom-code:acme-banner'].gates, ['exact-diff-approval', 'security-gate'])
+  assert.equal(by['custom-code:acme-banner'].expandsInAnalyze, true)
+  assert.ok(['third-party:acme-payment-gateway', 'composer:changes'].every((d) => by['custom-code:acme-banner'].dependsOn.includes(d)))
+  assert.equal(by['decommission:acme-legacy'].actor, 'decision')
+  assert.equal(by['custom-code:acme-payment'].complexity, 'High')
+  assert.deepEqual(plan.tasks.slice(-3).map((t) => t.id), ['checklist:frontend', 'checklist:testing', 'checklist:go-live'])
+  assert.deepEqual(plan.tasks.map((t) => t.order), plan.tasks.map((_, i) => i + 1))
+  const at = (id) => ids.indexOf(id)
+  for (const t of plan.tasks) for (const d of t.dependsOn) assert.ok(at(d) < at(t.id), `${t.id} comes after ${d}`)
+  assert.doesNotMatch(JSON.stringify(plan), /hours|effort|duration/i)
+  assert.throws(() => planTasks({ schemaVersion: 2 }), /not valid/)
+})
+
+test('task validation rejects cycles, missing dependencies, unsourced tasks, effort fields and dropped assessment rows', () => {
+  const a = taskAssessment()
+  const good = () => planTasks(a)
+  const errors = (mutate, assessment = a) => { const p = good(); mutate(p); return validateTasks(p, assessment) }
+  const find = (p, id) => p.tasks.find((t) => t.id === id)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('checklist:go-live') })[0], /dependency cycle/)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('nope:x') })[0], /missing task nope:x/)
+  assert.match(errors((p) => { find(p, 'core:platform').dependsOn.push('core:platform') })[0], /depends on itself/)
+  assert.match(errors((p) => { p.tasks.push({ ...find(p, 'core:platform') }) })[0], /duplicated/)
+  assert.match(errors((p) => { delete find(p, 'core:platform').source })[0], /source must name/)
+  assert.match(errors((p) => { find(p, 'core:platform').hours = 3 })[0], /effort\/duration figures are not allowed/)
+  assert.match(errors((p) => { find(p, 'core:platform').actor = 'robot' })[0], /actor must be/)
+  assert.match(errors((p) => { find(p, 'core:platform').status = 'maybe' })[0], /status must be/)
+  assert.match(errors((p) => { find(p, 'core:platform').gates = ['skip-everything'] })[0], /gates must only contain/)
+  assert.match(errors((p) => { find(p, 'custom-code:acme-banner').gates = [] })[0], /exact-diff-approval/)
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'gap:2') }).some((e) => /assessment gap 2 has no task/.test(e)))
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'third-party:acme-stuck') }).some((e) => /acme\/stuck.*no task/.test(e)))
+  assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'custom-code:acme-banner') }).some((e) => /Acme_Banner has no task/.test(e)))
+  assert.deepEqual(validateTasks({ schemaVersion: 1, tasks: [] }), ['tasks must be a non-empty array'])
+  assert.deepEqual(validateTasks([]), ['root must be an object'])
+})
+
+test('the next task is the first runnable one, resumes interrupted work first and never skips a dependency', () => {
+  const plan = planTasks(taskAssessment())
+  const set = (...pairs) => { for (const [id, status] of pairs) plan.tasks.find((t) => t.id === id).status = status }
+  const first = nextTask(plan)
+  assert.equal(first.status, 'ready')
+  assert.equal(first.task.id, 'gap:1', 'open assessment gaps come first')
+  assert.equal(first.total, plan.tasks.length)
+  assert.equal(first.counts.pending, plan.tasks.length)
+
+  for (const t of plan.tasks) if (t.id.startsWith('gap:')) t.status = 'done'
+  assert.equal(nextTask(plan).task.id, 'service:opensearch')
+  assert.deepEqual([nextTask(plan).task.workstream, nextTask(plan).task.chunk, nextTask(plan).task.actor], ['service', 1, 'human-run'])
+
+  set(['service:opensearch', 'done'], ['service:php', 'in-progress'])
+  assert.equal(nextTask(plan).task.id, 'service:php', 'interrupted work resumes first')
+  set(['service:php', 'done'])
+  const core = nextTask(plan)
+  assert.equal(core.task.id, 'core:platform')
+  assert.deepEqual(core.task.gates, ['backup', 'exact-action-approval', 'dirty-baseline'])
+  assert.ok(core.blocked.some((b) => /waiting on core:platform/.test(b.reason)), 'later tasks are reported as waiting')
+
+  const asked = nextTask(plan, { only: 'custom-code:acme-banner' })
+  assert.equal(asked.status, 'blocked', 'a requested task never skips its dependencies')
+  assert.ok(asked.waitingOn.includes('core:platform'))
+  assert.equal(nextTask(plan, { only: 'service:php' }).status, 'already-done')
+  assert.equal(nextTask(plan, { only: 'core:platform' }).status, 'ready')
+  assert.throws(() => nextTask(plan, { only: 'nope:x' }), /no such task/)
+
+  set(['core:platform', 'done'], ['composer:changes', 'done'], ['third-party:acme-abandoned', 'blocked'])
+  const other = nextTask(plan)
+  assert.equal(other.status, 'ready', 'independent work still runs while one task is blocked')
+  assert.notEqual(other.task.id, 'third-party:acme-abandoned')
+  assert.ok(other.blocked.some((b) => b.id === 'third-party:acme-abandoned' && b.reason === 'marked blocked'))
+  set(['core:platform', 'pending'], ['composer:changes', 'pending'], ['third-party:acme-abandoned', 'pending'])
+  set(['core:platform', 'blocked'])
+  for (const t of plan.tasks) t.status = t.id === 'core:platform' ? 'blocked' : (t.dependsOn.includes('core:platform') ? 'pending' : 'done')
+  const noRun = nextTask(plan)
+  assert.deepEqual([noRun.status, noRun.task], ['stuck', null])
+
+  for (const t of plan.tasks) t.status = t.id.startsWith('decommission') ? 'skipped' : 'done'
+  assert.deepEqual([nextTask(plan).status, nextTask(plan).task], ['all-done', null], 'skipped counts as finished')
+  assert.throws(() => nextTask({ schemaVersion: 1, tasks: [] }), /not valid/)
+})
+
+test('next-task works from the command line with the documented exit codes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'next-task-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const plan = planTasks(taskAssessment())
+    const run = (...extra) => { writeFileSync(join(dir, 't.json'), JSON.stringify(plan)); return spawnSync(process.execPath, [tool, 'next-task', join(dir, 't.json'), ...extra], { encoding: 'utf8' }) }
+    const ready = run()
+    assert.equal(ready.status, 0, ready.stderr)
+    assert.equal(JSON.parse(ready.stdout).task.id, 'gap:1')
+    assert.equal(run('--task', 'core:platform').status, 2, 'blocked on its dependencies')
+    assert.equal(run('--task', 'Bad Id').status, 1)
+    for (const t of plan.tasks) t.status = 'done'
+    assert.equal(run().status, 3)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('plan-tasks and validate-tasks work from the command line', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'plan-tasks-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    writeFileSync(join(dir, 'assessment.json'), JSON.stringify(taskAssessment()))
+    const planned = spawnSync(process.execPath, [tool, 'plan-tasks', join(dir, 'assessment.json'), '--fingerprint', 'b'.repeat(64)], { encoding: 'utf8' })
+    assert.equal(planned.status, 0, planned.stderr)
+    writeFileSync(join(dir, 'tasks.json'), planned.stdout)
+    const ok = spawnSync(process.execPath, [tool, 'validate-tasks', join(dir, 'tasks.json'), '--assessment', join(dir, 'assessment.json')], { encoding: 'utf8' })
+    assert.deepEqual([ok.status, JSON.parse(ok.stdout).valid], [0, true])
+    const broken = JSON.parse(planned.stdout)
+    broken.tasks[0].dependsOn = [broken.tasks[0].id]
+    writeFileSync(join(dir, 'broken.json'), JSON.stringify(broken))
+    assert.equal(spawnSync(process.execPath, [tool, 'validate-tasks', join(dir, 'broken.json')], { encoding: 'utf8' }).status, 2)
+    assert.equal(spawnSync(process.execPath, [tool, 'plan-tasks', join(dir, 'assessment.json'), '--fingerprint', 'zz'], { encoding: 'utf8' }).status, 1)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('the evidence fingerprint changes with every input the evidence depends on and refuses unidentifiable state', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fingerprint-'))
+  try {
+    const lock = (version) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version }] }))
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/b"}')
+    lock('2.4.7-p3')
+    const git = (head = 'a'.repeat(40), dirty = false) => () => ({ head, dirty })
+    const opts = { target: '2.4.8', uctVersion: '3.0.1', uctFlags: '--ignore-current-version-compatibility-issues', targetPhp: '8.4', git: git() }
+    const base = evidenceFingerprint(root, opts)
+    assert.equal(base.reusable, true, base.blockers.join())
+    assert.match(base.fingerprint, /^[0-9a-f]{64}$/)
+    assert.equal(base.inputs.fromVersion, '2.4.7-p3')
+    assert.equal(evidenceFingerprint(root, opts).fingerprint, base.fingerprint, 'deterministic')
+    assert.equal(evidenceFingerprint(root, { ...opts, uctFlags: ' --ignore-current-version-compatibility-issues ' }).fingerprint, base.fingerprint)
+    assert.equal(normalizeUctFlags('--b --a=1 --b'), '--a=1 --b', 'flag order and duplicates do not matter')
+
+    const differs = (change, label) => assert.notEqual(evidenceFingerprint(root, { ...opts, ...change }).fingerprint, base.fingerprint, label)
+    differs({ target: '2.4.9' }, 'target')
+    differs({ uctVersion: '3.0.2' }, 'uct version')
+    differs({ uctFlags: '' }, 'uct flags')
+    differs({ targetPhp: '8.5' }, 'target php')
+    differs({ git: git('b'.repeat(40)) }, 'git head')
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/c"}')
+    differs({}, 'composer.json')
+    writeFileSync(join(root, 'composer.json'), '{"name":"a/b"}')
+    lock('2.4.7-p4')
+    differs({}, 'composer.lock and the installed version')
+    assert.equal(evidenceFingerprint(root, opts).inputs.fromVersion, '2.4.7-p4')
+    lock('2.4.7-p3')
+
+    const dirty = evidenceFingerprint(root, { ...opts, git: git('a'.repeat(40), true) })
+    assert.equal(dirty.reusable, false)
+    assert.match(dirty.blockers[0], /uncommitted changes/)
+    assert.match(evidenceFingerprint(root, { ...opts, git: git(null, null) }).blockers[0], /git HEAD is unknown/)
+    rmSync(join(root, 'composer.lock'))
+    const noLock = evidenceFingerprint(root, opts)
+    assert.equal(noLock.reusable, false)
+    assert.ok(noLock.blockers.some((b) => /composer\.lock/.test(b)))
+
+    for (const bad of [{ target: 'latest' }, { uctVersion: 'x' }, { targetPhp: '8' }, { uctFlags: '--ok; rm -rf /' }]) {
+      assert.throws(() => evidenceFingerprint(root, { ...opts, ...bad }), /bad/)
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('checking a recorded fingerprint reports match, what changed, or that nothing can be reused', () => {
+  const current = { fingerprint: 'f'.repeat(64), reusable: true, blockers: [],
+    inputs: { schema: 1, fromVersion: '2.4.7-p3', targetVersion: '2.4.8', gitHead: 'b'.repeat(40), composerLockSha256: 'c'.repeat(64), targetPhp: '8.4' } }
+  const state = (fp, inputs) => `assessmentFingerprint: ${fp}\nassessmentInputs: ${inputs}\n`
+  assert.equal(checkFingerprint('', current).status, 'none')
+  assert.equal(checkFingerprint(state('f'.repeat(64), '~'), current).status, 'match')
+  const old = { ...current.inputs, gitHead: 'a'.repeat(40), targetPhp: '8.3' }
+  const changed = checkFingerprint(state('e'.repeat(64), JSON.stringify(old)), current)
+  assert.deepEqual([changed.status, changed.changed], ['changed', ['gitHead', 'targetPhp']])
+  assert.match(changed.reason, /changed: gitHead, targetPhp/)
+  const opaque = checkFingerprint(state('e'.repeat(64), 'not json'), current)
+  assert.deepEqual([opaque.status, opaque.changed], ['changed', []])
+  assert.match(opaque.reason, /cannot be itemised/)
+  const blocked = checkFingerprint(state('f'.repeat(64), '~'), { ...current, reusable: false, blockers: ['git HEAD is unknown'] })
+  assert.deepEqual([blocked.status, blocked.reason], ['not-reusable', 'git HEAD is unknown'], 'an equal hash is not enough when the state is unidentifiable')
+})
+
+test('a real git repository is identified by HEAD and tracked changes, and the CLI checks the recorded fingerprint', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fingerprint-git-'))
+  try {
+    const git = (...a) => spawnSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8' })
+    assert.equal(git('init', '-q').status, 0)
+    mkdirSync(join(root, '.github/context'), { recursive: true })
+    writeFileSync(join(root, '.github/context/.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-community-edition', version: '2.4.7' }] }))
+    git('add', '.'); assert.equal(git('commit', '-q', '-m', 'init').status, 0)
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const flags = ['--target', '2.4.8', '--uct-version', '3.0.1', '--target-php', '8.4']
+    const run = (...extra) => spawnSync(process.execPath, [tool, 'fingerprint', root, ...flags, ...extra], { encoding: 'utf8' })
+
+    const first = run()
+    assert.equal(first.status, 0, first.stdout)
+    const fp = JSON.parse(first.stdout)
+    assert.equal(fp.reusable, true)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${fp.fingerprint}\nassessmentInputs: ${JSON.stringify(fp.inputs)}\n`)
+    git('add', '.'); git('commit', '-q', '-m', 'state')
+    assert.equal(JSON.parse(run('--check').stdout).check.status, 'changed', 'the new commit changed HEAD')
+
+    const rec = JSON.parse(run().stdout)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${rec.fingerprint}\nassessmentInputs: ${JSON.stringify(rec.inputs)}\n`)
+    const dirtyState = JSON.parse(run('--check').stdout)
+    assert.equal(dirtyState.check.status, 'not-reusable', 'an uncommitted state file is a tracked change')
+    git('add', '.'); git('commit', '-q', '-m', 'record')
+    const recordedAfter = JSON.parse(run().stdout)
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), `assessmentFingerprint: ${recordedAfter.fingerprint}\nassessmentInputs: ${JSON.stringify(recordedAfter.inputs)}\n`)
+    writeFileSync(join(root, 'composer.json'), '{"changed":true}')
+    const dirty = run()
+    assert.equal(dirty.status, 2)
+    assert.equal(JSON.parse(dirty.stdout).reusable, false)
+    assert.equal(spawnSync(process.execPath, [tool, 'fingerprint', root, '--target', 'x', '--uct-version', '3.0.1', '--target-php', '8.4'], { encoding: 'utf8' }).status, 1)
+  } finally {
+    // A machine-level git wrapper may still be writing under .git when the test ends; a leftover temp directory is harmless.
+    try { rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) } catch (error) { if (error.code !== 'ENOTEMPTY') throw error }
+  }
+})
+
+test('next-steps treats evidence as stale once the project changed after it was recorded', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-fp-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    const lock = (v) => writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version: v }] }))
+    lock('2.4.7')
+    const sha = (f) => createHash('sha256').update(readFileSync(join(root, f))).digest('hex')
+    const inputs = { fromVersion: '2.4.7', composerLockSha256: sha('composer.lock'), composerJsonSha256: sha('composer.json') }
+    const state = `fromVersion: 2.4.7\ntoVersion: 2.4.8\nphase: planned\nassessmentFingerprint: ${'a'.repeat(64)}\nassessmentInputs: ${JSON.stringify(inputs)}\n`
+    writeFileSync(join(ctx, 'upgrade-state.md'), state)
+    writeFileSync(join(ctx, 'upgrade-findings.normalized.json'), validNormalized('2.4.8'))
+    assert.equal(scanEvidence(ctx, state, { projectRoot: root }).status, 'valid')
+    lock('2.4.7-p1')
+    const stale = scanEvidence(ctx, state, { projectRoot: root })
+    assert.equal(stale.status, 'stale')
+    assert.match(stale.reasons[0], /composerLockSha256, fromVersion/)
+    assert.match(nextSteps(root).steps.find((x) => x.id === 'scan').title, /cannot be used \(stale\)/)
+    assert.equal(scanEvidence(ctx, state.replace(/assessmentInputs:.*\n/, 'assessmentInputs: ~\n'), { projectRoot: root }).status, 'valid', 'without recorded inputs the existing checks apply')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('backup references must be external, credential-free labels', () => {
+  const project = join(tmpdir(), 'shop-project')
+  const bad = (ref, why) => {
+    const r = validateBackupRef(ref, project)
+    assert.equal(r.valid, false, ref)
+    assert.match(r.reason, why, ref)
+  }
+  bad('', /no reference/)
+  bad(`${project}/app/etc/env.php`, /inside the project/)
+  bad(`${project}/var/backup.sql`, /inside the project/)
+  bad(project, /inside the project/)
+  bad('app/etc/env copy.php', /relative or home path/)
+  bad('./backups/db.sql', /relative or home path/)
+  bad('~/backups/db.sql', /relative or home path/)
+  bad('s3://user:hunter2@bucket/db.sql', /credentials/)
+  bad('https://host/db.sql?token=abc', /credentials/)
+  bad('vault:a\u0007b', /control characters/)
+  for (const ok of ['/Volumes/backup/db-2026.sql.gz', `${project}-backups/db.sql`, 'vault:kv/backups/config', 'ticket:OPS-1234',
+    's3://backups/db.sql.gz', 'https://storage.example.com/db.sql.gz']) assert.equal(validateBackupRef(ok, project).valid, true, ok)
+  assert.equal(validateBackupRef('/tmp/shop-projectX/db.sql', project).valid, true, 'a sibling prefix is not inside the project')
+})
+
+test('state validation rejects malformed hop fields and gates passed without a backup reference', () => {
+  const project = join(tmpdir(), 'shop-project')
+  const errors = (text) => validateState(text, project).errors
+  assert.deepEqual(errors(''), [])
+  assert.deepEqual(errors(ALL_PASSED + 'currentHopPhase: executing\ncurrentHopTarget: 2.4.8\ncompletedChunks: 1,2,3\nchunk1Status: complete\nplatformUpgradeStatus: complete\nplatformUpgradeMethod: require-commerce\nrecoveryStatus: none\n'), [])
+  const bad = errors('currentHopPhase: done\nchunk1Status: ok\nplatformUpgradeMethod: composer\nrecoveryStatus: maybe\ncurrentHopTarget: latest\ncompletedChunks: 1,7\ngateGit: yes\n')
+  for (const key of ['currentHopPhase', 'chunk1Status', 'platformUpgradeMethod', 'recoveryStatus', 'currentHopTarget', 'completedChunks', 'gateGit']) {
+    assert.ok(bad.some((e) => e.startsWith(key)), key)
+  }
+  assert.ok(errors(`configKeyRef: ${project}/app/etc/env.php\n`)[0].match(/^configKeyRef: .*inside the project/))
+  assert.ok(errors('gateConfigBackup: passed\n').some((e) => /gateConfigBackup is passed but configKeyRef/.test(e)))
+  assert.ok(errors('gateDbMedia: passed\ndbBackupRef: vault:db\n').some((e) => /mediaBackupRef/.test(e)))
+  assert.deepEqual(errors('gateDbMedia: passed\ndbBackupRef: vault:db\nmediaBackupRef: advisory-gap-acknowledged\n'), [])
+  assert.ok(errors('mediaBackupRef: n/a\ndbBackupRef: n/a\n').some((e) => e.startsWith('dbBackupRef')), 'n/a is only valid for media')
+  const log = (rows) => '## Mutation log\n\n| Time (UTC) | Event | Reference |\n|---|---|---|\n' + rows + '\n## Other\n'
+  assert.deepEqual(errors(log('| 2026-12-08T10:00:00Z | mutation-started | dev-prehop |')), [])
+  assert.ok(errors(log('| yesterday | mutation-started | x |'))[0].match(/malformed/))
+  assert.ok(errors(log('| 2026-12-08T10:00:00Z | Mutation Started | x |'))[0].match(/malformed/))
+  assert.ok(errors(log('| 2026-12-08T10:00:00Z | setup:upgrade-run |  |'))[0].match(/malformed/))
+})
+
+test('the gates helper refuses a passed backup gate whose reference is inside the project', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gates-refs-'))
+  try {
+    const ok = evaluateGates(ALL_PASSED, { projectRoot: root })
+    assert.equal(ok.overall, 'passed')
+    const inRepo = evaluateGates(ALL_PASSED.replace('vault:backups/config-2026', `${root}/app/etc/env.php`), { projectRoot: root })
+    assert.equal(inRepo.overall, 'blocked')
+    assert.match(inRepo.violations.join(';'), /gateConfigBackup is passed but configKeyRef/)
+    assert.equal(evaluateGates(ALL_PASSED.replace('configKeyRef: vault:backups/config-2026\n', '')).overall, 'passed', 'without a project root only ordering is checked')
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('the workflow phase follows the assessment, the task list and the hop state, one deterministic answer', () => {
+  const phase = (over) => workflowPhase({ assessment: 'current', hasTasks: true, hopPhase: null, finalTarget: null, resolvedTarget: '2.4.8', ...over })
+  assert.deepEqual(phase({ assessment: 'none' }), { phase: 'assess', command: '/upgrade-hop' })
+  assert.equal(phase({ assessment: 'stale' }).phase, 'assess', 'a stale assessment is redone')
+  assert.equal(phase({ assessment: 'invalid', hasTasks: true }).phase, 'assess')
+  assert.deepEqual(phase({ hasTasks: false }), { phase: 'plan', command: '/upgrade-hop' })
+  assert.equal(phase({}).phase, 'analyze')
+  assert.deepEqual(phase({ hopPhase: 'analysed' }), { phase: 'execute', command: '/upgrade-hop-execute' })
+  assert.equal(phase({ hopPhase: 'executing' }).phase, 'execute')
+  assert.deepEqual(phase({ hopPhase: 'complete' }), { phase: 'deploy', command: '/upgrade-hop-execute' })
+  assert.deepEqual(phase({ hopPhase: 'complete', finalTarget: '2.4.8' }), { phase: 'deploy', command: '/upgrade-hop-execute' }, 'the final target was reached')
+  assert.equal(phase({ hopPhase: 'complete', finalTarget: '2.4.9' }).phase, 'assess', 'an intermediate hop is done: start a new round for the original target')
+})
+
+test('next-steps reports the phase from the files in the project and prints it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'next-steps-phase-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(root, 'composer.json'), '{}')
+    writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/product-enterprise-edition', version: '2.4.7' }] }))
+    const state = (extra = '') => writeFileSync(join(ctx, 'upgrade-state.md'), `fromVersion: 2.4.7\ntoVersion: 2.4.8\nphase: new\n${extra}`)
+    const assessment = (to = '2.4.8') => writeFileSync(join(ctx, 'upgrade-assessment.json'), validAssessment(to))
+    const run = () => nextSteps(root)
+    const render = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)), 'next-steps', root, '--agent', 'github-copilot', '--text'], { encoding: 'utf8' }).stdout
+
+    state()
+    assert.deepEqual([run().phase, run().command], ['assess', '/upgrade-hop'])
+    assert.match(render(), /Phase: assess -> \/upgrade-hop/)
+
+    assessment()
+    assert.equal(run().phase, 'plan')
+    assert.equal(run().next.id, 'plan')
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), '{}')
+    assert.equal(run().phase, 'analyze')
+    state('currentHopPhase: analysed\n')
+    assert.deepEqual([run().phase, run().command], ['execute', '/upgrade-hop-execute'])
+    state('currentHopPhase: complete\nresolvedTarget: 2.4.8\n')
+    assert.equal(run().phase, 'deploy')
+
+    state()
+    assessment('2.4.9')
+    assert.equal(run().phase, 'assess', 'an assessment for another target is not current')
+    assert.match(run().steps.find((x) => x.id === 'assess').title, /cannot be used \(stale\)/)
+    assessment()
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), '{"schemaVersion":1}')
+    assert.match(run().steps.find((x) => x.id === 'assess').title, /cannot be used \(invalid\)/)
+    assessment()
+    state(`assessmentInputs: ${JSON.stringify({ composerLockSha256: 'f'.repeat(64) })}\n`)
+    assert.equal(run().phase, 'assess', 'a changed lockfile makes the assessment stale')
+    assert.equal(assessmentStatus(ctx, readFileSync(join(ctx, 'upgrade-state.md'), 'utf8'), root).status, 'stale')
+
+    rmSync(join(ctx, 'upgrade-state.md'))
+    const none = run()
+    assert.deepEqual([none.phase, none.command], [null, null])
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is derived, not trusted', () => {
+  const state = (lines) => lines.join('\n') + '\n'
+  assert.deepEqual(evaluateGates(state([])).overall, 'open')
+  assert.equal(evaluateGates(null).overall, 'open')
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateConfigBackup: passed',
+    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed'])).overall, 'passed')
+
+  const early = evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateEncryption: passed']))
+  assert.equal(early.overall, 'blocked')
+  assert.match(early.violations[0], /Gate 4: encryption is recorded as passed while Gate 1: configuration\/key backup is open/)
+
+  const gap = evaluateGates(state(['gateScope: passed', 'gateConfigBackup: passed']))
+  assert.match(gap.violations[0], /Gate 1.* passed while Frontend type is open/)
+
+  const stale = evaluateGates(state(['preExecutionGates: passed', 'gateScope: passed']))
+  assert.equal(stale.overall, 'blocked')
+  assert.match(stale.violations[0], /preExecutionGates is recorded as passed/)
+
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: blocked'])).overall, 'blocked')
+  assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: yes'])).gates[1].status, 'open', 'unknown values are not a pass')
+  assert.equal(evaluateGates(state(['encryptionGate: passed'])).gates[5].status, 'passed', 'legacy key still read')
+  assert.match(evaluateGates(state(['encryptionGate: passed'])).violations[0], /Gate 4/)
+})
+
+test('the gates command exits 0 only when every gate passed in order', () => {
+  const root = mkdtempSync(join(tmpdir(), 'gates-cli-'))
+  try {
+    mkdirSync(join(root, '.github/context'), { recursive: true })
+    writeFileSync(join(root, '.github/context/.commerce-upgrade-version'), '1.0.15')
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const run = () => spawnSync(process.execPath, [tool, 'gates', root], { encoding: 'utf8' })
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), 'gateEncryption: passed\n')
+    const bad = run()
+    assert.equal(bad.status, 2)
+    assert.equal(JSON.parse(bad.stdout).overall, 'blocked')
+    writeFileSync(join(root, '.github/context/upgrade-state.md'), ALL_PASSED)
+    assert.equal(run().status, 0)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

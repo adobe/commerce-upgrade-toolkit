@@ -23,7 +23,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 const oclif = require.resolve('@oclif/core')
 const { name: packageName, version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help']
+const commands = ['upgrade-hop', 'upgrade-hop-execute', 'upgrade-help']
 const flavours = [['claude-code', '.claude'], ['github-copilot', '.github']]
 
 function fixture(run) {
@@ -86,7 +86,7 @@ function assertInstalled(project, agentDir) {
       readFileSync(join(root, relative), 'utf8'), `${command} installed intact`)
   }
   for (const script of ['normalize_uct.py', 'json_to_toon.py', 'research_url.py',
-    'review_change_plan.py', 'inspect_changed_php.php', 'write-policy.json', 'anchored-fs.mjs']) {
+    'review_change_plan.py', 'inspect_changed_php.php', 'build_plan.py', 'write-policy.json', 'anchored-fs.mjs']) {
     assert.equal(readFileSync(join(project, agentDir, 'scripts', script), 'utf8'),
       readFileSync(join(root, agentDir, 'scripts', script), 'utf8'))
   }
@@ -435,23 +435,33 @@ test('npm distribution includes every runtime dependency file and workflow asset
     'Unused compatibility-scanner Composer bundle must not be distributed')
 }))
 
-test('upgrade-hop defaults the hop strategy without asking and records it unset', () => {
+test('upgrade-hop attempts the direct upgrade, recommends with evidence and never auto-selects', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [command, state] of [['.claude/commands/upgrade-hop.md', '.claude/context/upgrade-state.md'],
     ['.github/skills/upgrade-hop/SKILL.md', '.github/context/upgrade-state.md']]) {
     const text = read(command)
-    for (const option of ['`risk-based`', '`single-hop`', '`every-minor`']) assert.ok(text.includes(option), option)
-    assert.match(text, /defaulted, not asked/)
-    assert.match(text, /a single hop never waives an infrastructure floor/)
-    assert.match(text, /never authorizes execution/)
-    assert.match(read(state), /^hopStrategy: ~$/m)
+    assert.match(text, /Always attempt the direct upgrade to the developer's target/)
+    assert.match(text, /assess_tools\.mjs recommend-target/)
+    assert.match(text, /Never auto-select/)
+    assert.match(text, /never authorizes execution|authorizes no execution/)
+    assert.match(text, /`direct-blocked`/)
+    assert.match(text, /`services-only`/)
+    assert.match(text, /\*\*Step 0 \(Two-input intake\) asks/)
+    for (const retired of ['--strategy', 'hopStrategy', '`every-minor`', '`risk-based`', 'defaulted, not asked']) {
+      assert.ok(!text.includes(retired), `${command} no longer mentions ${retired}`)
+    }
+    const stateText = read(state)
+    for (const key of ['intent', 'requestedTarget', 'resolvedTarget', 'finalTarget', 'complianceConstraints', 'resolutionEvidence']) {
+      assert.match(stateText, new RegExp(`^${key}: ~$`, 'm'), key)
+    }
+    assert.doesNotMatch(stateText, /hopStrategy/)
   }
 })
 
 test('guided next steps is a user selection that acts on the choice without granting approval', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [hop, assess, agent] of [
-    ['.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md', 'claude-code'],
+    ['.claude/commands/upgrade-hop.md', '.claude/skills/upgrade-assessment.md', 'claude-code'],
     ['.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md', 'github-copilot']]) {
     const text = read(hop)
     assert.ok(text.includes(`assess_tools.mjs next-steps . --agent ${agent}`))
@@ -469,7 +479,7 @@ test('guided next steps is a user selection that acts on the choice without gran
 test('write-scope defines the single approval wording and both commands point to it', () => {
   const read = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8')
   for (const [scope, hop, assess] of [
-    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/commands/upgrade-assessment.md'],
+    ['.claude/guardrails/write-scope.md', '.claude/commands/upgrade-hop.md', '.claude/skills/upgrade-assessment.md'],
     ['.github/instructions/write-scope.instructions.md', '.github/skills/upgrade-hop/SKILL.md', '.github/skills/upgrade-assessment/SKILL.md']]) {
     const text = read(scope)
     assert.match(text, /Required run-notice wording/)
@@ -480,6 +490,7 @@ test('write-scope defines the single approval wording and both commands point to
     assert.match(text, /status helper, until this run notice/)
     assert.match(text, /`assess_tools\.mjs next-steps` status helper/)
     assert.match(read(hop), /run notice/)
-    assert.match(read(assess), /run-notice\s+wording/)
+    assert.match(read(hop), /run-notice\s+wording/)
+    assert.match(read(assess), /inside the approved metadata scope/)
   }
 })

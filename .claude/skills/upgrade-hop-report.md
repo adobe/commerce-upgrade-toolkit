@@ -1,7 +1,7 @@
 # Skill: upgrade-hop-report
 
 `commerce-documentation-engineer` composes single-hop pre/post HTML, dispatched by
-`/upgrade-hop`, `/upgrade-hop-execute`, or deploy-prep. Analyst/orchestrator supplies evidence;
+`/upgrade-hop` or `/upgrade-hop-execute` (including its Deploy phase). Analyst/orchestrator supplies evidence;
 documentation role never executes project commands/converters.
 Follow **Document report persistence handoff** in write-scope; approved parent verifies bytes.
 
@@ -89,7 +89,7 @@ implementation type remains gap, never skips tests by assumption.
 JUnit link when actually generated: `.claude/reports/hop-{n}-unit-results.xml`.
 Templates never prove PASS.
 
-## ASSESSMENT REPORT (`/upgrade-assessment`)
+## ASSESSMENT REPORT (`/upgrade-hop` Assess phase)
 
 Validated `context/upgrade-assessment.json` only (`assess_tools.mjs validate`).
 Output HTML only (no Markdown or PDF twin): `.claude/reports/upgrade-assessment-{date}.html`,

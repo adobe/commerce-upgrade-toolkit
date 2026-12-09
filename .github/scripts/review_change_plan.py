@@ -13,12 +13,13 @@ import re
 import stat
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from datetime import datetime, timezone
 
-from normalize_uct import (contained, escaped, unique_object, reject_constant, VERSION, PATTERNS,
-                           uct3_row_valid, read_file_bytes, validate_policy, open_directory_chain,
-                           verify_directory_chain)
+from normalize_uct import (contained, escaped, executable_hints, unique_object, reject_constant, VERSION,
+                           PATTERNS, uct3_row_valid, read_file_bytes, validate_policy,
+                           open_directory_chain, verify_directory_chain)
 from research_url import validate as validate_url
 
 HERE = Path(__file__).absolute().parent
@@ -81,17 +82,44 @@ def scope(root, policy, agent, kind, name):
     return contained(root, name, must_exist=False)
 
 
+PHP_BASE = ["php", "-n", "-d", "display_errors=0", "-d", "display_startup_errors=0",
+            "-d", "log_errors=0"]
+# Fixed, non-secret reason codes that may be shown to the operator on rejection.
+PHP_REASONS = frozenset({"php-tokenizer-unavailable", "php-helper-output-invalid"})
+
+
+def php_command():
+    """Request the tokenizer extension only when it is not already compiled in.
+
+    Loading a compiled-in tokenizer as a dynamic extension makes PHP print a startup warning
+    to stdout, which corrupts the helper's JSON.
+    """
+    probe = subprocess.run(
+        PHP_BASE + ["-r", "echo function_exists('token_get_all') ? '1' : '0';"],
+        text=True, capture_output=True, timeout=15, check=False)
+    if probe.returncode == 0 and probe.stdout.strip() == "1":
+        return PHP_BASE
+    return PHP_BASE + ["-d", "extension=tokenizer"]
+
+
 def php_risks(before, after):
     helper = HERE / "inspect_changed_php.php"
     require(not helper.is_symlink())
     try:
         result = subprocess.run(
-            ["php", "-n", "-d", "extension=tokenizer", str(helper)],
+            php_command() + [str(helper)],
             input=json.dumps({"before": before, "after": after}), text=True,
             capture_output=True, timeout=15, check=False)
-        require(result.returncode == 0)
-        return json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
+        if result.returncode != 0:
+            raise ValueError("php-tokenizer-unavailable")
+        risks = json.loads(result.stdout)
+        if type(risks) is not dict or not {"introduced", "baselineCount"} <= set(risks):
+            raise ValueError("php-helper-output-invalid")
+        return risks
+    except ValueError as error:
+        raise ValueError(str(error) if str(error) in PHP_REASONS
+                         else "php-helper-output-invalid") from None
+    except (OSError, subprocess.SubprocessError):
         raise ValueError("php-tokenizer-unavailable") from None
 
 
@@ -252,6 +280,29 @@ def check(root, policy, plan, action, changed, sniffs):
     return reviews, metadata, sorted(set(blockers)), security_listing
 
 
+def write_receipt(root, plan_hash, policy_hash, blockers):
+    """Record that a review finished for this exact plan, so the security gate can require it.
+
+    The receipt is an ordering and integrity check, not a security boundary: approval of
+    sensitive changes stays a live human act in security_gate.py.
+    """
+    directory = contained(root, ".commerce-upgrade/review", must_exist=False)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / ("review-receipt-%s.json" % plan_hash[:12])
+    require(not path.is_symlink())
+    handle, temporary = tempfile.mkstemp(dir=directory, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps({"schemaVersion": 1, "event": "reviewed", "planSha256": plan_hash,
+                                     "reviewPolicySha256": policy_hash, "blockers": blockers},
+                                    indent=2, sort_keys=True) + "\n")
+        os.replace(temporary, path)
+    except BaseException:
+        if os.path.lexists(temporary):
+            os.unlink(temporary)
+        raise
+
+
 def audit(root, entry):
     entry = {**entry, "recordedAt": datetime.now(timezone.utc).isoformat()}
     raw = (json.dumps(entry, ensure_ascii=True, separators=(",", ":"))
@@ -345,6 +396,8 @@ def main():
                          "fromVersion": plan["fromVersion"], "toVersion": plan["toVersion"],
                          "hop": plan["hop"], "chunk": plan["chunk"], "kind": plan["kind"],
                          "files": files, "blockers": blockers, "securityListing": security_listing})
+        if args.action == "review":
+            write_receipt(root, plan_hash, policy_hash, blockers)
         print(escaped({"action": args.action, "planSha256": plan_hash,
                        "policySha256": policy_hash, "consent": "not-recorded",
                        "group": {key: plan[key] for key in
@@ -352,14 +405,19 @@ def main():
                        "securityListing": security_listing,
                        "blockers": blockers, "changes": files if args.action == "audit" else reviews}))
         return 2 if blockers else 0
-    except (ValueError, OSError, KeyError, TypeError, RecursionError):
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as failure:
+        reason = str(failure)
         if root is not None:
             try:
                 audit(root, {"schemaVersion": 1, "event": "rejected",
                              "action": args.action, "planSha256": plan_hash})
             except (ValueError, OSError):
                 print("Audit failure; completion blocked.", file=sys.stderr)
-        print("Change review rejected; no authorization or patch applied.", file=sys.stderr)
+        print("Change review rejected%s; no authorization or patch applied." %
+              (" (%s)" % reason if reason in PHP_REASONS else ""), file=sys.stderr)
+        if reason == "php-tokenizer-unavailable":
+            for hint in executable_hints("php"):
+                print("HINT: " + hint, file=sys.stderr)
         return 1
 
 
