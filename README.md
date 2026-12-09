@@ -182,7 +182,8 @@ Assess upgrading this project to Adobe Commerce 2.4.9.
 It is Adobe Commerce Cloud, a local development checkout with no production access.
 Read source only through the toolkit's controlled reader and never open auth.json, .env files,
 env.php or keys. If something cannot be read that way, mark it not assessed and keep going.
-This is read-only: change and install nothing.
+Run UCT in the project container if it is available; if it is missing, tell me the exact install
+step and I will approve it.
 ```
 
 Not sure of the target? Say so: "I want to upgrade but don't know which version. Recommend one."
@@ -199,6 +200,19 @@ Not sure of the target? Say so: "I want to upgrade but don't know which version.
 | 6. Execute | "The analysis looks good. Start the next task." | `/upgrade-hop-execute`: pre-execution gates, then one task at a time | Confirm the backup, approve each exact change |
 | 7. Resume | "Continue with the next task." | `/upgrade-hop-execute`: the next runnable task, never skipping a dependency | Approvals as above |
 | 8. Deploy | "Everything is fixed. Prepare the deployment runbook." | `/upgrade-hop-execute`: readiness checks and a runbook you run yourself; deploys nothing | Run the runbook |
+
+#### Approvals you may be asked for during Assess
+
+The assessment is read-only, but a few steps write into the project's `var/commerce-upgrade/` area and
+stop for your approval of the exact commands. A plain-language prompt cannot approve them in advance:
+
+| Stop | Why | If you decline |
+| --- | --- | --- |
+| Install UCT (only when it is missing) | Standalone copy in `var/commerce-upgrade/uct-standalone`; the agent re-probes afterward | You choose to pause, or continue incomplete with UCT marked **Not assessed** |
+| Patch dry-run tree | Two Composer commands that build a throwaway target-version tree | Patch rows stay **Not assessed** |
+| Third-party resolution | Composer resolution against the target PHP platform | Third-party Composer columns stay **Not assessed** |
+
+Install UCT once before the first run and the first stop disappears for later runs.
 
 #### Other things you can ask
 
