@@ -16,10 +16,11 @@ Reports and scans are evidence, not approval. Production deployment, backups and
 | Step | Type in agent chat | What you get |
 |---|---|---|
 | 0. Where am I? | `/upgrade-help` | Status, next command, open decisions |
-| 1. Assess | `/upgrade-hop` | Edition and target (or a recommendation), then a read-only compatibility assessment (HTML) |
+| 0. Detect | `/upgrade-hop` | At the start of the first run: edition, target, environment and the installed version from `composer.lock` (once) |
+| 1. Assess | `/upgrade-hop` | A read-only compatibility assessment (HTML) for the confirmed target |
 | 2. Plan | `/upgrade-hop` | The ordered task list from the assessment; no new research |
 | 3. Analyze | `/upgrade-hop` | UCT findings (the assessment's scan is reused when nothing changed), pre-hop report |
-| 4. Fix | `/upgrade-hop-execute` | Approved changes, validation, post-hop report |
+| 4. Fix | `/upgrade-hop-execute` | Runs the planned tasks in order (`--task=ID` to pick one); approved changes, validation, post-hop report |
 | 5. Finish | `/upgrade-hop-execute` | Once every hop is complete: readiness verdict and a runbook you run yourself |
 
 A bare `/upgrade-hop` runs the next phase and stops; run it again for the following one. `/upgrade-help` always shows which phase is next.

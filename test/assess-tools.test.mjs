@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -808,6 +808,66 @@ test('task validation rejects cycles, missing dependencies, unsourced tasks, eff
   assert.ok(errors((p) => { p.tasks = p.tasks.filter((t) => t.id !== 'custom-code:acme-banner') }).some((e) => /Acme_Banner has no task/.test(e)))
   assert.deepEqual(validateTasks({ schemaVersion: 1, tasks: [] }), ['tasks must be a non-empty array'])
   assert.deepEqual(validateTasks([]), ['root must be an object'])
+})
+
+test('the next task is the first runnable one, resumes interrupted work first and never skips a dependency', () => {
+  const plan = planTasks(taskAssessment())
+  const set = (...pairs) => { for (const [id, status] of pairs) plan.tasks.find((t) => t.id === id).status = status }
+  const first = nextTask(plan)
+  assert.equal(first.status, 'ready')
+  assert.equal(first.task.id, 'gap:1', 'open assessment gaps come first')
+  assert.equal(first.total, plan.tasks.length)
+  assert.equal(first.counts.pending, plan.tasks.length)
+
+  for (const t of plan.tasks) if (t.id.startsWith('gap:')) t.status = 'done'
+  assert.equal(nextTask(plan).task.id, 'service:opensearch')
+  assert.deepEqual([nextTask(plan).task.workstream, nextTask(plan).task.chunk, nextTask(plan).task.actor], ['service', 1, 'human-run'])
+
+  set(['service:opensearch', 'done'], ['service:php', 'in-progress'])
+  assert.equal(nextTask(plan).task.id, 'service:php', 'interrupted work resumes first')
+  set(['service:php', 'done'])
+  const core = nextTask(plan)
+  assert.equal(core.task.id, 'core:platform')
+  assert.deepEqual(core.task.gates, ['backup', 'exact-action-approval', 'dirty-baseline'])
+  assert.ok(core.blocked.some((b) => /waiting on core:platform/.test(b.reason)), 'later tasks are reported as waiting')
+
+  const asked = nextTask(plan, { only: 'custom-code:acme-banner' })
+  assert.equal(asked.status, 'blocked', 'a requested task never skips its dependencies')
+  assert.ok(asked.waitingOn.includes('core:platform'))
+  assert.equal(nextTask(plan, { only: 'service:php' }).status, 'already-done')
+  assert.equal(nextTask(plan, { only: 'core:platform' }).status, 'ready')
+  assert.throws(() => nextTask(plan, { only: 'nope:x' }), /no such task/)
+
+  set(['core:platform', 'done'], ['composer:changes', 'done'], ['third-party:acme-abandoned', 'blocked'])
+  const other = nextTask(plan)
+  assert.equal(other.status, 'ready', 'independent work still runs while one task is blocked')
+  assert.notEqual(other.task.id, 'third-party:acme-abandoned')
+  assert.ok(other.blocked.some((b) => b.id === 'third-party:acme-abandoned' && b.reason === 'marked blocked'))
+  set(['core:platform', 'pending'], ['composer:changes', 'pending'], ['third-party:acme-abandoned', 'pending'])
+  set(['core:platform', 'blocked'])
+  for (const t of plan.tasks) t.status = t.id === 'core:platform' ? 'blocked' : (t.dependsOn.includes('core:platform') ? 'pending' : 'done')
+  const noRun = nextTask(plan)
+  assert.deepEqual([noRun.status, noRun.task], ['stuck', null])
+
+  for (const t of plan.tasks) t.status = t.id.startsWith('decommission') ? 'skipped' : 'done'
+  assert.deepEqual([nextTask(plan).status, nextTask(plan).task], ['all-done', null], 'skipped counts as finished')
+  assert.throws(() => nextTask({ schemaVersion: 1, tasks: [] }), /not valid/)
+})
+
+test('next-task works from the command line with the documented exit codes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'next-task-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const plan = planTasks(taskAssessment())
+    const run = (...extra) => { writeFileSync(join(dir, 't.json'), JSON.stringify(plan)); return spawnSync(process.execPath, [tool, 'next-task', join(dir, 't.json'), ...extra], { encoding: 'utf8' }) }
+    const ready = run()
+    assert.equal(ready.status, 0, ready.stderr)
+    assert.equal(JSON.parse(ready.stdout).task.id, 'gap:1')
+    assert.equal(run('--task', 'core:platform').status, 2, 'blocked on its dependencies')
+    assert.equal(run('--task', 'Bad Id').status, 1)
+    for (const t of plan.tasks) t.status = 'done'
+    assert.equal(run().status, 3)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('plan-tasks and validate-tasks work from the command line', () => {

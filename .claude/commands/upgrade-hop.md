@@ -42,7 +42,8 @@ Three read-only phases run in order; **Assess is always first**. Execution and d
 
 | Phase | What it does | Section |
 |---|---|---|
-| 1 Assess | Detect the environment, decide the target (direct first), assess compatibility, services, third-party modules, custom code and patches; write the HTML report | PHASE 1 |
+| 0 Detect | Edition, target, environment and `fromVersion` from `composer.lock`. Runs at the start of the first run (Step 0, Step 1), not as a separate invocation | PHASE 1 |
+| 1 Assess | Decide the target (direct first), assess compatibility, services, third-party modules, custom code and patches; write the HTML report | PHASE 1 |
 | 2 Plan | Derive the ordered task list from the assessment; services, encryption and per-hop proposals; roadmap report | PHASE 2 |
 | 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), effort tier, pre-hop report | PHASE 3 |
 

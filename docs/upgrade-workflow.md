@@ -69,7 +69,8 @@ report **UCT: Not attempted**, not failed or blocked by a scanner.
    matches) before findings are classified and the pre-hop report is generated.
 4. **Review the findings and approve execution separately.** Resolve quarantine, missing
    evidence and other execution blockers. Neither the assessment, the plan nor a report authorizes fixes.
-5. **Run `/upgrade-hop-execute`.** Pre-execution checks cover backups, environment,
+5. **Run `/upgrade-hop-execute`.** It runs the planned tasks in dependency order (the next runnable one, or `--task=ID`
+   when its dependencies are done). Pre-execution checks cover backups, environment,
    encryption decisions and other prerequisites. Each change requires scoped approval;
    services/core upgrades and remediation are followed by chunk and post-hop validation.
 6. **Complete the hop.** Only after validation passes is the hop marked complete and its post-hop

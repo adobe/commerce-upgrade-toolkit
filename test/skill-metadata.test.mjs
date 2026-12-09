@@ -235,3 +235,19 @@ test('README prompts and docs only point at commands that exist', () => {
     }
   }
 });
+
+test('execute is driven by the task list and every task type maps to an existing gated step', () => {
+  for (const file of ['.claude/commands/upgrade-hop-execute.md', '.github/skills/upgrade-hop-execute/SKILL.md']) {
+    const text = read(file);
+    assert.match(text, /assess_tools\.mjs next-task context\/upgrade-tasks\.json/, file);
+    assert.match(text, /\[--task=ID\]/, file);
+    assert.match(text, /never forces? one|never force one/, file);
+    assert.match(text, /A task is never marked `done` on a failed or unverified step/, file);
+    for (const type of ['service', 'core', 'composer', 'custom-code', 'third-party', 'decision', 'checklist']) {
+      assert.ok(text.includes('| `' + type + '`') || text.includes('`' + type + '`'), `${file} maps ${type}`);
+    }
+    assert.match(text, /do not start it before\s+the pre-execution gates have passed/, file);
+  }
+  const hop = read('.claude/commands/upgrade-hop.md');
+  assert.match(hop, /\| 0 Detect \|/);
+});

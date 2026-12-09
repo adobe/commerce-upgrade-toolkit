@@ -26,6 +26,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
 //   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
 //   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
+//   node assess_tools.mjs next-task <upgrade-tasks.json> [--task ID]   (the next runnable task, progress and what is blocked; reads only; exit 0 = a task is ready, 3 = all done, 2 = nothing runnable)
 //   node assess_tools.mjs validate-tasks <upgrade-tasks.json> [--assessment <upgrade-assessment.json>]   (checks the task list; exit 2 on errors)
 //   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
 //   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
@@ -1590,6 +1591,40 @@ export function validateTasks(doc, assessment = null) {
   return errors
 }
 
+// Which task should run next? Reads the task list only. A task is runnable when it is pending or in-progress and
+// every dependency is done or skipped. In-progress tasks come first so interrupted work resumes before new work
+// starts. Nothing here changes a status: the workflow records progress, under its metadata scope, after the
+// task's own gates have passed.
+const TASK_CHUNK = { service: 1, core: 1, composer: 1, 'third-party': 6, patch: 6, 'custom-code': '2-5', decommission: 6, checklist: null, decision: null }
+
+export function nextTask(doc, { only = null } = {}) {
+  const errors = validateTasks(doc)
+  if (errors.length) throw new Error('task list is not valid: ' + errors[0])
+  const byId = new Map(doc.tasks.map((t) => [t.id, t]))
+  const finished = (t) => t.status === 'done' || t.status === 'skipped'
+  const counts = Object.fromEntries(TASK_STATUSES.map((st) => [st, doc.tasks.filter((t) => t.status === st).length]))
+  const waitingOn = (t) => t.dependsOn.filter((d) => !finished(byId.get(d)))
+  const view = (t) => ({ id: t.id, type: t.type, title: t.title, actor: t.actor, status: t.status, complexity: t.complexity ?? null,
+    gates: t.gates, source: t.source, workstream: t.type, chunk: TASK_CHUNK[t.type] ?? null, expandsInAnalyze: t.expandsInAnalyze === true })
+  const base = { total: doc.tasks.length, counts, blocked: [] }
+  if (only !== null) {
+    const t = byId.get(only)
+    if (!t) throw new Error(`no such task: ${only}`)
+    if (finished(t)) return { ...base, status: 'already-done', task: view(t) }
+    const waiting = waitingOn(t)
+    if (waiting.length) return { ...base, status: 'blocked', task: view(t), waitingOn: waiting, reason: 'earlier tasks must finish first; a requested task never skips its dependencies' }
+    return { ...base, status: 'ready', task: view(t) }
+  }
+  const open = doc.tasks.filter((t) => !finished(t))
+  if (!open.length) return { ...base, status: 'all-done', task: null }
+  const runnable = open.filter((t) => t.status !== 'blocked' && waitingOn(t).length === 0)
+  const ordered = [...runnable.filter((t) => t.status === 'in-progress'), ...runnable.filter((t) => t.status !== 'in-progress')]
+  base.blocked = open.filter((t) => t.status === 'blocked' || waitingOn(t).length).map((t) => ({
+    id: t.id, reason: t.status === 'blocked' ? 'marked blocked' : `waiting on ${waitingOn(t).join(', ')}` }))
+  if (!ordered.length) return { ...base, status: 'stuck', task: null }
+  return { ...base, status: 'ready', task: view(ordered[0]) }
+}
+
 // Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
 // reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
 // Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
@@ -2026,6 +2061,13 @@ function main(argv) {
       const fp = i > 0 ? args[i + 1] : null
       if (fp !== null && !/^[0-9a-f]{64}$/.test(fp || '')) throw new Error('bad --fingerprint')
       console.log(escaped(planTasks(readJson(args[0]), { fingerprint: fp })))
+    } else if (cmd === 'next-task' && args.length >= 1) {
+      const i = args.indexOf('--task')
+      const only = i > 0 ? args[i + 1] : null
+      if (only !== null && !/^[a-z-]+:[a-z0-9-]+$/.test(only || '')) throw new Error('bad --task id')
+      const result = nextTask(readJson(args[0]), { only })
+      console.log(escaped(result))
+      return result.status === 'ready' || result.status === 'already-done' ? 0 : result.status === 'all-done' ? 3 : 2
     } else if (cmd === 'validate-tasks' && args.length >= 1) {
       const i = args.indexOf('--assessment')
       const errors = validateTasks(readJson(args[0]), i > 0 ? readJson(args[i + 1]) : null)
@@ -2095,7 +2137,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

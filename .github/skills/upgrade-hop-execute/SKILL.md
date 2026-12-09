@@ -36,8 +36,9 @@ Consolidate missing prerequisites with unknown/skip choices, not repeated prompt
 independent permitted planning but never mutate/mark passed as fallback.
 Use live-verified `containerPrefix` from state for every project CLI command (empty for
 plain); stale/unset identity returns `/upgrade-hop` verification guidance.
-Usage: `/upgrade-hop-execute [<targetVersion>] [--chunk=N] [--phase=execute|deploy]`; require ASCII Commerce
-version and a single integer chunk 1-6. Without a target, use `resolvedTarget` from state. Reject other input.
+Usage: `/upgrade-hop-execute [<targetVersion>] [--task=ID] [--chunk=N] [--phase=execute|deploy]`; require ASCII
+Commerce version, a task id of the form `type:name` and a single integer chunk 1-6. Without a target, use
+`resolvedTarget` from state. Reject other input.
 
 ## Phases and routing
 
@@ -164,12 +165,43 @@ changed-file/tokenizer/installed Security-sniff checks and hash-only audit.
 After all hops run approved `security_gate.py final --plans <all-hop-plans> --project-root .`;
 no rule disabling or fabricated verification.
 
+### Step 2b: Task selection (the plan drives execution)
+
+When `context/upgrade-tasks.json` exists (Plan wrote it), it decides what runs next; the six chunks below remain
+the workstream labels. Ask the helper, which only reads:
+```bash
+node .github/scripts/assess_tools.mjs next-task context/upgrade-tasks.json [--task <ID>]
+```
+It returns the first runnable task (interrupted `in-progress` work first; every dependency done or skipped), the
+progress counts and what is blocked or waiting. Exit 0 = ready, 3 = all tasks done (continue to the Deploy
+phase), 2 = nothing runnable (report the blockers; never force one). `--task=ID` runs that task only when its
+dependencies are finished; otherwise it reports what to finish first and runs nothing. Re-run it after every task.
+If the file is missing or stale, print "Next: `/upgrade-hop`" (Plan) and run nothing.
+
+Handle the selected task by its type, applying that step's own gates unchanged:
+
+| Task type | Run as |
+|---|---|
+| `service` | Step 3c (human-run, backup and health evidence) |
+| `core` | Step 3d (method from `upgrade-method`, exact-action approval, fresh Gate 3 baseline) |
+| `composer` | One exact-diff approval for the proposed `composer.json` and dev-dependency changes |
+| `custom-code` | Step 4: expand into its findings, then one finding at a time with exact diff, security gate and (when listed) security review |
+| `third-party`, `patch`, `decommission` | Show the decision or the exact human-run commands; record the outcome only after the human confirms (`m2-hotfixes/` stays human-run) |
+| `decision` | Ask the one decision with its evidence; record the answer; it authorizes nothing else |
+| `checklist` | Show the checklist (frontend, testing, go-live); the human confirms each item |
+
+The workflow, not the helper, records progress: set the task's `status` (`in-progress`, `done`, `blocked`,
+`skipped`) in `context/upgrade-tasks.json` under the standing metadata scope, only after the task's own gates have
+passed, and run `validate-tasks` after editing. A task is never marked `done` on a failed or unverified step.
+Present the selected task, its gates and what it will ask for as the one confirmation; do not start it before
+the pre-execution gates have passed.
+
 ### Step 3: Chunk Plan Display
 
 Apply `remediation-order`; resolve dependency conflicts before presenting six domain
 chunks: 1 Services, 2 Schema, 3 Backend, 4 API Contract, 5 Frontend, 6 Module Decommission.
-Show actual findings and human actions, ask structured approval to start at requested
-chunk (default 1). Chunk selection never bypasses services/platform prerequisites or
+Show actual findings and human actions, ask structured approval to start at the selected task's
+chunk (or the requested chunk, default 1). Chunk selection never bypasses services/platform prerequisites or
 per-finding write approval.
 
 ### Step 3b: Deferred Item Reconciliation
