@@ -20,6 +20,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs rollup   <upgrade-assessment.json>
 //   node assess_tools.mjs validate <upgrade-assessment.json>
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
+//   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
@@ -140,6 +141,68 @@ export function classifyPatch({ type, fixedUpstream = null, applies = null, vend
 
 export function isSensitivePath(file) {
   return typeof file === 'string' && SENSITIVE_PATH.test(file)
+}
+
+// ---- PHP platform floor of an installed UCT ----
+// UCT's own `require.php` can be lower than what its shipped composer.lock needs (3.0.28 declares >=7.4 but
+// locks symfony/process 8, which needs PHP 8.4). The floor is read from the installed files, so no UCT version
+// is assumed. A lower-bound check only: the live `uct --version` probe stays the proof that UCT can run.
+const PHP_VERSION = /^\d+\.\d+(?:\.\d+)?$/
+const phpParts = (v) => String(v).split('.').map((n) => Number(n) || 0).concat([0, 0, 0]).slice(0, 3)
+const cmpParts = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0 }
+
+// Lowest PHP version a Composer constraint can accept, or null when it has no usable lower bound.
+export function phpConstraintFloor(constraint) {
+  if (typeof constraint !== 'string' || !constraint.trim() || constraint.length > 300) return null
+  let best = null
+  for (const alt of constraint.split(/\s*\|\|?\s*/)) {
+    let floor = [0, 0, 0]
+    for (const raw of alt.trim().split(/\s*,\s*|\s+/).filter(Boolean)) {
+      const m = /^(>=|>|\^|~|=)?v?(\d+(?:\.\d+){0,2})(?:\.\*|\.x)?$/.exec(raw)
+      if (!m) continue
+      const here = phpParts(m[2])
+      if (cmpParts(here, floor) > 0) floor = here
+    }
+    if (best === null || cmpParts(floor, best) < 0) best = floor
+  }
+  return best
+}
+
+export function uctPlatform(root, { phpVersion = null } = {}) {
+  if (phpVersion !== null && !PHP_VERSION.test(phpVersion)) throw new Error('bad --php version')
+  const read = (name, max) => safeFile(join(root, name), max)
+  const manifestText = read('composer.json', 1024 * 1024)
+  if (manifestText === null) return { status: 'unreadable', reason: 'composer.json is missing, not a regular file or too large' }
+  let manifest
+  try { manifest = JSON.parse(manifestText) } catch { return { status: 'unreadable', reason: 'composer.json is not valid JSON' } }
+  const declared = typeof manifest?.require?.php === 'string' ? manifest.require.php : null
+  const declaredFloor = declared ? phpConstraintFloor(declared) : null
+  let floor = declaredFloor ?? [0, 0, 0]
+  let source = declaredFloor ? 'composer.json require.php' : null
+  let lockedBy = null
+  const lockText = read('composer.lock', 16 * 1024 * 1024)
+  let lockState = 'absent'
+  if (lockText !== null) {
+    try {
+      const lock = JSON.parse(lockText)
+      for (const pkg of Array.isArray(lock.packages) ? lock.packages : []) {
+        const need = phpConstraintFloor(pkg?.require?.php)
+        if (need && cmpParts(need, floor) > 0 && typeof pkg.name === 'string' && /^[a-z0-9_.\/-]{1,100}$/i.test(pkg.name)) {
+          floor = need; source = 'composer.lock'; lockedBy = `${pkg.name} ${String(pkg.version).slice(0, 40)}`
+        }
+      }
+      lockState = 'read'
+    } catch { lockState = 'invalid' }
+  }
+  const requiredPhp = source ? `${floor[0]}.${floor[1]}` : null
+  const out = { status: requiredPhp ? 'resolved' : 'unknown', declaredPhp: declared ? String(declared).slice(0, 80) : null,
+    requiredPhp, source, lockedBy, lock: lockState, scope: 'lower bound only; confirm with `uct --version` in the chosen runtime' }
+  if (!requiredPhp) out.reason = 'no PHP constraint found'
+  if (phpVersion !== null && requiredPhp) {
+    out.containerPhp = phpVersion
+    out.runtime = cmpParts(phpParts(phpVersion), floor) >= 0 ? 'container' : 'external-runner'
+  }
+  return out
 }
 
 export function uctPrerequisite({ inProjectExitCode = null, composerExitCode = null,
@@ -1868,11 +1931,11 @@ export function nextSteps(projectDir, { agent } = {}) {
   // A normalized report can only exist if UCT ran and its output was captured, which is stronger
   // evidence than a recorded probe; it must not be followed by a stale "verify the runner" suggestion.
   else if (normalized) add('uct', 'done', 'UCT verified (a scan has produced a normalized report)', null)
-  else if (hostUct) add('uct', 'todo', 'UCT found for the external PHP 8.4 runner; verify it',
-    'The workflow runs: python3 ' + base + '/scripts/uct_runner.py -- --version (needs the commerce-upgrade-uct-runner:php8.4 Docker image).',
+  else if (hostUct) add('uct', 'todo', 'UCT found for the external PHP runner; verify it',
+    'The workflow runs: python3 ' + base + '/scripts/uct_runner.py -- --version (needs the runner Docker image, with the PHP version `assess_tools.mjs uct-platform` reports for this UCT).',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Verify UCT now (version probe)' })
   else add('uct', 'todo', 'No UCT verified yet',
-    'If the project container runs PHP below 8.4, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
+    'If the project container runs PHP below the floor `assess_tools.mjs uct-platform` reports for the installed UCT, do the one-time UCT runner setup (uct-install skill, Step 3b); otherwise the workflow probes the in-container UCT.',
     { mode: 'agent', invoke: 'uct-prerequisite-probe', label: 'Probe for UCT now (in-container, then external runner)' })
 
   const scanTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null
@@ -2090,6 +2153,11 @@ function main(argv) {
       const result = nextSteps(args[0], { agent })
       // Text mode prints only fixed strings and regex-validated names (no free text from files).
       console.log(args.includes('--text') ? renderSteps(result) : escaped(result))
+    } else if (cmd === 'uct-platform' && args.length >= 1) {
+      const i = args.indexOf('--php')
+      const result = uctPlatform(resolve(args[0]), { phpVersion: i > 0 ? args[i + 1] : null })
+      console.log(escaped(result))
+      return result.status === 'resolved' ? 0 : 1
     } else if (cmd === 'installed-version' && args.length >= 1) {
       const i = args.indexOf('--cli')
       const cli = i > 0 ? args[i + 1] : null
@@ -2196,7 +2264,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

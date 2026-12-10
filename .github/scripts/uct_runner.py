@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Run a standalone UCT inside a separate, locked-down container (for projects on older PHP).
 
-UCT 3.x needs PHP 8.4+, which the project's own container may not have. UCT analyses source
+UCT can need a newer PHP than the project's own container has (`assess_tools.mjs uct-platform` reports the floor). UCT analyses source
 statically, so it can run elsewhere: this helper builds a fixed `docker run` argv, with no
 network, no credential mounts, the project mounted read-only at its own host path (so UCT's
 reported file names are host paths the normalizer accepts, with no path remapping) and only the
@@ -66,7 +66,7 @@ def resolve_image(args, environment):
     code, _ = docker_query(["docker", "image", "inspect", "--format", "{{.Id}}", image], environment)
     if code != 0:
         reject("image '%s' is not available locally. Build it (uct-install Step 3b), or pass "
-               "--from-container <php container> or --image <local image with PHP 8.4+ and Node>" % image)
+               "--from-container <php container> or --image <local image with the required PHP and Node>" % image)
     return image
 
 
@@ -120,11 +120,11 @@ def scan_args(rest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--image", help="local image with PHP 8.4+ and Node "
+    parser.add_argument("--image", help="local image with the required PHP and Node "
                         "(default: " + DEFAULT_IMAGE + ")")
     parser.add_argument("--from-container", metavar="NAME",
                         help="use the image of this running container, for example your PHP container "
-                        "(it must provide PHP 8.4+ and Node); instead of --image")
+                        "(it must provide the required PHP and Node); instead of --image")
     parser.add_argument("--uct-path", help="host directory of the standalone UCT "
                         "(default: <project root>/var/commerce-upgrade/uct-standalone)")
     parser.add_argument("--project-root", default=".")
@@ -168,7 +168,7 @@ def main():
         if code != 0 and args.from_container:
             print("UCT runner hint: an application container's image often starts through an entrypoint "
                   "that uses sudo, which this runner's no-new-privileges setting blocks. If the failure "
-                  "mentions sudo or the entrypoint, use a dedicated image with PHP 8.4+ and Node "
+                  "mentions sudo or the entrypoint, use a dedicated image with the required PHP and Node "
                   "(--image, uct-install Step 3b) instead of --from-container.", file=sys.stderr)
         return code
     except subprocess.TimeoutExpired:

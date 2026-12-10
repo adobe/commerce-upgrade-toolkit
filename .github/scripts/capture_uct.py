@@ -210,7 +210,7 @@ def main():
             print("If instead the project directory inside the container is a Docker volume that is not "
                   "shared with the host (only var/ usually is), the file stays empty on the host although "
                   "the container wrote it; no sync flag helps. Run UCT through uct_runner.py with an image "
-                  "that has PHP 8.4+ and Node, for example --from-container <your PHP container>.",
+                  "that has the required PHP and Node, for example --from-container <your PHP container>.",
                   file=sys.stderr)
         if private and not published:
             print("Private audit capture retained for human review: " + private, file=sys.stderr)
