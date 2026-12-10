@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -474,7 +474,7 @@ test('next-steps reports stale files, unset choices and UCT state, and only prop
 
     mkdirSync(join(project, 'var/commerce-upgrade/uct-standalone/bin'), { recursive: true })
     writeFileSync(join(project, 'var/commerce-upgrade/uct-standalone/bin/uct'), '')
-    assert.match(nextSteps(project).steps.find((s) => s.id === 'uct').title, /external PHP 8.4 runner/)
+    assert.match(nextSteps(project).steps.find((s) => s.id === 'uct').title, /external PHP runner/)
 
     writeFileSync(join(project, '.commerce-upgrade/review/uct-prerequisite.json'), JSON.stringify({ externalRunnerExitCode: 0 }))
     rmSync(join(project, 'context'), { recursive: true })
@@ -509,7 +509,7 @@ test('next-steps does not ask to verify UCT again once a scan has produced a nor
     writeFileSync(join(project, '.github/context/upgrade-state.md'), 'fromVersion: 2.4.8-p5\ntoVersion: 2.4.9\nphase: planned\n')
     const before = nextSteps(project).steps.find((s) => s.id === 'uct')
     assert.equal(before.status, 'todo')
-    assert.match(before.title, /external PHP 8.4 runner/, 'without any scan evidence the runner check is still offered')
+    assert.match(before.title, /external PHP runner/, 'without any scan evidence the runner check is still offered')
 
     writeFileSync(join(project, '.github/context/upgrade-findings.normalized.json'), validNormalized('2.4.9', 0))
     const after = nextSteps(project)
@@ -736,6 +736,44 @@ const targetFacts = (over = {}) => ({
   matrix: { '2.4.7-p3': svc('10.4', '8.3'), '2.4.7-p4': svc('10.4', '8.3'), '2.4.8': svc('10.6', '8.4'),
     '2.4.8-p1': svc('10.6', '8.4'), '2.4.9-p1': svc('11.4', '8.4') },
   constraints: [], blockers: [], ...over })
+
+test('phpConstraintFloor reads the lowest PHP a Composer constraint accepts', () => {
+  const f = (c) => phpConstraintFloor(c)?.slice(0, 2).join('.')
+  assert.equal(f('>=7.4'), '7.4')
+  assert.equal(f('>=8.4'), '8.4')
+  assert.equal(f('^8.2'), '8.2')
+  assert.equal(f('~8.1.0 || ~8.2.0 || ~8.3.0'), '8.1', 'the lowest alternative wins')
+  assert.equal(f('>=8.1 <8.5'), '8.1', 'an upper bound does not raise the floor')
+  assert.equal(f('8.3.*'), '8.3')
+  assert.equal(f('*'), '0.0')
+  assert.equal(phpConstraintFloor(''), null)
+  assert.equal(phpConstraintFloor(undefined), null)
+})
+
+test('uctPlatform takes the PHP floor from the installed lock, not from a UCT version it assumes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'uct-platform-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { php: '>=7.4' } }))
+    const noLock = uctPlatform(dir, { phpVersion: '8.1.27' })
+    assert.deepEqual([noLock.status, noLock.requiredPhp, noLock.source, noLock.lock], ['resolved', '7.4', 'composer.json require.php', 'absent'])
+    assert.equal(noLock.runtime, 'container', 'the declared floor alone fits an older container')
+
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [
+      { name: 'symfony/console', version: 'v6.4.35', require: { php: '>=8.1' } },
+      { name: 'symfony/process', version: 'v8.0.5', require: { php: '>=8.4' } },
+      { name: 'a/none', version: '1.0.0', require: {} }] }))
+    const locked = uctPlatform(dir, { phpVersion: '8.1.27' })
+    assert.deepEqual([locked.requiredPhp, locked.source, locked.lockedBy, locked.runtime], ['8.4', 'composer.lock', 'symfony/process v8.0.5', 'external-runner'])
+    assert.equal(uctPlatform(dir, { phpVersion: '8.4.1' }).runtime, 'container', 'a container at the floor needs no separate runner')
+    assert.equal(uctPlatform(dir).runtime, undefined, 'no container PHP given, no runtime verdict')
+
+    writeFileSync(join(dir, 'composer.lock'), 'not json')
+    assert.deepEqual([uctPlatform(dir).requiredPhp, uctPlatform(dir).lock], ['7.4', 'invalid'])
+    assert.throws(() => uctPlatform(dir, { phpVersion: '8.4; rm' }), /bad --php/)
+    rmSync(join(dir, 'composer.json'))
+    assert.equal(uctPlatform(dir).status, 'unreadable')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
 
 test('with no target the recommendation is the smaller jump unless the newest release adds nothing riskier', () => {
   const r = recommendTarget(targetFacts())
