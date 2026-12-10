@@ -57,7 +57,7 @@ do not change CSS, LESS or JS.
 
 ## Classify complexity
 
-Apply Section 1 to every module, package, patch and service row (Small, Medium, High or
+Apply Section 1 to every module, package, patch and service row (Low, Medium, High or
 UNKNOWN, each with a reason), as suggestions for human confirmation.
 
 ## Write the data file
@@ -108,21 +108,144 @@ version tokens and escaped excerpts enter reports. Unknown stays visible: `UNKNO
 
 ## 1. Complexity model (no numbers)
 
-Three complexity levels only. No effort points, hours, days, sprints, velocity, costs or
-calendar durations anywhere.
+Complexity is a **tier**, never an effort estimate. Four values only: **Low**, **Medium**,
+**High** and **Unknown**. No effort points, hours, days, sprints, velocity, costs or calendar
+durations anywhere. Each tier is placed by the test question, using the findings in the
+assessment artifacts.
 
-| Level | Criteria (any one is enough to place an item at or above the level) |
-|-------|----------------------------------------------------------------------|
-| **Small** | Simple configuration change or mechanical replacement (for example a deprecated call with a documented replacement, a removed unused module). No business logic. No database schema impact. |
-| **Medium** | Touches business logic. Database schema impact is minimal or absent. A removed/changed core API that needs a local redesign but no new integration. |
-| **High** | Business logic **and** database schema change; or any external/third-party integration impact; or payment, authentication, authorization or encryption code; or a blocked component with no known compatible release. |
+| Tier | Meaning | Test question |
+|------|---------|---------------|
+| **Low** | Mechanical, no business logic, no schema. | Is there a documented replacement I can apply without thinking? |
+| **Medium** | Business logic is touched, schema impact minimal or absent, local redesign but no new integration. | Does a developer need to redesign behaviour? |
+| **High** | Logic plus schema, an external integration, payment, authentication, authorization or encryption, or no compatible release. | Could it break money, access, data or an integration? |
+| **Unknown** | Not enough evidence. Not a rating of effort. | What evidence is missing, and who supplies it? |
 
-- A module's complexity is the highest level among its findings.
-- Escalate one level when a finding is in PCI/auth-flagged code (never below High for
-  payment/authentication/encryption).
-- Mechanical findings fixable by a documented replacement stay **Small** even when many.
-- Insufficient evidence: record `UNKNOWN` and list what is needed; never default to Small.
-- Every rating records its **reason** (which criterion applied).
+Any one criterion is enough to place an item at or above that tier.
+
+### 1.1 Low: mechanical, no business logic, no schema
+
+| Area | Example | Why Low |
+|------|---------|-----------|
+| UCT / PHP | `$block->escapeHtml()` replaces a removed template helper | Documented replacement, one-to-one |
+| UCT / PHP | A deprecated `Magento\Framework\...` class reference swapped for its successor | Mechanical rename |
+| UCT / PHP | Method signature gains a typed parameter, no behaviour change | Mechanical fix |
+| Config | `di.xml` preference or argument attribute updated for the new release | Configuration only |
+| Cleanup | Removing an unused or disabled custom module | No logic touched |
+| Third-party | Extension has a compatible release; the upgrade is a version bump | No code change |
+| Patch | Patch already included upstream, so it is dropped (`DROP`) | Nothing to rework |
+| Service | MariaDB or OpenSearch minor bump within the supported matrix | Version change only |
+| Volume | 200 deprecated-call replacements across a module | Many mechanical findings still stay Low |
+
+### 1.2 Medium: touches business logic, schema impact minimal or none
+
+| Area | Example | Why Medium |
+|------|---------|------------|
+| UCT / PHP | A plugin on a core class whose method signature changed, so the interception logic must be adjusted | Local redesign, no new integration |
+| UCT / PHP | A custom model extending a core model that changed its constructor or behaviour | Behavioural impact |
+| UCT / PHP | An observer relying on an event whose payload changed | Logic rework |
+| Third-party | Compatible release exists but needs config or data migration | Beyond a version bump |
+| Patch | Patch applies with offsets and the patched code is business logic (`KEEP_AND_REBASE`) | Needs re-testing of logic |
+| Patch | Patch no longer applies but is still needed (`REWORK`), non-sensitive code | Rework required |
+| Service | PHP minor or major jump, which brings code compatibility work | Wide code review needed |
+| DB | Adding a column through `db_schema.xml` on a custom table, no logic change | Minimal schema impact |
+
+### 1.3 High: logic and schema together, integrations, sensitive code, or a blocker
+
+| Area | Example | Why High |
+|------|---------|----------|
+| DB + logic | A custom order-export module changes `db_schema` and the logic that writes to it | Logic and schema |
+| DB | A module redeclares columns on a core table such as `sales_order` | Core-table risk (proposed rule) |
+| Integration | Custom ERP, PIM or WMS sync calling external APIs | External integration impact |
+| Integration | Shipping-rate carrier with a third-party API client | External integration impact |
+| Payment | A custom payment method or a plugin on a payment-gateway class | Payment code, never below High |
+| Auth | Custom admin login, token or ACL logic, such as a plugin on authorization | Authentication or authorization code |
+| Encryption | Code handling crypt keys, stored credentials or encrypted config values | Encryption code |
+| Third-party | An abandoned extension with no compatible release | Blocked |
+| Third-party | An extension modified in place under `app/code` with no vendor equivalent | Cannot be upgraded cleanly (proposed rule) |
+| Service | Search engine change, for example Elasticsearch to OpenSearch | Platform-level change (proposed rule) |
+| Escalation | A Medium finding inside PCI or auth-flagged code | One-level escalation, never below High |
+
+Rules marked "proposed rule" are applied as written until the maintainers revise them.
+
+### 1.4 Unknown: not enough evidence (not a tier of effort)
+
+| Example | Required to resolve |
+|---------|---------------------|
+| Paid extension, vendor has not published compatibility | Client supplies the version or vendor confirmation |
+| Source unreadable or quarantined UCT record | Human review of the record |
+| Patch with no dry-run result (`REVIEW`) | Dry-run against the target release |
+| Service manifest absent from the host | Verified Cloud service values |
+
+### 1.5 Classification rules
+
+- An item's tier is the highest tier any of its findings reaches. A module's tier is the
+  highest tier among its findings.
+- Volume never raises a tier: mechanical findings fixable by a documented replacement stay
+  **Low** even when many.
+- Escalate one level when a Low or Medium finding is in PCI/auth-flagged code; payment,
+  authentication, authorization and encryption code is never below High.
+- Sensitivity must be **confirmed**: set `sensitive: true` on a row only after the code is
+  reviewed (for example a payment method, a plugin on a payment gateway or authorization
+  class, token/ACL logic, or crypt-key handling). A directory or module name containing
+  "auth", "token" or "payment" is only a hint: it never changes the tier, and the summary
+  lists the row as "Sensitivity unconfirmed" so a human can confirm or clear it with
+  `sensitive: true` / `false`.
+- Patch actions map to tiers: `DROP` is Low; `KEEP` is Low unless the patched code is
+  business logic, then Medium; `KEEP_AND_REBASE` and `REWORK` are Medium (High in
+  PCI/auth-flagged code); `REVIEW` is Unknown. A patch whose dry-run outcome is
+  `UNABLE_TO_VALIDATE` is Unknown, except `DROP` and `UPGRADE_PACKAGE`, which need no dry-run.
+- `UPGRADE_PACKAGE` is Low only when the package is replaced by a compatible version with no
+  significant migration or customization. Record `breakingChanges`, `customized` or
+  `migrationRequired` as `true` on the row when the package changelog or the project shows any
+  of them; the patch is then at least Medium, and High in PCI/auth-flagged code.
+- **Unknown is never Low.** Without evidence record `UNKNOWN`, name the evidence needed and
+  who supplies it, and never infer a tier from absence of findings. An unscanned, unreadable,
+  quarantined or unfetched source is Unknown, not "no findings".
+- Every rating records its **reason** (which criterion applied) and its evidence references
+  (artifact and row). A rating without evidence is Unknown.
+
+### 1.6 Per-area and overall rollup
+
+The report opens with a complexity summary table, one row for each of the five assessment
+areas, then an overall row. The table shows the tier, a one-sentence justification built from
+the artifact counts, and the evidence it rests on.
+
+| Area | Built from |
+|------|-----------|
+| Code Compatibility | PHP compatibility (3.1) and Commerce/UCT compatibility (3.2) rows |
+| Cloud Services | Service rows (3.3) |
+| Third-Party Modules | Third-party package rows |
+| Custom Modules | Custom module rows |
+| Patches | Patch rows, using the action mapping above |
+
+Area rollup (applied identically to every area):
+
+1. **No evidence at all** (section not assessed, or no rows although items exist): the area is
+   **Unknown**; the justification names the missing artifact.
+2. **Any High item**: the area is **High**. Name the High driver first, then note any Unknown
+   items so they stay visible.
+3. **Otherwise any Medium item**: the area is **Medium**; note any Unknown items.
+4. **Otherwise any Unknown item**: the area is **Unknown**, never Low; name the evidence
+   needed to resolve it.
+5. **Otherwise (all items Low, with evidence)**: the area is **Low**.
+6. A section genuinely assessed with zero items is **Low** only when the artifact records
+   that the check ran; "not assessed" is Unknown.
+
+Evidence status: a section is "assessed" when its artifact records that the check ran. Every
+section may carry `status: "assessed" | "not-assessed"`; `assessed` with no rows is the only way
+to record "checked, zero items". A section with neither rows nor an `assessed` status, or with
+`not-assessed`, is missing evidence and counts as Unknown. Code Compatibility combines
+PHP and Commerce (UCT) evidence; a quarantined UCT record counts as an Unknown item.
+
+Overall upgrade complexity:
+
+- The overall tier is the highest area tier by this order: High, Medium, Unknown, Low.
+  Unknown ranks above Low so incomplete data can never produce an optimistic result.
+- If any area is Unknown, the overall row states that explicitly and lists those areas, even
+  when another area already makes the overall High or Medium.
+- The overall row is Low only when all five areas are assessed and Low.
+- The overall justification lists the drivers (the areas and findings that set the tier).
+  It adds no effort, duration or cost figures.
 
 ## 2. Hosting profiles
 
@@ -140,7 +263,7 @@ responsibility; say so.
 ## 3. Section procedures
 
 Each section writes one object into the assessment data (Section 5). Every table row has a
-`complexity` (Small/Medium/High/UNKNOWN) with a `reason`, plus evidence references.
+`complexity` (Low/Medium/High/UNKNOWN) with a `reason`, plus evidence references.
 
 ### 3.1 PHP compatibility
 
@@ -241,7 +364,7 @@ Each section writes one object into the assessment data (Section 5). Every table
 - Cloud profile: Adobe applies service changes through Support tickets in every environment;
   open the ticket at least 30 days before each enforcement date and validate on a non-production
   environment first. On-premises profile: note operator responsibility. Rate complexity per
-  service (a migration with custom search code is High; a self-serviceable minor bump is Small).
+  service (a migration with custom search code is High; a self-serviceable minor bump is Low).
 
 ### 3.4 Core upgrade
 
@@ -503,9 +626,17 @@ Status, Required, Compatible, Findings (UCT / PHP) and Comments).
 
 ## 4. Complexity summary
 
-Report counts per level (Small/Medium/High/UNKNOWN) for custom modules, third-party
-packages, patches and services, plus an overall assessment statement that lists the
-drivers. Counts of items are allowed; effort numbers are not.
+Place the complexity summary table (Section 1.6) at the top of the report, directly under the
+header and before the tabs. There is no separate "Evidence status and blockers" section: evidence status and gaps live in the summary table and in each chapter (see Section 6). Report the tier for each of the five areas and
+the overall tier, each with its justification, plus counts per tier
+(Low/Medium/High/UNKNOWN) for custom modules, third-party packages, patches and services.
+Counts of items are allowed; effort numbers are not.
+
+The tiers are computed, never hand-written: run `assess_tools.mjs rollup` and copy its
+`summary` into `complexitySummary` in the data file. The helper applies Section 1.5 and 1.6
+to the recorded rows, raising (never lowering) a row's tier for blocked or modified-in-place
+third-party packages, search-engine migrations, patch-action mapping, unvalidated patches and
+rows with a confirmed `sensitive: true` flag.
 
 ## 5. Assessment data model
 
@@ -535,6 +666,10 @@ only):
     "delivery": { "phases": [], "risks": [], "clientDecisions": [], "branching": [] }
   },
   "complexity": { "small": 0, "medium": 0, "high": 0, "unknown": 0, "drivers": [] },
+  "complexitySummary": {
+    "areas": { "codeCompatibility": {}, "cloudServices": {}, "thirdParty": {}, "customModules": {}, "patches": {} },
+    "overall": {}
+  },
   "gaps": [],
   "complianceRationale": { "rows": [], "warnings": [] }
 }
@@ -544,6 +679,13 @@ only):
 `compliance` result of `recommend-target`. The report shows it as a "Compliance rationale" sub-section at the top of chapter 5 (no new tab), with one row
 per constraint (component, minimum, source, deadline, installed state, resolved version and state) and the
 deadline warnings. Schema version 1 consumers ignore it.
+
+`complexitySummary` holds, for each of the five areas and for `overall`, a `tier`
+(`Low|Medium|High|UNKNOWN`), a `reason`, and `evidenceRefs` (JSON paths of the rows behind the
+tier); areas also carry per-tier `counts`. Copy it from the `rollup` output; `validate` rejects a
+tier that differs from the one the rows produce. It is additive: schema version 1 consumers ignore it.
+Optional row fields used by the rollup: `sensitive`, `businessLogic`, `breakingChanges`,
+`customized`, `migrationRequired` (patches), `modifiedInPlace` (third-party).
 
 `gaps` lists every `NOT ASSESSED`/`UNKNOWN`/`BLOCKED` item and why; the report must show it.
 For `commerceCompatibility.status: not-assessed`, `scanMode`, both run references and `quarantineCount`
@@ -555,8 +697,9 @@ Read-only helper (routine scope, dependency-free, no network): `node .github/scr
 - `diff-uct <baseline.json> <target.json>` compares normalized accepted finding arrays by
   `code + file + strict symbol`; wording, type and line shifts are ignored, duplicate counts
   preserved. Raw findings without validated identity fields are rejected.
-- `rollup <upgrade-assessment.json>` recomputes the complexity counts and patch-action totals.
-- `validate <upgrade-assessment.json>` rejects effort/duration fields, invalid enums, missing reasons, count mismatches and `UNKNOWN` rows without `gaps`.
+- `rollup <upgrade-assessment.json>` recomputes the complexity counts and patch-action totals and
+  derives the per-area and overall complexity `summary` (Section 1.6) from the recorded rows.
+- `validate <upgrade-assessment.json> [--require-summary]` rejects effort/duration fields, invalid enums, missing reasons, count mismatches, `UNKNOWN` rows without `gaps` and a `complexitySummary` whose tiers differ from the rows. `complexitySummary` stays optional for older data files; `--require-summary` additionally fails when it is absent, and is mandatory before generating any new assessment report.
 - `uct-prerequisite <live-probe-results.json>` classifies live help/version exit codes and
   the human installation/incomplete-report outcome; it never runs probes or installs tools.
 
@@ -572,12 +715,30 @@ reporting it as saved:
 - HTML: `.github/reports/upgrade-assessment-{date}.html`
 
 Start from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html` and follow `report-branding`'s
-"Shared HTML layout" and branding rules (title metadata, evidence-status banner and a visible
-plain-language blocker/gap summary before the chapters; branding adds no assessment procedure):
+"Shared HTML layout" and branding rules (title metadata with the report status in the header meta line; no evidence-status banner and no
+separate blocker section; branding adds no assessment procedure):
 full width, one tab per chapter (1-5) and filter chips on the larger tables (1.1/1.2 by severity
 and module/domain, 3 by decision, 4 by status, 5 by action) via `data-<key>` attributes on each
 row. Filters are display-only: every row stays in the DOM and prints. The template's
 existing print rules apply; no separate print document or PDF is generated.
+
+The **complexity summary table** is the first block under the header, above the chapters
+and outside the tabs: columns `Assessment Area | Upgrade Complexity | Summary / Key
+Findings`, one row per area (Code Compatibility, Cloud/Platform Services, Third-Party Modules,
+Custom Modules, Patches) then `Overall Upgrade Complexity`, filled from `complexitySummary` into
+`{{COMPLEXITY_SUMMARY_ROWS}}` with tier badges (`low|medium|high|unknown`). Show Unknown as
+"Unknown", never as Low. If `complexitySummary` is missing the report is blocked (`validate --require-summary` fails).
+
+**Populating `{{COMPLEXITY_SUMMARY_ROWS}}` (documentation agent).** Use only `complexitySummary` from the
+validated data file; never recompute, reword tiers or infer one from other sections. Emit exactly six
+`<tr>` elements in this order: Code Compatibility (`areas.codeCompatibility`), the services area
+(`areas.cloudServices`, labelled with `{{SERVICES_TAB_LABEL}}`), Third-Party Modules (`areas.thirdParty`),
+Custom Modules (`areas.customModules`), Patches (`areas.patches`), then `Overall Upgrade Complexity`
+(`overall`; its row text in `<strong>`). Each row is
+`<tr><td>{label}</td><td><span class="badge {low|medium|high|unknown}">{Low|Medium|High|Unknown}</span></td><td>{reason}</td></tr>`.
+Escape `reason` as HTML text. Append the evidence refs as a muted `<small>` line only when present.
+Do not drop an area or collapse Unknown into Low; an area absent from `complexitySummary` blocks
+generation. No effort, hour, day or cost figures.
 
 Client-facing structure (PM template): an intro paragraph ("This report summarizes the findings
 of the upgrade analysis of <project> from <from> to <to>, and the required changes to both custom
@@ -587,13 +748,13 @@ UCT Not assessed** and put its reason/manual follow-up in the Commerce compatibi
 not label the report clean or ready to upgrade; empty rows mean unavailable findings, not no issues.
 
 1. **Code Compatibility Assessment** — 1.1 PHP target version compatibility
-   (`# | Severity | Module | File:Line | Effort | Issue`); 1.2 Adobe Commerce target version
+   (`# | Severity | Module | File:Line | Issue`); 1.2 Adobe Commerce target version
    compatibility, UCT critical-only differential (`# | Severity | UCT Code | Module | Domain |
-   File:Line | Effort | Issue`) with a short legend of critical codes. Precede it with a boundary
+   File:Line | Issue`) with a short legend of critical codes. Precede it with a boundary
    note (version pair, scan mode, critical-only scope) and a domain summary table
    (`Domain | Findings | Highest severity`), counted from the same rows.
 2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
-   profile) — `Service | Current Version | Upgrade Version | Comments`, a brief per-service
+   profile) — `Service | Current Version | Upgrade Version | Complexity | Comments`, a brief per-service
    list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
    the support-ticket note (open 30 days before enforcement, validate on non-production
    first). When the source is not a Cloud template (`hostingProfile: on-premises`), use the
@@ -603,12 +764,15 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    only when the user confirms a Cloud hosting profile; label it as a package signal.
 3. **Third-Party Module Compatibility** — `# | Package | Domain | Purpose | Installed |
    Target (resolved by Composer) | Composer | Commerce (UCT) | PHP | Evidence | Decision |
-   Effort | Risk` — rendered as a compact fixed-layout table (`table-layout: fixed` with a
+   Complexity` — rendered as a compact fixed-layout table (`table-layout: fixed` with a
    `colgroup`; no `nowrap` on long text): Package cell = name plus a small Purpose · Domain
    line; Target (Composer) = version badge or a short `Not resolved` badge with a numbered
-   footnote below the table carrying the reason (never the long reason in the cell); Decision and
-   Effort stacked in one cell; Evidence folded under Risk as a small muted line. In this chapter a
-   row rated `UNKNOWN` shows **Human review** (never "Unknown") as both its Effort and its Risk badge;
+   footnote below the table carrying the reason (never the long reason in the cell); every row
+   emits exactly nine cells matching the nine header columns, so an unresolved package still
+   renders its Composer, Commerce (UCT) and PHP cells (`Not assessed` badge); a missing cell shifts
+   every later column and breaks the table; Decision in
+   its own cell; Evidence folded under Complexity as a small muted line. In this chapter every row shows its
+   tier (Low|Medium|High|Unknown) as the Complexity badge; an `UNKNOWN` row shows **Unknown**, never Low;
    the small text gives the cause (`reason`) and the next step (`followUp`), the footnote is its
    `composerDetail`, and the badge is never styled as a pass. Hop reports
    repeat the Target table with the same footnote pattern. Composer, Commerce (UCT) and PHP are
@@ -619,9 +783,9 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    PHPStan), and the decision legend. Never present a resolved version as compatible unless its
    UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
-   Target Compatible | Findings (UCT/PHP) | Effort | Comments`, with a short legend. Purpose is the AI-generated business-capability summary from 3.6, never a component list.
+   Target Compatible | Findings (UCT/PHP) | Complexity | Comments`, with a short legend. Purpose is the AI-generated business-capability summary from 3.6, never a component list.
 5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
-   Applies to <target> | Action | Effort | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
+   Applies to <target> | Action | Complexity | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
    per recommendation and validation outcome, the validation environment and limitations, and
    a short "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and
    wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
@@ -632,23 +796,43 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
 project as Cloud only when the hosting profile is Cloud. If the source is not a Cloud
 template, no section, row, note or link in either report may assume Cloud infrastructure.
 
-Effort is displayed as XS/S/M/L, mapped from the data model: Small→S (XS for a trivial
-one-line mechanical change), Medium→M, High→L; `UNKNOWN` stays `UNKNOWN`. Never hours,
-days or costs.
+The client report has no Effort column or XS/S/M/L labels. Complexity appears only as the
+tier in the summary table; never hours, days or costs.
 
 **Table layout.** Tables span the full page width (fluid container, no max-width; `width:100%`
-inside an `overflow-x:auto` wrapper); short columns (`#`, versions, Effort,
+inside an `overflow-x:auto` wrapper); short columns (`#`, versions,
 Composer/Commerce/PHP values) use `white-space:nowrap` so long text takes the remaining width.
 
 **Do not render in the client report** (they stay in `upgrade-assessment.json` for the
 team): Introduction with purpose/audience/context/objective, core-upgrade narrative,
-Composer/dev-dependency changes, complexity summary and delivery outline, open-items
+Composer/dev-dependency changes, per-tier count tables and delivery outline, open-items
 chapter, data-source/hash table, debt-category tables, quarantine counters, Reason and
 deadline columns, version-discrepancy callouts, internal PM notes ("notes on adapting",
 placeholders, sample-report lists) and process commentary. Omitting technical quarantine
-counters never omits the quarantine blocker: retain it in the plain-language summary.
+counters never omits the quarantine blocker: retain it in the chapter 1 area-complexity block and the summary table.
 Unresolved gaps retain `UNKNOWN`/`Not assessed`, the reason and follow-up in the relevant
-row's Comments and in the visible summary; never hide them behind collapsed detail.
+row's Comments and in the chapter's area-complexity block; never hide them behind collapsed detail.
+
+**No separate evidence banner (hard rule).** Always build the HTML from the template, never by editing or
+copying a previous report: an earlier report may still contain an `evidence-banner` block, a
+`status-chips` row or a "Plain-language blockers and gaps" list, and none of these may be carried over. Before
+saving, confirm the HTML contains no `evidence-banner`, `status-chips` or "Evidence status and blockers" text
+(the CSS rule may remain) and move any gap it listed into the matching area-complexity block. The report has no "Evidence status and blockers" section. Its
+content is carried by: the header status (`{{REPORT_STATUS}}`, for example "Incomplete evidence"); the
+summary table (each area's tier and reason, and the overall row naming every Unknown area); and a
+per-chapter area-complexity block placed directly under each chapter title.
+
+**Area-complexity blocks** (`{{CODE_AREA_COMPLEXITY}}`, `{{SERVICES_AREA_COMPLEXITY}}`,
+`{{THIRDPARTY_AREA_COMPLEXITY}}`, `{{CUSTOM_AREA_COMPLEXITY}}`, `{{PATCH_AREA_COMPLEXITY}}`): one
+tier badge (`areas.<key>.tier`) plus its `reason`, followed by a short bullet list of that area's
+evidence gaps and blockers in plain language (what is missing and the follow-up), taken from the
+assessment `gaps`, the quarantine count and the section status. Gaps that used to sit in the banner
+move to the chapter they belong to (UCT/PHPStan coverage and quarantine to chapter 1, unverified
+services to chapter 2, unanalysed packages and credentials to chapter 3, source-derived purposes to
+chapter 4, dry-run limits to chapter 5). Never state or imply the upgrade is ready; keep the
+closing "not proof of production readiness" line. Each row in chapters 2-5 carries its own tier
+(Low|Medium|High|Unknown) in the Complexity column; chapter 1 findings keep severity and use the
+area block for the tier. No effort, hour, day or cost figures.
 End with one line: "This
 assessment reflects the analysis performed and is not proof of production readiness." and
 the footer "Generated by Adobe Commerce Upgrade Toolkit".

@@ -36,6 +36,9 @@ body { font-family: var(--report-font); background: var(--report-background); co
 .header h1 { margin: 0 0 4px 0; font-size: 22px; }
 .header .meta { color: var(--report-muted); font-size: 13px; }
 .pill { display: inline-block; padding: 3px 12px; border-radius: 999px; font-weight: 600; font-size: 12px; background: #dbeafe; color: #1d4ed8; margin-left: 10px; vertical-align: middle; }
+.area-complexity { margin: 8px 0 14px 0; font-size: 13px; }
+.area-complexity .badge { margin-right: 8px; }
+.area-complexity ul { margin: 6px 0 0 18px; padding: 0; }
 .evidence-banner { background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; padding: 12px 18px; margin: 16px 28px 0 28px; border-radius: 6px; font-size: 13px; }
 .evidence-banner strong { display: block; margin-bottom: 4px; font-size: 13.5px; }
 .note { border-left: 4px solid #eb1000; background: #f7f7f7; padding: 8px 12px; margin: 8px 0; }
@@ -57,9 +60,14 @@ th { background: #fafafa; font-size: 12px; text-transform: uppercase; letter-spa
 .badge.critical { color: #b91c1c; background: #fee2e2; }
 .badge.high { color: #9a3412; background: #ffedd5; }
 .badge.medium, .badge.deprecated { color: #92400e; background: #fef3c7; }
-.badge.low { color: #1d4ed8; background: #dbeafe; }
 .badge.ok { color: #166534; background: #dcfce7; }
 .badge.unknown { color: #505050; background: #f5f5f5; }
+.badge.low { color: #166534; background: #dcfce7; }
+.complexity-summary { background: var(--report-surface); border: 1px solid var(--report-border); border-radius: 6px; padding: 12px 18px 14px 18px; margin: 16px 28px 0 28px; }
+.complexity-summary h2 { margin: 0 0 2px 0; font-size: 15px; }
+.complexity-summary table { margin-top: 6px; }
+.complexity-summary tr.overall td { font-weight: 700; background: #fafafa; border-top: 2px solid var(--report-border); }
+.complexity-summary .legend { font-size: 12px; color: var(--report-muted); margin: 8px 0 0 0; }
 .filters { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 14px; }
 .filter-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .filter-group > span { font-size: 12px; color: var(--report-muted); font-weight: 600; }
@@ -87,11 +95,17 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   <div class="meta"><strong>{{REPORT_STATUS}}</strong> — Pre-upgrade compatibility assessment (customer-facing, read-only)</div>
 </div>
 
-<!-- Evidence status and blockers: always visible, outside the tabs -->
-<div class="evidence-banner">
-  <strong>Evidence status and blockers</strong>
-  <div class="status-chips">{{STATUS_CHIPS}}</div>
-  {{BLOCKER_SUMMARY}}
+<!-- Complexity summary: first block under the header, outside the tabs. One row per area (Code Compatibility,
+     {{SERVICES_TAB_LABEL}}, Third-Party Modules, Custom Modules, Patches) then the overall row, copied from
+     complexitySummary in upgrade-assessment.json. Tier badge class: small | medium | high | unknown; label
+     "Low", "Medium", "High" or "Unknown". Unknown is never shown as Low. No effort or duration figures. -->
+<div class="complexity-summary" id="complexity-summary">
+  <h2>Upgrade complexity summary</h2>
+  <table class="fixed">
+    <thead><tr><th style="width:20%">Assessment Area</th><th style="width:14%">Upgrade Complexity</th><th>Summary / Key Findings</th></tr></thead>
+    <tbody>{{COMPLEXITY_SUMMARY_ROWS}}</tbody>
+  </table>
+  <p class="legend">Low: mechanical, no business logic, no schema. Medium: business logic touched, schema impact minimal or none. High: logic plus schema, an external integration, payment, authentication or encryption code, or no compatible release. Unknown: not enough evidence (never treated as Low). An area takes the highest tier among its items; the overall tier takes the highest area tier (High, then Medium, then Unknown, then Low).</p>
 </div>
 
 <div class="page">
@@ -108,52 +122,57 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   <!--
   Filter pattern (repeat per filterable table). A filter bar names its table with data-table.
   Each button sets one key; each <tr> carries the matching data-<key> attribute, e.g.
-  <tr data-severity="Deprecated" data-module="Vendor_Module" data-effort="S">.
-  Keys: severity, module, domain, effort, decision, action, status (use only what the table has).
+  <tr data-severity="Deprecated" data-module="Vendor_Module">.
+  Keys: severity, module, domain, decision, action, status (use only what the table has).
   -->
   <div class="tab-content active">
     <h2>1. Code Compatibility Assessment</h2>
+    <div class="area-complexity">{{CODE_AREA_COMPLEXITY}}</div>
     <div class="subhead">1.1 PHP target version compatibility</div>
     {{PHP_METHOD_NOTE}}
     <div class="filters" data-table="php-table">{{PHP_FILTERS}}</div>
-    <table id="php-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{PHP_ROWS}}</tbody></table>
+    <table id="php-table"><thead><tr><th>#</th><th>Severity</th><th>Module</th><th>File:Line</th><th>Issue</th></tr></thead><tbody>{{PHP_ROWS}}</tbody></table>
     <div class="subhead">1.2 Adobe Commerce target version compatibility (UCT)</div>
     <div class="note">{{BOUNDARY_NOTE}}</div>
     <table id="uct-domain-table"><thead><tr><th>Domain</th><th>Findings</th><th>Highest severity</th></tr></thead><tbody>{{UCT_DOMAIN_ROWS}}</tbody></table>
     <div class="filters" data-table="uct-table">{{UCT_FILTERS}}</div>
-    <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>UCT Code</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Effort</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
+    <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>UCT Code</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
   </div>
 
   <div class="tab-content">
     <!-- {{SERVICES_TAB_LABEL}} / {{SERVICES_TITLE}}: "Cloud Services" / "Cloud Services Upgrade" for a Cloud profile,
          otherwise "Platform Services" / "Platform Services Upgrade" with no Cloud-only content. -->
     <h2>2. {{SERVICES_TITLE}}</h2>
-    <table id="services-table"><thead><tr><th>Service</th><th>Current Version</th><th>Upgrade Version</th><th>Comments</th></tr></thead><tbody>{{SERVICES_ROWS}}</tbody></table>
+    <div class="area-complexity">{{SERVICES_AREA_COMPLEXITY}}</div>
+    <table id="services-table"><thead><tr><th>Service</th><th>Current Version</th><th>Upgrade Version</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{SERVICES_ROWS}}</tbody></table>
     {{SERVICES_NOTES}}
   </div>
 
   <div class="tab-content">
     <h2>3. Third-Party Module Compatibility</h2>
+    <div class="area-complexity">{{THIRDPARTY_AREA_COMPLEXITY}}</div>
     <div class="filters" data-table="thirdparty-table">{{THIRDPARTY_FILTERS}}</div>
-    <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision / Effort</th><th>Risk <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
+    <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision</th><th>Complexity <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
     <!-- Row cells: Package = name + small "Purpose · Domain" line; Target = version badge, or a short "Not resolved" badge
          with a numbered footnote in {{THIRDPARTY_NOTES}} (never the long reason in the cell); Composer/Commerce (UCT)/PHP =
-         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision and Effort stacked;
-         Evidence as a small muted line under Risk. data-decision on each <tr> drives the filter chips. -->
+         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision as a badge;
+         Evidence as a small muted line under Complexity (Low|Medium|High|Unknown badge from the row complexity). data-decision on each <tr> drives the filter chips. -->
     {{THIRDPARTY_NOTES}}
   </div>
 
   <div class="tab-content">
     <h2>4. Custom Modules Compatibility</h2>
+    <div class="area-complexity">{{CUSTOM_AREA_COMPLEXITY}}</div>
     <div class="filters" data-table="custom-table">{{CUSTOM_FILTERS}}</div>
-    <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Effort</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
+    <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
     {{CUSTOM_NOTES}}
   </div>
 
   <div class="tab-content">
     <h2>5. Patches Compatibility</h2>
+    <div class="area-complexity">{{PATCH_AREA_COMPLEXITY}}</div>
     <div class="filters" data-table="patch-table">{{PATCH_FILTERS}}</div>
-    <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Effort</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
+    <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
     {{PATCH_NOTES}}
   </div>
 
