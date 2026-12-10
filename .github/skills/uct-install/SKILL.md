@@ -60,7 +60,7 @@ as `not attempted`, never fabricate results.
    **"UCT is required for a completed compatibility assessment. Choose: install UCT into the
    project (agent-run Step 3 standalone install), continue with an explicitly incomplete
    report, or stop."**
-   Show exact argv/directory/environment/effects and PHP-8.4 workaround if needed.
+   Show exact argv/directory/environment/effects, including the Step 3 `--ignore-platform-req=php` fallback that runs only if Composer's PHP platform check rejects the first command.
    Choice approves only those commands. Execution failures need repair, not reinstall;
    Step 2 remains human-run.
 4. Re-probe after install; completed attempt without successful verification is failed,
@@ -112,16 +112,29 @@ Failure is not consent. After explicit approval, project root, fixed destination
 {containerPrefix} chmod +x {uctPath}/bin/uct
 ```
 
-Below verified UCT PHP requirement (3.x: 8.4), replace first command, verify via Step 3b:
+Fallback, only when Composer's PHP platform check rejects the first command (it names the package
+and the PHP it needs) and the destination is still absent or empty. It is shown in the same approval,
+never added later:
 ```bash
 {containerPrefix} composer create-project magento/upgrade-compatibility-tool {uctPath} --repository https://repo.magento.com --no-interaction --ignore-platform-req=php
 ```
 No other flags/mutations/destinations. Failure → installationOutcome failed, non-secret error,
 human repair, no retry. Only live verification permits approved mode/path state update.
 
-## Step 3b: External PHP 8.4 runner
+**Where UCT runs is decided from the installed files, not from a UCT version number.** After the
+install (or when a UCT already exists), read its PHP floor with the container's PHP version:
+```bash
+node .github/scripts/assess_tools.mjs uct-platform <host path of {uctPath}> --php <container PHP_VERSION>
+```
+`runtime: container` means UCT runs in the project container (the probe in step 1 remains the proof);
+`external-runner` means Step 3b. The floor is the highest PHP any locked package needs. It can be higher
+than UCT's own `require.php` (3.0.28 declares >=7.4 but its shipped lock includes `symfony/process` 8,
+which needs 8.4), and the Experience League prerequisites page (PHP >= 7.3) is not authoritative for 3.x.
+The result is a lower bound; a failing `uct --version` still means `execution-failed`.
 
-Use this runner when the project container's PHP is below UCT's requirement (3.x: 8.4) **or** when
+## Step 3b: External PHP runner
+
+Use this runner when the project container's PHP is below the floor `uct-platform` reports **or** when
 a container-run file capture cannot reach the host: the capture file is empty on the host although
 the container wrote it, because the project directory in the container is a Docker volume that only
 shares `var/` with the host. The runner mounts the host project read-only at its own host path, so
@@ -129,22 +142,22 @@ it needs the project source on the host and UCT under `var/commerce-upgrade/uct-
 
 Application-container images (for example Warden's) often start through an entrypoint that uses
 `sudo`, which the runner's `no-new-privileges` setting blocks, so `--from-container` can fail for that reason
-alone. Prefer a dedicated image with PHP 8.4+ and Node when one exists locally (check `docker images` for
-one, for example a local `*-uct-runner:php8.4`), and fall back to the existing image otherwise.
+alone. Prefer a dedicated image with PHP at or above the reported floor and Node when one exists locally (check
+`docker images` for one, for example a local `*-uct-runner:php8.4`), and fall back to the existing image otherwise.
 
 Prefer an image that already exists: `--from-container <php container>` runs UCT in that container's
-own image (read-only `docker inspect`; the image must provide PHP 8.4+ and Node, which UCT's
+own image (read-only `docker inspect`; the image must provide PHP at or above the reported floor and Node, which UCT's
 JavaScript checks need). Build a dedicated image only when no local image qualifies. The runner
 refuses an image that is not present locally, so `docker run` never pulls one.
 
 Ignore-current-version flag cannot bypass UCT PHP requirement. Human builds outside assessment:
 ```bash
-printf 'FROM node:22-slim AS node\nFROM php:8.4-cli\nCOPY --from=node /usr/local/bin/node /usr/local/bin/node\n' \
-  | docker build -t commerce-upgrade-uct-runner:php8.4 -
+printf 'FROM node:22-slim AS node\nFROM php:<floor>-cli\nCOPY --from=node /usr/local/bin/node /usr/local/bin/node\n' \
+  | docker build -t commerce-upgrade-uct-runner:php<floor> -
 ```
 Human resolves absent bind mount/copy to project destination before runner use.
 
-Only runner helper entry point: defaults commerce-upgrade-uct-runner:php8.4, var/commerce-upgrade/uct-standalone,
+Only runner helper entry point: defaults commerce-upgrade-uct-runner:php8.4 (pass `--image` for another floor), var/commerce-upgrade/uct-standalone,
 6g memory/3600s timeout. --image/--from-container/--uct-path need user-confirmed review; missing defaults
 trigger Step 3, not home searches. Set --context-dir .github/context (default .github/context).
 --memory/--timeout-seconds changes need resource approval.
