@@ -268,6 +268,12 @@ export const SUMMARY_AREAS = [
 ]
 const SEARCH_SERVICE = /search|elasticsearch|opensearch/i
 const clip = (v, max = 160) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+// First sentence, cut at a word boundary, for customer-facing bullets.
+const brief = (v, max = 110) => {
+  const first = String(v).split(/(?<=[.!?])\s/)[0].replace(/\.$/, '')
+  if (first.length <= max) return first
+  return `${first.slice(0, max).replace(/\s+\S*$/, '')}\u2026`
+}
 const asTier = (v) => (LEVELS.includes(v) ? v : 'UNKNOWN')
 
 function rowLabel(row, i) {
@@ -348,7 +354,18 @@ function summariseArea(label, parts) {
   const hints = items.filter((it) => it.pathHint).map((it) => it.label)
   if (hints.length) sentences.push(`Sensitivity unconfirmed (path only, rating unchanged): ${hints.slice(0, 5).join(', ')}${hints.length > 5 ? `, +${hints.length - 5} more` : ''}.`)
   const refs = drivers.map((it) => it.ref)
-  return { label, tier, reason: sentences.join(' '), counts,
+  // Customer-facing bullets: a high-level tally, the top drivers by name, then gaps. evidenceRefs stay in the data
+  // file for audit and are never printed in the report.
+  const named = []
+  for (const it of drivers) if (!/^row \d+$/.test(it.label) && !named.some((n) => n.label === it.label)) named.push(it)
+  const topDrivers = named.slice(0, 3)
+  const highlights = [items.length ? `${items.length} item${items.length === 1 ? '' : 's'} assessed: ${tally}.` : 'No items recorded.']
+  for (const it of topDrivers) highlights.push(`${it.label}: ${it.tier === 'UNKNOWN' ? 'Unknown' : it.tier} \u2014 ${brief(it.why)}`)
+  const rest = drivers.length - topDrivers.length
+  if (rest > 0) highlights.push(`${rest} more item${rest === 1 ? '' : 's'} rated Medium or above; see the detailed section.`)
+  if (missing.length) highlights.push(`Evidence needed: ${missing.join('; ')}.`)
+  if (hints.length) highlights.push(`Possible payment/authentication code to confirm: ${hints.slice(0, 5).join(', ')}${hints.length > 5 ? `, +${hints.length - 5} more` : ''}.`)
+  return { label, tier, reason: sentences.join(' '), highlights, counts,
     evidenceRefs: refs.length ? refs.slice(0, 20) : ['sections'] }
 }
 
@@ -376,7 +393,9 @@ export function complexitySummary(data) {
     .map(([t, n]) => (by(t).length ? `${n}: ${by(t).join(', ')}` : null)).filter(Boolean)
   const reason = `Highest area tier sets the overall tier (High > Medium > Unknown > Low). ${parts.join('. ')}.` +
     (unknownAreas.length && tier !== 'UNKNOWN' ? ` Unknown areas still need evidence: ${unknownAreas.join(', ')}.` : '')
-  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, unknownAreas,
+  const highlights = parts.map((p) => p.replace(/^(\w+): /, '$1 complexity: '))
+  if (unknownAreas.length && tier !== 'UNKNOWN') highlights.push(`Still needs evidence: ${unknownAreas.join(', ')}.`)
+  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, highlights, unknownAreas,
     evidenceRefs: SUMMARY_AREAS.map(([k]) => `complexitySummary.areas.${k}`) } }
 }
 
@@ -2281,9 +2300,60 @@ export function phpstanDiff(currentReport, targetReport) {
   }
 }
 
+const htmlEscape = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const STOCK_PROJECT = /^magento\/project-/
+const EDITION_PACKAGES = [
+  ['magento/product-enterprise-edition', 'Adobe Commerce'],
+  ['magento/product-community-edition', 'Adobe Commerce Open Source'],
+]
+
+function jsonFile(path) {
+  const text = safeFile(path, 16 * 1024 * 1024)
+  if (text === null) return null
+  try { return JSON.parse(text) } catch { return null }
+}
+
+// Header facts for the customer-facing assessment. Each value is detected from project files; a value that
+// cannot be established is omitted (no line, no "unconfirmed" label) instead of being shown half-known.
+export function projectHeader(projectDir) {
+  const root = resolve(projectDir)
+  const composer = jsonFile(join(root, 'composer.json'))
+  const lock = jsonFile(join(root, 'composer.lock'))
+  const assessment = jsonFile(join(root, 'context', 'upgrade-assessment.json'))
+  const state = safeFile(join(root, 'context', 'upgrade-state.md'))
+
+  let project = null
+  const name = typeof composer?.name === 'string' ? clip(composer.name, 120) : ''
+  if (name && !STOCK_PROJECT.test(name)) project = name
+  else if (typeof composer?.description === 'string') {
+    const described = clip(composer.description.replace(/\s*\([^)]*\)\s*$/, ''), 120)
+    if (described && !/^magento/i.test(described)) project = described
+  }
+
+  const hostingRaw = String(assessment?.project?.hostingProfile ?? stateField(state, 'hostingProfile') ?? '').toLowerCase()
+  const hosting = hostingRaw === 'cloud' ? 'Adobe Commerce Cloud' : hostingRaw === 'on-premises' ? 'On-premises' : null
+
+  const installed = new Set([...(lock?.packages ?? []).map((p) => p?.name), ...Object.keys(composer?.require ?? {})])
+  let edition = (EDITION_PACKAGES.find(([pkg]) => installed.has(pkg)) ?? [])[1] ?? null
+  if (!edition) {
+    const type = String(stateField(state, 'editionType') ?? '').toLowerCase()
+    edition = { enterprise: 'Adobe Commerce', cloud: 'Adobe Commerce', community: 'Adobe Commerce Open Source' }[type] ?? null
+  }
+
+  const lines = [['Project', project], ['Hosting profile', hosting], ['Edition', edition]]
+    .filter(([, value]) => value)
+    .map(([label, value]) => ({ label, value }))
+  const html = lines.map(({ label, value }) => `  <div class="meta">${label}: ${htmlEscape(value)}</div>`).join('\n')
+  return { lines, html }
+}
+
 function main(argv) {
   const [cmd, ...args] = argv
   try {
+    if (cmd === 'project-header' && args.length === 1) {
+      console.log(escaped(projectHeader(args[0])))
+      return 0
+    }
     if (cmd === 'diff-uct' && args.length === 2) {
       console.log(escaped(diffUct(readJson(args[0]), readJson(args[1]))))
     } else if (cmd === 'rollup' && args.length === 1) {

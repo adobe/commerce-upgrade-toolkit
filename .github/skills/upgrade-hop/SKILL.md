@@ -92,7 +92,7 @@ scope so every phase reuses them. Everything else is detected or defaulted:
 | Local/dev non-production | Standing profile; withdrawn only on a production signal |
 | `implementationType` | Detected from packages/themes (`hyva-themes/*`, `magento/pwa*`, `app/design`); else `~` with both storefront and API tracks |
 | Upgrade path | Direct to the target, one hop. An intermediate version only after the developer confirms it (Step 3) |
-| Project name | `composer.json` `name` labelled "auto-detected, unconfirmed"; else "Project name not confirmed" |
+| Project name | `project-header` helper (`composer.json` `name`/`description`); shown plain, omitted when not detected |
 | Module inventory | Regenerated from `app/code` |
 | Encryption decision | Stays `~`, listed as an open item; resolved by human review at `/upgrade-hop-execute` Gate 4 |
 | UCT missing | Reported as a prerequisite gap with the `uct-install` runbook; never a question |

@@ -716,28 +716,36 @@ reporting it as saved:
 
 Start from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html` and follow `report-branding`'s
 "Shared HTML layout" and branding rules (title metadata with the report status in the header meta line; no evidence-status banner and no
-separate blocker section; branding adds no assessment procedure):
+separate blocker section; branding adds no assessment procedure). `{{HEADER_META_LINES}}` is the `html` field of
+`node .github/scripts/assess_tools.mjs project-header .` (one `meta` line each for Project, Hosting profile and Edition).
+A value that cannot be detected is omitted: no empty line and no "unconfirmed"/"not confirmed" label. Package names
+and the Cloud-metapackage caveat belong in the evidence/gaps section, never in the header:
 full width, one tab per chapter (1-5) and filter chips on the larger tables (1.1/1.2 by severity
 and module/domain, 3 by decision, 4 by status, 5 by action) via `data-<key>` attributes on each
 row. Filters are display-only: every row stays in the DOM and prints. The template's
 existing print rules apply; no separate print document or PDF is generated.
 
-The **complexity summary table** is the first block under the header, above the chapters
-and outside the tabs: columns `Assessment Area | Upgrade Complexity | Summary / Key
-Findings`, one row per area (Code Compatibility, Cloud/Platform Services, Third-Party Modules,
-Custom Modules, Patches) then `Overall Upgrade Complexity`, filled from `complexitySummary` into
-`{{COMPLEXITY_SUMMARY_ROWS}}` with tier badges (`low|medium|high|unknown`). Show Unknown as
-"Unknown", never as Low. If `complexitySummary` is missing the report is blocked (`validate --require-summary` fails).
+The **complexity summary** is the first block under the header, above the chapters
+and outside the tabs. It has two parts, both filled from `complexitySummary` (never recomputed):
 
-**Populating `{{COMPLEXITY_SUMMARY_ROWS}}` (documentation agent).** Use only `complexitySummary` from the
-validated data file; never recompute, reword tiers or infer one from other sections. Emit exactly six
+1. **Overall Upgrade Complexity**, outside and above the table, into `{{OVERALL_COMPLEXITY}}`:
+   `<div class="overall-box tier-{low|medium|high|unknown}"><div class="overall-head"><span class="overall-label">Overall Upgrade Complexity</span><span class="badge {tier}">{Tier}</span></div><ul class="bullets">` of
+   `overall.highlights` `</ul></div>` (one card: tier-coloured left border, label and badge on one line, bullets below).
+2. **The table**, columns `Assessment Area | Upgrade Complexity | Key Findings`, one row per area (Code Compatibility,
+   Cloud/Platform Services, Third-Party Modules, Custom Modules, Patches) into
+   `{{COMPLEXITY_SUMMARY_ROWS}}` with tier badges (`low|medium|high|unknown`). Show Unknown as
+   "Unknown", never as Low. If `complexitySummary` is missing the report is blocked (`validate --require-summary` fails).
+
+**Populating the summary (documentation agent).** Use only `complexitySummary` from the
+validated data file; never recompute, reword tiers or infer one from other sections. Emit exactly five
 `<tr>` elements in this order: Code Compatibility (`areas.codeCompatibility`), the services area
 (`areas.cloudServices`, labelled with `{{SERVICES_TAB_LABEL}}`), Third-Party Modules (`areas.thirdParty`),
-Custom Modules (`areas.customModules`), Patches (`areas.patches`), then `Overall Upgrade Complexity`
-(`overall`; its row text in `<strong>`). Each row is
-`<tr><td>{label}</td><td><span class="badge {low|medium|high|unknown}">{Low|Medium|High|Unknown}</span></td><td>{reason}</td></tr>`.
-Escape `reason` as HTML text. Append the evidence refs as a muted `<small>` line only when present.
-Do not drop an area or collapse Unknown into Low; an area absent from `complexitySummary` blocks
+Custom Modules (`areas.customModules`), Patches (`areas.patches`). Each row is
+`<tr><td><a class="area-link" href="#tabs" onclick="goToTab({0-4});return false"><span class="area-name">{label}</span><span class="area-more">View details</span></a></td><td><span class="badge {low|medium|high|unknown}">{Low|Medium|High|Unknown}</span></td><td><ul class="bullets"><li>{highlight}</li>...</ul></td></tr>`,
+where the tab index is 0 Code Compatibility, 1 services, 2 Third-Party, 3 Custom, 4 Patches (the same order as the
+tab buttons). Escape each highlight as HTML text. Fall back to a single `reason` paragraph only when `highlights`
+is absent. **Never print `evidenceRefs`** or any data-file path such as `sections.phpCompatibility.rows[16]`; they stay in
+the data file for audit. Do not drop an area or collapse Unknown into Low; an area absent from `complexitySummary` blocks
 generation. No effort, hour, day or cost figures.
 
 Client-facing structure (PM template): an intro paragraph ("This report summarizes the findings

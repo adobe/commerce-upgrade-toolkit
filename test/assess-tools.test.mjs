@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1623,4 +1623,29 @@ test('dryRunPatch reports missing target files as UNABLE_TO_VALIDATE, not CONFLI
   const patch = join(base, 'p.patch')
   writeFileSync(patch, '--- a/none.txt\n+++ b/none.txt\n@@ -1 +1 @@\n-one\n+two\n')
   assert.equal(dryRunPatch(tree, patch).outcome, 'UNABLE_TO_VALIDATE')
+})
+
+test('projectHeader shows detected values plainly and omits what it cannot detect', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hdr-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ name: 'acme/shop', require: { 'magento/product-enterprise-edition': '2.4.0' } }))
+    const header = projectHeader(dir)
+    assert.deepEqual(header.lines, [{ label: 'Project', value: 'acme/shop' }, { label: 'Edition', value: 'Adobe Commerce' }])
+    assert.doesNotMatch(header.html, /unconfirmed|not confirmed|Hosting/i)
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ name: 'magento/project-enterprise-edition' }))
+    assert.deepEqual(projectHeader(dir).lines, [])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('complexitySummary gives customer-readable highlights without array paths', () => {
+  const d = assessedDoc()
+  d.sections.thirdParty.rows = [
+    { package: 'vendor/a', decision: 'BLOCKED', complexity: 'Low', reason: 'no compatible release' },
+    { package: 'vendor/b', decision: 'UPGRADE', complexity: 'Low', reason: 'minor bump' }]
+  const s = complexitySummary(d)
+  const tp = s.areas.thirdParty
+  assert.equal(tp.highlights[0], '2 items assessed: 1 High, 1 Low.')
+  assert.ok(tp.highlights.some((h) => h.startsWith('vendor/a: High')))
+  assert.doesNotMatch(tp.highlights.join(' '), /sections\.|\[\d+\]/)
+  assert.ok(s.overall.highlights.some((h) => /^High complexity: .*Third-Party Modules/.test(h)))
 })
