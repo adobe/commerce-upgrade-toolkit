@@ -1,5 +1,6 @@
 ---
 name: upgrade-uca-scan
+user-invocable: false
 description: "Normalize and analyse Upgrade Compatibility Tool (UCT/UCA) findings, retaining quarantine before research/fixes."
 ---
 

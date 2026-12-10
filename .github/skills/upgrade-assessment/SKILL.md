@@ -1,5 +1,6 @@
 ---
 name: upgrade-assessment
+user-invocable: false
 description: "Assess phase specification for `/upgrade-hop`: evidence collection order, complexity classification, the assessment data file and the HTML report. Read-only. Not a command: `/upgrade-hop` applies it (its Phase 1)."
 ---
 
