@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1648,4 +1648,47 @@ test('complexitySummary gives customer-readable highlights without array paths',
   assert.ok(tp.highlights.some((h) => h.startsWith('vendor/a: High')))
   assert.doesNotMatch(tp.highlights.join(' '), /sections\.|\[\d+\]/)
   assert.ok(s.overall.highlights.some((h) => /^High complexity: .*Third-Party Modules/.test(h)))
+})
+
+test('assess-progress resumes at the first unresolved step and keeps going past an approval wait', () => {
+  const evidence = ASSESS_STEPS.slice(0, 9)
+  const fresh = assessProgress({ steps: {} })
+  assert.equal(fresh.next, 'platformServices')
+  assert.equal(fresh.complete, false)
+
+  const steps = Object.fromEntries(evidence.map((id) => [id, { status: 'done' }]))
+  steps.thirdParty = { status: 'awaiting-approval', reason: 'composer_probe resolve needs exact-action approval' }
+  const waiting = assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' })
+  assert.equal(waiting.next, null, 'finalization never starts while evidence is unresolved')
+  assert.deepEqual(waiting.waitingOn.map((w) => w.id), ['thirdParty'])
+
+  steps.thirdParty = { status: 'gap', reason: 'approval declined' }
+  const finalizing = assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' })
+  assert.equal(finalizing.next, 'dataFile')
+  assert.deepEqual(finalizing.gaps, [{ id: 'thirdParty', reason: 'approval declined' }])
+
+  for (const id of ASSESS_STEPS.slice(9)) steps[id] = { status: 'done' }
+  assert.equal(assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' }).complete, true)
+})
+
+test('assess-progress rejects bad input and treats a different target as a fresh start', () => {
+  assert.throws(() => assessProgress({ steps: { nope: { status: 'done' } } }), /unknown step/)
+  assert.throws(() => assessProgress({ steps: { patches: { status: 'gap' } } }), /needs a non-empty reason/)
+  assert.throws(() => assessProgress({ steps: { report: { status: 'maybe' } } }), /status must be/)
+  const stale = assessProgress({ target: '2.4.8', steps: { platformServices: { status: 'done' } } }, { target: '2.4.9' })
+  assert.equal(stale.stale, true)
+  assert.equal(stale.next, 'platformServices')
+})
+
+test('assess-progress works from the command line; a missing file means start fresh', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'assess-progress-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const missing = spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'none.json'), '--target', '2.4.9'], { encoding: 'utf8' })
+    assert.equal(missing.status, 3, missing.stderr)
+    assert.equal(JSON.parse(missing.stdout).next, 'platformServices')
+    assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'none.json'), '--target', 'bad'], { encoding: 'utf8' }).status, 1)
+    writeFileSync(join(dir, 'p.json'), JSON.stringify({ steps: Object.fromEntries(ASSESS_STEPS.map((id) => [id, { status: 'done' }])) }))
+    assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'p.json')], { encoding: 'utf8' }).status, 0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

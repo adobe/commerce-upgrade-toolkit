@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs diff-uct <baseline.json> <target.json>
 //   node assess_tools.mjs rollup   <upgrade-assessment.json>
 //   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
+//   node assess_tools.mjs assess-progress <upgrade-assessment.partial.json> [--target X.Y.Z[-pN]]   (Assess checkpoint: the next unresolved step, approvals being waited on and gaps; a missing file means start fresh; reads only; exit 0 = complete, 3 = more to do or waiting)
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
@@ -1914,6 +1915,47 @@ export function nextTask(doc, { only = null } = {}) {
   return { ...base, status: 'ready', task: view(ordered[0]) }
 }
 
+// Assess-phase progress: the assessment is long and approval-gated, so evidence is checkpointed in
+// context/upgrade-assessment.partial.json after each step. A rerun resumes at the first unresolved step instead of
+// restarting, and the phase is complete only when every step, through the verified report, is resolved. Reads only.
+export const ASSESS_STEPS = ['platformServices', 'phpCompatibility', 'commerceCompatibility', 'thirdParty', 'customModules',
+  'patches', 'composer', 'coreDelivery', 'projectContext', 'dataFile', 'rollup', 'validate', 'report', 'readBack']
+const ASSESS_STEP_STATUSES = ['done', 'gap', 'awaiting-approval', 'blocked']
+
+export function assessProgress(doc, { target = null } = {}) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('progress file must be a JSON object')
+  const steps = doc.steps ?? {}
+  if (typeof steps !== 'object' || Array.isArray(steps)) throw new Error('steps must be an object')
+  for (const [id, entry] of Object.entries(steps)) {
+    if (!ASSESS_STEPS.includes(id)) throw new Error(`unknown step: ${id}`)
+    if (!entry || !ASSESS_STEP_STATUSES.includes(entry.status)) throw new Error(`steps.${id}.status must be one of ${ASSESS_STEP_STATUSES.join(', ')}`)
+    if (entry.status !== 'done' && !(typeof entry.reason === 'string' && entry.reason.trim())) throw new Error(`steps.${id} needs a non-empty reason`)
+  }
+  const stale = target !== null && doc.target !== undefined && doc.target !== target
+  const status = (id) => (stale ? 'pending' : steps[id]?.status ?? 'pending')
+  const rows = ASSESS_STEPS.map((id) => ({ id, status: status(id), reason: stale ? null : steps[id]?.reason ?? null }))
+  const resolved = (r) => r.status === 'done' || r.status === 'gap'
+  // Finalization (data file through verified report) needs all evidence resolved first and cannot be recorded as a gap.
+  const finalSteps = new Set(['dataFile', 'rollup', 'validate', 'report', 'readBack'])
+  const open = rows.filter((r) => !resolved(r) || (finalSteps.has(r.id) && r.status === 'gap'))
+  const evidenceDone = rows.filter((r) => !finalSteps.has(r.id)).every(resolved)
+  const next = open.find((r) => (r.status === 'pending' || (finalSteps.has(r.id) && r.status === 'gap')) && (evidenceDone || !finalSteps.has(r.id))) ?? null
+  const waiting = open.filter((r) => r.status === 'awaiting-approval' || r.status === 'blocked')
+  const complete = open.length === 0
+  return {
+    target: stale ? target : doc.target ?? target,
+    stale,
+    total: rows.length,
+    resolved: rows.filter(resolved).length,
+    steps: rows,
+    // Continue with `next` in this same run. Stop only when `next` is null and a listed approval/blocker remains.
+    next: next?.id ?? null,
+    waitingOn: waiting.map((r) => ({ id: r.id, status: r.status, reason: r.reason })),
+    gaps: rows.filter((r) => r.status === 'gap').map((r) => ({ id: r.id, reason: r.reason })),
+    complete
+  }
+}
+
 // Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
 // reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
 // Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
@@ -2401,6 +2443,13 @@ function main(argv) {
       const result = recommendTarget(readJson(args[0]))
       console.log(escaped(result))
       return result.options.some((o) => o.recommended) || result.status === 'services-only' ? 0 : 2
+    } else if (cmd === 'assess-progress' && args.length >= 1) {
+      const i = args.indexOf('--target')
+      const target = i > 0 ? args[i + 1] : null
+      if (target !== null && !COMMERCE_VERSION.test(target || '')) throw new Error('bad --target')
+      const result = assessProgress(existsSync(args[0]) ? readJson(args[0]) : { steps: {} }, { target })
+      console.log(escaped(result))
+      return result.complete ? 0 : 3
     } else if (cmd === 'plan-tasks' && args.length >= 1) {
       const i = args.indexOf('--fingerprint')
       const fp = i > 0 ? args[i + 1] : null

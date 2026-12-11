@@ -25,6 +25,12 @@ assessment data file and the report documents inside the approved metadata scope
 
 ## Collect evidence (read-only)
 
+Run this procedure to completion inside the invoking `/upgrade-hop` run: evidence, data file, rollup, `validate
+--require-summary`, report and read-back. Do not stop with remaining work or ask for a rerun. After each step record it
+in `context/upgrade-assessment.partial.json` and consult `assess_tools.mjs assess-progress` (see `/upgrade-hop` Step 3b,
+**Run to completion**). Only an exact-action approval pauses a step; continue the independent ones, record a declined or
+failed step as a gap and carry on.
+
 Execute Section 3 in this order, writing each result into the in-memory assessment data model (Section 5):
 
 1. 3.3 Platform and services (discover the system-requirements link from verified official
@@ -64,8 +70,7 @@ UNKNOWN, each with a reason), as suggestions for human confirmation.
 ## Write the data file
 
 Write `context/upgrade-assessment.json` (non-secret, escaped strings; schema in Section 5)
-within the approved metadata scope. Present the exact file and content summary for approval
-before writing. Include `gaps` for every unassessed, unknown or blocked item.
+within the standing metadata scope (no further approval question; the report is the review artifact). Include `gaps` for every unassessed, unknown or blocked item.
 
 ## Generate the report documents
 
