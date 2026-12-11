@@ -164,13 +164,10 @@ export async function runGithubCopilotSetup({ toolRoot, projectRoot, installType
   }
   console.log('\n   Next steps:');
   console.log('     1. Open the project in VS Code with GitHub Copilot Chat enabled.');
-  console.log('     2. Run the upgrade-hop skill to detect your environment and generate a hop roadmap.');
-  console.log('     3. Run upgrade-hop <version> to scan and analyse the first hop.');
-  console.log('     4. Run upgrade-hop-execute <version> to implement fixes for that hop.');
-  console.log('     5. Run upgrade-deploy-prep once all hops are complete.');
-  console.log('     6. Optional: run upgrade-assessment <version> for a read-only upgrade assessment report.');
-  console.log('     7. Not sure what to do next? Run the upgrade-help skill anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
-  console.log('     8. See .github/copilot-settings-notes.md for the Bash-permissions/hooks gaps Copilot cannot mechanically enforce.');
+  console.log('     2. Run the upgrade-hop skill. It assesses your upgrade first (read-only), then plans, then analyses; run it again for each next phase.');
+  console.log('     3. Run upgrade-hop-execute to implement fixes for the analysed hop; once all hops are complete it prepares the deploy runbook.');
+  console.log('     4. Not sure what to do next? Run the upgrade-help skill anytime; see docs/upgrade-runbook.md and docs/upgrade-workflow.md.');
+  console.log('     5. See .github/copilot-settings-notes.md for the Bash-permissions/hooks gaps Copilot cannot mechanically enforce.');
 
   return { projectRoot, agent: 'github-copilot', copied };
 }

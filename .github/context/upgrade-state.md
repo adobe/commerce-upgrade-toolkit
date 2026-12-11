@@ -6,6 +6,10 @@
 fromVersion: ~
 toVersion: ~
 scanDate: ~
+assessmentFingerprint: ~
+# sha256 from `assess_tools.mjs fingerprint ...`: the exact project state the current evidence was produced for
+assessmentInputs: ~
+# the same fingerprint's inputs as one-line JSON, so a mismatch can say what changed
 phase: new
 # phases: new | env-ready | scanned | analysed | planned | install-ready | fixing | validated | regression
 
@@ -28,7 +32,7 @@ installedVersion: ~
 
 # Environment detection (set by /upgrade-hop Step 1, environment-detection skill Steps 1-3)
 <!-- This is the only durable store for this data — there is no session key-value "Claude
-memory" cache in this toolkit. /upgrade-hop-execute and /upgrade-deploy-prep read these fields
+memory" cache in this toolkit. /upgrade-hop-execute (Execute and Deploy phases) read these fields
 directly from this section rather than from any in-session cache. -->
 dockerType: ~
 # warden | markshust | custom | plain
@@ -40,6 +44,10 @@ editionType: ~
 metapackageVersion: ~
 # magento/magento-cloud-metapackage version, only when editionType is cloud, else "n/a"
 versionDivergence: ~
+varSharedWithHost: ~
+# true | false — whether the host and the PHP container see the same var/ (Warden volume-mounted projects: false).
+# false: UCT capture, PHPStan and Composer resolve must run --on-host, through the isolated runner, or with
+# a copy-in/copy-out step; never retry a file-mode capture that depends on a shared directory.
 # informational: "metapackage {X} vs installed {Y}" when the Cloud metapackage pin and the installed
 # product differ; never an envMismatch, never blocks. none when they agree.
 mysqlVersion: ~
@@ -65,14 +73,62 @@ envMismatches: []
 envDetectionStatus: ~
 # complete | incomplete
 
-# Safety gates (set by Gate 4 of /upgrade-hop-execute's Pre-Execution Gate)
-encryptionGate: ~
-# passed | blocked
+# Pre-execution gates (recorded by /upgrade-hop-execute Step 2, strictly in this order).
+# Each is ~ (not confirmed) | passed | blocked. A later gate must not be passed while an earlier one is not.
+# `assess_tools.mjs gates .` derives the overall status; preExecutionGates is only a record of it.
+preExecutionGates: ~
+gateScope: ~
+gateFrontend: ~
+gateConfigBackup: ~
+gateDbMedia: ~
+gateGit: ~
+gateEncryption: ~
+
+# Backup references (non-secret). Never contents or key material, never a path inside this repository.
+# Accepted: a URI (https://, s3://, vault:..., ticket:...) without credentials, or an absolute path
+# OUTSIDE the project root. `assess_tools.mjs state-validate .` checks them. Gates 1 and 2 cannot be
+# recorded as passed without a valid reference.
+configKeyRef: ~
+dbBackupRef: ~
+mediaBackupRef: ~
+# a valid reference | n/a | advisory-gap-acknowledged
+infraBackupRef: ~
+
+## Current hop
+# Fixed keys, one per line (parseable). `assess_tools.mjs state-validate .` rejects unknown values.
+currentHopPhase: ~
+# new | analysed | executing | complete
+currentHopTarget: ~
+completedChunks: ~
+# comma-separated chunk numbers 1-6, for example 1,2,3
+chunk1Status: ~
+# not-started | in-progress | complete | failed-partial | no-change
+platformUpgradeStatus: ~
+# pending | in-progress | complete | failed
+platformUpgradeMethod: ~
+# require-commerce | install-plugin-first | legacy-human | intermediate-first (see assess_tools.mjs upgrade-method)
+recoveryStatus: ~
+# none | in-progress | failed | suspended-pending-rerun
+
+## Mutation log
+<!-- Append-only. One row per mutation or checkpoint: UTC time | event token | non-secret reference. -->
+
+| Time (UTC) | Event | Reference |
+|---|---|---|
 
 ## Hop plan
-hopStrategy: ~
-# risk-based | single-hop | every-minor — chosen by the user in /upgrade-hop's combined planning
-# review (the architect only recommends). ~ = not chosen; the plan below is then provisional.
+intent: ~
+# specific | compliance | latest — how the target was chosen (the developer always confirms it)
+requestedTarget: ~
+# the version the developer asked for, if any
+resolvedTarget: ~
+# the version this plan upgrades to: the requested target, its nearest published release, or a confirmed intermediate
+finalTarget: ~
+# the developer's original target when resolvedTarget is a confirmed intermediate; ~ otherwise
+complianceConstraints: ~
+# one-line JSON list of {component, minimum} for intent compliance, for example [{"component":"mariadb","minimum":"10.6"}]
+resolutionEvidence: ~
+# one-line JSON list of {url, sha256} for the release, requirements and path-restriction sources used
 <!-- Populated by /upgrade-hop planning mode. Boundaries are architect judgment, not a fixed patch-by-patch list — see reason. -->
 
 | # | fromVersion | toVersion | effortTier | reason | encryptionRotationRequired | encryptionRotationMethod | encryptionRotationConfirmation |
@@ -136,6 +192,8 @@ encryptionDecision: ~
 ## Reports
 <!-- Paths to generated reports. Roadmap = all-hop overview. Hop-version reports = detailed, per-hop, separate files. -->
 
+tasksPath: ~
+# context/upgrade-tasks.json once Plan has derived and validated the task list from the assessment
 roadmapReportPath: ~
 hopVersionReports: {}
 <!-- keyed by targetVersion, e.g. { "2.4.7": { pre: ".github/reports/hop-1-...-plan.html", post: ".github/reports/hop-1-...-result.html" } } -->

@@ -127,6 +127,28 @@ UCT3_REASONS = {
 }
 
 
+COMMON_BIN_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin")
+
+
+def executable_hints(name):
+    """Explain a missing executable: the PATH that was searched and any install found elsewhere.
+
+    Looks only at fixed locations and never runs or adds anything to PATH.
+    """
+    if os.sep in name:
+        return ["%s is not an executable file" % name]
+    search = os.environ.get("PATH", "")
+    lines = ["%s not found on PATH (searched: %s)" % (name, search or "<empty>")]
+    on_path = {os.path.realpath(entry) for entry in search.split(os.pathsep) if entry}
+    for directory in (*COMMON_BIN_DIRS, os.path.join(os.path.expanduser("~"), ".local", "bin")):
+        candidate = os.path.join(directory, name)
+        if (os.path.isfile(candidate) and os.access(candidate, os.X_OK)
+                and os.path.realpath(directory) not in on_path):
+            lines.append("found %s, but %s is not on PATH: add it to PATH and rerun "
+                         "(nothing was executed from there)" % (candidate, directory))
+    return lines
+
+
 def escaped(value):
     return (json.dumps(value, ensure_ascii=True, indent=2)
             .replace("<", "\\u003c").replace(">", "\\u003e")

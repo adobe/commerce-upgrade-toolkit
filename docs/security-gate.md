@@ -16,7 +16,7 @@ code, and no checkpoint tied security-critical changes to a human decision.
 | Policy (thresholds, sensitive paths) | `.claude/scripts/security-gate-policy.json` |
 | Semgrep rules | `.claude/scripts/semgrep-magento-security.yml` |
 | Agent rules | `.claude/guardrails/secure-code-generation.md` (generated to `.github/`) |
-| Workflow integration | `.claude/commands/upgrade-hop-execute.md`, `upgrade-deploy-prep.md` |
+| Workflow integration | `.claude/commands/upgrade-hop-execute.md` (Execute and Deploy phases) |
 
 `.github/*` copies are generated: edit `.claude/*`, then run `npm run generate:github`.
 
@@ -105,7 +105,7 @@ who may approve (matched to the OS user).
 After the final hop: `security_gate.py final --plans <every hop's plan> --project-root .` re-scans
 the current tree for the union of all files in all plans (not stored results), requires every
 chunk record to be accepted, writes `.commerce-upgrade/review/security-final-report.json`, and exits non-zero
-if High/Critical findings remain. `/upgrade-deploy-prep` refuses to proceed without an
+if High/Critical findings remain. The Deploy phase of `/upgrade-hop-execute` refuses to proceed without an
 `accepted` final report.
 
 ## CI

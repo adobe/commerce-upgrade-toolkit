@@ -136,6 +136,16 @@ test('--from-container runs UCT in the image of an existing container', () => im
   assert.ok(run.includes('--network') && run.includes('none'), 'the hardened argv is unchanged');
 }));
 
+test('a failing --from-container run explains the sudo/no-new-privileges limitation', () => imageFixture(({ dir, call }) => {
+  writeFileSync(join(dir, 'bin/docker'), readFileSync(join(dir, 'bin/docker'), 'utf8').replace('exit 0; fi\nif [ "$1" = inspect ]', 'exit 3; fi\nif [ "$1" = inspect ]'));
+  const { result } = call(['--from-container', 'nsw-phpfpm-1', '--', '--version']);
+  assert.equal(result.status, 3);
+  assert.match(result.stderr, /sudo.*no-new-privileges.*dedicated image/s);
+  const image = call(['--image', 'markshust/magento-php:8.4-fpm-3', '--', '--version']);
+  assert.equal(image.result.status, 3);
+  assert.doesNotMatch(image.result.stderr, /sudo/, 'the hint is only for --from-container');
+}));
+
 test('a missing image is refused with guidance and docker run is never launched', () => imageFixture(({ dir, call }) => {
   writeFileSync(join(dir, 'no-image'), '');
   for (const args of [['--', '--version'], ['--image', 'registry.example/other:1', '--', '--version']]) {

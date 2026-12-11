@@ -136,9 +136,17 @@ never touches credential material, not that the container has none:
   `composer` repositories only, and extraction that rejects non-plain members. It is outside
   routine scope: print the exact command, cwd, container and effects and obtain separate
   exact-action approval first; fetched code is untrusted and never executed. These scratch
-  directories live under `var/` because it is the one directory every Docker setup shares between
-  the host and the container (including volume-based project directories); the helpers write from
-  the host and Composer/PHPStan read it inside the container.
+  directories live under `var/` because it is normally shared between the host and the container
+  (including volume-based project directories with a sync session); the helpers write from the host
+  and Composer/PHPStan read it inside the container. When `var/` is not shared the helper reports
+  `var-not-shared` and runs nothing; the explicit `--on-host` option then runs Composer 2 on the host
+  with no container prefix, under the same limits and the same separate approval, using the host's own
+  Composer credentials implicitly (never read).
+- While `resolve`/`fetch` run, the helper places a relative symlink `auth.json` in that scratch
+  directory that points at the project's own `auth.json`, so private repositories authenticate with the
+  keys the project already uses. The link is created without opening, listing or stat'ing its target
+  (a dangling link is ignored by Composer), is never created over an existing real file and is removed
+  afterwards. This is the only way a helper touches `auth.json`; no agent reads, copies or prints it.
 - If a probe fails with `authentication`, report the category and ask the human to check their
   Composer keys themselves; never open `auth.json` to diagnose it. A failed or unavailable probe
   marks the affected latest-version evidence `UNKNOWN` (blocking where it already is), never
@@ -230,6 +238,7 @@ bookkeeping may precede any UCT finding. Do not invent an issue ID or require a 
 to create that plan's own fixtures. The standing metadata scope covers exactly these
 non-secret files, written without an extra question: `context/upgrade-state.md`,
 `context/upgrade-mcp-cache.json`, `context/upgrade-findings*`, `context/upgrade-assessment.json`,
+`context/upgrade-assessment.partial.json` (Assess checkpoint),
 `context/module-inventory.md`, and the report documents under `output/` and `.github/reports/`
 or `.github/reports/`. Any other destination needs the exact-diff approval below; commands outside the
 approved routine scope need their own approval. Before dispatching the documentation agent, the orchestrator creates any missing report
