@@ -89,7 +89,7 @@ Unknown, blocked and not-assessed items must be visible in the report, inside th
 table row. For unavailable UCT, the Commerce compatibility chapter explicitly says
 **Not assessed**, with the reason and manual installation/re-run instructions; never
 show a clean scan, zero critical findings or upgrade readiness. Retain quarantine blockers
-when scans did run. The report follows the PM five-chapter template in Section 6, omits the
+when scans did run. The report follows the PM template in Section 6 (five client chapters plus the Expert Analysis chapter), omits the
 internal chapters, and ends with the one-line "not proof of production readiness" statement.
 
 ---
@@ -726,7 +726,7 @@ separate blocker section; branding adds no assessment procedure). `{{HEADER_META
 `node .github/scripts/assess_tools.mjs project-header .` (one `meta` line each for Project, Hosting profile and Edition).
 A value that cannot be detected is omitted: no empty line and no "unconfirmed"/"not confirmed" label. Package names
 and the Cloud-metapackage caveat belong in the evidence/gaps section, never in the header:
-full width, one tab per chapter (1-5) and filter chips on the larger tables (1.1/1.2 by severity
+full width, one tab per chapter (1-6) and filter chips on the larger tables (1.1/1.2 by severity
 and module/domain, 3 by decision, 4 by status, 5 by action) via `data-<key>` attributes on each
 row. Filters are display-only: every row stays in the DOM and prints. The template's
 existing print rules apply; no separate print document or PDF is generated.
@@ -756,8 +756,8 @@ generation. No effort, hour, day or cost figures.
 
 Client-facing structure (PM template): an intro paragraph ("This report summarizes the findings
 of the upgrade analysis of <project> from <from> to <to>, and the required changes to both custom
-and third-party modules, platform services and patches.") followed by **only** these five
-chapters, in this order. If UCT is unavailable, prominently label the assessment **Incomplete —
+and third-party modules, platform services and patches.") followed by **only** these six
+chapters (1-5 plus the Expert Analysis chapter 6), in this order. If UCT is unavailable, prominently label the assessment **Incomplete —
 UCT Not assessed** and put its reason/manual follow-up in the Commerce compatibility chapter; do
 not label the report clean or ready to upgrade; empty rows mean unavailable findings, not no issues.
 
@@ -805,6 +805,19 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    wording (`QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches package, the
    `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
    found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
+
+6. **Expert Analysis** — a sixth tab (`6. Expert Analysis`, `showTab(5)`) that is not a client-template
+   chapter and never changes a finding, tier or decision in chapters 1-5. It is composed only from the
+   validated data file (and its evidence/limitations), never new scans, and carries the report status.
+   Sub-sections, in order: 6.1 Summary (short paragraph: version jump, hard blockers, where the real risk
+   sits); 6.2 Evidence-quality matrix (`Area | Method | Scope | Confidence | Limitation`, one row per
+   assessed area incl. tool versions and unverified services); 6.3 Per-finding remediation
+   (`Ref | Finding | Where | What changed | Replacement | Action | Owner | Class`, refs R1..Rn, with `Class`
+   filter chips via `data-class`); 6.4 Sensitive-code gate (payment, authentication, authorization,
+   encryption items, each gated on human security review per `secure-code-generation`; encryption stays
+   an unresolved human decision); 6.5 Risk register (`Risk | Level | Mitigation`); 6.6 Recommended order of
+   work (ordered list). No effort, hour, day or cost figures. If the data file has too little evidence for a
+   sub-section, say so in that sub-section rather than inventing content.
 
 **Cloud applicability rule (whole report, both Assessment and Pre-Hop Plan):** treat the
 project as Cloud only when the hosting profile is Cloud. If the source is not a Cloud

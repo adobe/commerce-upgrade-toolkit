@@ -78,7 +78,7 @@ and behave the same:
   banner: its status and gaps appear in the header status, the complexity summary table and the
   per-chapter area-complexity blocks.
 - **Tabs:** one tab per major section (`.tabs` / `.tab-btn` / `.tab-content`, first tab active).
-  Assessment tabs are its five chapters; the pre-hop tabs are defined in `upgrade-hop-report`.
+  Assessment tabs are its five chapters plus the Expert Analysis tab; the pre-hop tabs are defined in `upgrade-hop-report`.
 - **Filters:** tables with more than a handful of rows get filter chips (`.filters` /
   `.filter-btn`) driven by `data-<key>` attributes on each `<tr>`: severity and domain for
   findings; module, decision, action or status where the table has that column.

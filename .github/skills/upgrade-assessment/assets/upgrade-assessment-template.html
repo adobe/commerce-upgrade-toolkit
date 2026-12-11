@@ -138,6 +138,7 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <button class="tab-btn" onclick="showTab(2)">3. Third-Party Modules</button>
     <button class="tab-btn" onclick="showTab(3)">4. Custom Modules</button>
     <button class="tab-btn" onclick="showTab(4)">5. Patches</button>
+    <button class="tab-btn" onclick="showTab(5)">6. Expert Analysis</button>
   </div>
 
   <!--
@@ -195,6 +196,26 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <div class="filters" data-table="patch-table">{{PATCH_FILTERS}}</div>
     <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
     {{PATCH_NOTES}}
+  </div>
+
+  <div class="tab-content">
+    <h2>6. Expert Analysis</h2>
+    <p class="intro">This chapter does not change any finding, tier or decision in chapters 1-5; it explains the evidence quality behind them, gives per-finding remediation guidance, flags sensitive code paths and proposes a sequence of work. <strong>It carries the same status as the rest of this report: {{REPORT_STATUS}}, not proof of production readiness.</strong></p>
+    <div class="subhead">6.1 Summary</div>
+    {{EXPERT_SUMMARY}}
+    <div class="subhead">6.2 Evidence-quality matrix</div>
+    <table id="evidence-table"><thead><tr><th>Area</th><th>Method</th><th>Scope</th><th>Confidence</th><th>Limitation</th></tr></thead><tbody>{{EXPERT_EVIDENCE_ROWS}}</tbody></table>
+    <div class="subhead">6.3 Per-finding remediation</div>
+    <div class="filters" data-table="remediation-table">{{EXPERT_REMEDIATION_FILTERS}}</div>
+    <table id="remediation-table"><thead><tr><th>Ref</th><th>Finding</th><th>Where</th><th>What changed</th><th>Replacement</th><th>Action</th><th>Owner</th><th>Class</th></tr></thead><tbody>{{EXPERT_REMEDIATION_ROWS}}</tbody></table>
+    <div class="subhead">6.4 Sensitive-code gate</div>
+    <p class="intro">Per <code>secure-code-generation</code>, payment, authentication, authorization and encryption code needs human security review and sign-off before any change — an agent's own statement is never approval.</p>
+    <table id="sensitive-table"><thead><tr><th>Item</th><th>Why it is sensitive</th><th>Gate before any change</th></tr></thead><tbody>{{EXPERT_SENSITIVE_ROWS}}</tbody></table>
+    <div class="subhead">6.5 Risk register</div>
+    <table id="risk-table"><thead><tr><th>Risk</th><th>Level</th><th>Mitigation</th></tr></thead><tbody>{{EXPERT_RISK_ROWS}}</tbody></table>
+    <div class="subhead">6.6 Recommended order of work</div>
+    <ol>{{EXPERT_ORDER_ITEMS}}</ol>
+    <p class="intro">No effort, hour, day or cost figures are given anywhere in this chapter.</p>
   </div>
 
   <p class="intro">This assessment reflects the analysis performed and is not proof of production readiness.</p>
