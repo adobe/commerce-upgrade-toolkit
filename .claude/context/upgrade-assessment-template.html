@@ -66,7 +66,24 @@ th { background: #fafafa; font-size: 12px; text-transform: uppercase; letter-spa
 .complexity-summary { background: var(--report-surface); border: 1px solid var(--report-border); border-radius: 6px; padding: 12px 18px 14px 18px; margin: 16px 28px 0 28px; }
 .complexity-summary h2 { margin: 0 0 2px 0; font-size: 15px; }
 .complexity-summary table { margin-top: 6px; }
-.complexity-summary tr.overall td { font-weight: 700; background: #fafafa; border-top: 2px solid var(--report-border); }
+.complexity-summary .overall-box { margin: 10px 0 14px 0; padding: 14px 18px; background: #fafafa; border: 1px solid var(--report-border); border-left: 5px solid var(--report-muted); border-radius: 6px; }
+.complexity-summary .overall-box.tier-high { border-left-color: #c9252d; }
+.complexity-summary .overall-box.tier-medium { border-left-color: #e68619; }
+.complexity-summary .overall-box.tier-low { border-left-color: #2d9d78; }
+.complexity-summary .overall-head { display: flex; align-items: center; gap: 12px; }
+.complexity-summary .overall-label { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--report-muted); }
+.complexity-summary .overall-head .badge { font-size: 13px; padding: 3px 14px; }
+.complexity-summary .overall-box ul.bullets { margin: 8px 0 0 0; padding-left: 18px; font-size: 13px; }
+.complexity-summary ul.bullets li { margin: 2px 0; }
+.complexity-summary td ul.bullets { margin: 0; padding-left: 16px; font-size: 13px; }
+.complexity-summary a.area-link { display: block; color: inherit; text-decoration: none; }
+.complexity-summary .area-name { display: block; font-weight: 700; }
+.complexity-summary .area-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--brand-accent); }
+.complexity-summary .area-more::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform .15s; }
+.complexity-summary a.area-link:hover .area-more { text-decoration: underline; }
+.complexity-summary a.area-link:hover .area-more::after { transform: rotate(45deg) translate(2px, -2px); }
+@media print { .complexity-summary .area-more { display: none; } }
+.tabs { scroll-margin-top: 12px; }
 .complexity-summary .legend { font-size: 12px; color: var(--report-muted); margin: 8px 0 0 0; }
 .filters { display: flex; gap: 20px; flex-wrap: wrap; margin-bottom: 14px; }
 .filter-group { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -91,18 +108,22 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
 
 <div class="header">
   <h1>Adobe Commerce Upgrade Assessment <span class="pill">{{FROM_VERSION}} → {{TO_VERSION}}</span></h1>
-  <div class="meta">Project: {{PROJECT_NAME}} · Hosting profile: {{HOSTING_PROFILE}} · Edition: {{EDITION}} · Report date: {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</div>
+{{HEADER_META_LINES}}
+  <div class="meta">Report date: {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</div>
   <div class="meta"><strong>{{REPORT_STATUS}}</strong> — Pre-upgrade compatibility assessment (customer-facing, read-only)</div>
 </div>
 
-<!-- Complexity summary: first block under the header, outside the tabs. One row per area (Code Compatibility,
-     {{SERVICES_TAB_LABEL}}, Third-Party Modules, Custom Modules, Patches) then the overall row, copied from
-     complexitySummary in upgrade-assessment.json. Tier badge class: small | medium | high | unknown; label
-     "Low", "Medium", "High" or "Unknown". Unknown is never shown as Low. No effort or duration figures. -->
+<!-- Complexity summary: first block under the header, outside the tabs. The overall tier sits above the table
+     ({{OVERALL_COMPLEXITY}}); the table has one row per area (Code Compatibility, {{SERVICES_TAB_LABEL}},
+     Third-Party Modules, Custom Modules, Patches), copied from complexitySummary in upgrade-assessment.json.
+     Each area name links to its tab via goToTab(n). Summary cells are bullet lists from `highlights`; evidenceRefs
+     are never printed. Tier badge class: low | medium | high | unknown; label "Low", "Medium", "High" or "Unknown".
+     Unknown is never shown as Low. No effort or duration figures. -->
 <div class="complexity-summary" id="complexity-summary">
   <h2>Upgrade complexity summary</h2>
+  {{OVERALL_COMPLEXITY}}
   <table class="fixed">
-    <thead><tr><th style="width:20%">Assessment Area</th><th style="width:14%">Upgrade Complexity</th><th>Summary / Key Findings</th></tr></thead>
+    <thead><tr><th style="width:20%">Assessment Area</th><th style="width:14%">Upgrade Complexity</th><th>Key Findings</th></tr></thead>
     <tbody>{{COMPLEXITY_SUMMARY_ROWS}}</tbody>
   </table>
   <p class="legend">Low: mechanical, no business logic, no schema. Medium: business logic touched, schema impact minimal or none. High: logic plus schema, an external integration, payment, authentication or encryption code, or no compatible release. Unknown: not enough evidence (never treated as Low). An area takes the highest tier among its items; the overall tier takes the highest area tier (High, then Medium, then Unknown, then Low).</p>
@@ -182,6 +203,11 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
 <footer>Generated by Adobe Commerce Upgrade Toolkit · {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</footer>
 
 <script>
+function goToTab(i) {
+  showTab(i);
+  var tabs = document.querySelector('.tabs');
+  if (tabs) tabs.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
 function showTab(i) {
   document.querySelectorAll('.tab-content').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });
   document.querySelectorAll('.tab-btn').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });

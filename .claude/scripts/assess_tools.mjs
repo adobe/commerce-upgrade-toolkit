@@ -19,6 +19,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs diff-uct <baseline.json> <target.json>
 //   node assess_tools.mjs rollup   <upgrade-assessment.json>
 //   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
+//   node assess_tools.mjs assess-progress <upgrade-assessment.partial.json> [--target X.Y.Z[-pN]]   (Assess checkpoint: the next unresolved step, approvals being waited on and gaps; a missing file means start fresh; reads only; exit 0 = complete, 3 = more to do or waiting)
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
@@ -268,6 +269,12 @@ export const SUMMARY_AREAS = [
 ]
 const SEARCH_SERVICE = /search|elasticsearch|opensearch/i
 const clip = (v, max = 160) => String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+// First sentence, cut at a word boundary, for customer-facing bullets.
+const brief = (v, max = 110) => {
+  const first = String(v).split(/(?<=[.!?])\s/)[0].replace(/\.$/, '')
+  if (first.length <= max) return first
+  return `${first.slice(0, max).replace(/\s+\S*$/, '')}\u2026`
+}
 const asTier = (v) => (LEVELS.includes(v) ? v : 'UNKNOWN')
 
 function rowLabel(row, i) {
@@ -348,7 +355,18 @@ function summariseArea(label, parts) {
   const hints = items.filter((it) => it.pathHint).map((it) => it.label)
   if (hints.length) sentences.push(`Sensitivity unconfirmed (path only, rating unchanged): ${hints.slice(0, 5).join(', ')}${hints.length > 5 ? `, +${hints.length - 5} more` : ''}.`)
   const refs = drivers.map((it) => it.ref)
-  return { label, tier, reason: sentences.join(' '), counts,
+  // Customer-facing bullets: a high-level tally, the top drivers by name, then gaps. evidenceRefs stay in the data
+  // file for audit and are never printed in the report.
+  const named = []
+  for (const it of drivers) if (!/^row \d+$/.test(it.label) && !named.some((n) => n.label === it.label)) named.push(it)
+  const topDrivers = named.slice(0, 3)
+  const highlights = [items.length ? `${items.length} item${items.length === 1 ? '' : 's'} assessed: ${tally}.` : 'No items recorded.']
+  for (const it of topDrivers) highlights.push(`${it.label}: ${it.tier === 'UNKNOWN' ? 'Unknown' : it.tier} \u2014 ${brief(it.why)}`)
+  const rest = drivers.length - topDrivers.length
+  if (rest > 0) highlights.push(`${rest} more item${rest === 1 ? '' : 's'} rated Medium or above; see the detailed section.`)
+  if (missing.length) highlights.push(`Evidence needed: ${missing.join('; ')}.`)
+  if (hints.length) highlights.push(`Possible payment/authentication code to confirm: ${hints.slice(0, 5).join(', ')}${hints.length > 5 ? `, +${hints.length - 5} more` : ''}.`)
+  return { label, tier, reason: sentences.join(' '), highlights, counts,
     evidenceRefs: refs.length ? refs.slice(0, 20) : ['sections'] }
 }
 
@@ -376,7 +394,9 @@ export function complexitySummary(data) {
     .map(([t, n]) => (by(t).length ? `${n}: ${by(t).join(', ')}` : null)).filter(Boolean)
   const reason = `Highest area tier sets the overall tier (High > Medium > Unknown > Low). ${parts.join('. ')}.` +
     (unknownAreas.length && tier !== 'UNKNOWN' ? ` Unknown areas still need evidence: ${unknownAreas.join(', ')}.` : '')
-  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, unknownAreas,
+  const highlights = parts.map((p) => p.replace(/^(\w+): /, '$1 complexity: '))
+  if (unknownAreas.length && tier !== 'UNKNOWN') highlights.push(`Still needs evidence: ${unknownAreas.join(', ')}.`)
+  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, highlights, unknownAreas,
     evidenceRefs: SUMMARY_AREAS.map(([k]) => `complexitySummary.areas.${k}`) } }
 }
 
@@ -1895,6 +1915,47 @@ export function nextTask(doc, { only = null } = {}) {
   return { ...base, status: 'ready', task: view(ordered[0]) }
 }
 
+// Assess-phase progress: the assessment is long and approval-gated, so evidence is checkpointed in
+// context/upgrade-assessment.partial.json after each step. A rerun resumes at the first unresolved step instead of
+// restarting, and the phase is complete only when every step, through the verified report, is resolved. Reads only.
+export const ASSESS_STEPS = ['platformServices', 'phpCompatibility', 'commerceCompatibility', 'thirdParty', 'customModules',
+  'patches', 'composer', 'coreDelivery', 'projectContext', 'dataFile', 'rollup', 'validate', 'report', 'readBack']
+const ASSESS_STEP_STATUSES = ['done', 'gap', 'awaiting-approval', 'blocked']
+
+export function assessProgress(doc, { target = null } = {}) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('progress file must be a JSON object')
+  const steps = doc.steps ?? {}
+  if (typeof steps !== 'object' || Array.isArray(steps)) throw new Error('steps must be an object')
+  for (const [id, entry] of Object.entries(steps)) {
+    if (!ASSESS_STEPS.includes(id)) throw new Error(`unknown step: ${id}`)
+    if (!entry || !ASSESS_STEP_STATUSES.includes(entry.status)) throw new Error(`steps.${id}.status must be one of ${ASSESS_STEP_STATUSES.join(', ')}`)
+    if (entry.status !== 'done' && !(typeof entry.reason === 'string' && entry.reason.trim())) throw new Error(`steps.${id} needs a non-empty reason`)
+  }
+  const stale = target !== null && doc.target !== undefined && doc.target !== target
+  const status = (id) => (stale ? 'pending' : steps[id]?.status ?? 'pending')
+  const rows = ASSESS_STEPS.map((id) => ({ id, status: status(id), reason: stale ? null : steps[id]?.reason ?? null }))
+  const resolved = (r) => r.status === 'done' || r.status === 'gap'
+  // Finalization (data file through verified report) needs all evidence resolved first and cannot be recorded as a gap.
+  const finalSteps = new Set(['dataFile', 'rollup', 'validate', 'report', 'readBack'])
+  const open = rows.filter((r) => !resolved(r) || (finalSteps.has(r.id) && r.status === 'gap'))
+  const evidenceDone = rows.filter((r) => !finalSteps.has(r.id)).every(resolved)
+  const next = open.find((r) => (r.status === 'pending' || (finalSteps.has(r.id) && r.status === 'gap')) && (evidenceDone || !finalSteps.has(r.id))) ?? null
+  const waiting = open.filter((r) => r.status === 'awaiting-approval' || r.status === 'blocked')
+  const complete = open.length === 0
+  return {
+    target: stale ? target : doc.target ?? target,
+    stale,
+    total: rows.length,
+    resolved: rows.filter(resolved).length,
+    steps: rows,
+    // Continue with `next` in this same run. Stop only when `next` is null and a listed approval/blocker remains.
+    next: next?.id ?? null,
+    waitingOn: waiting.map((r) => ({ id: r.id, status: r.status, reason: r.reason })),
+    gaps: rows.filter((r) => r.status === 'gap').map((r) => ({ id: r.id, reason: r.reason })),
+    complete
+  }
+}
+
 // Evidence fingerprint: identifies exactly what a scan or assessment was run against, so evidence is
 // reused only when nothing it depends on has changed and is otherwise re-run, never silently reused.
 // Read-only: it hashes fixed files and asks git for HEAD and whether tracked files are modified.
@@ -2281,9 +2342,60 @@ export function phpstanDiff(currentReport, targetReport) {
   }
 }
 
+const htmlEscape = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const STOCK_PROJECT = /^magento\/project-/
+const EDITION_PACKAGES = [
+  ['magento/product-enterprise-edition', 'Adobe Commerce'],
+  ['magento/product-community-edition', 'Adobe Commerce Open Source'],
+]
+
+function jsonFile(path) {
+  const text = safeFile(path, 16 * 1024 * 1024)
+  if (text === null) return null
+  try { return JSON.parse(text) } catch { return null }
+}
+
+// Header facts for the customer-facing assessment. Each value is detected from project files; a value that
+// cannot be established is omitted (no line, no "unconfirmed" label) instead of being shown half-known.
+export function projectHeader(projectDir) {
+  const root = resolve(projectDir)
+  const composer = jsonFile(join(root, 'composer.json'))
+  const lock = jsonFile(join(root, 'composer.lock'))
+  const assessment = jsonFile(join(root, 'context', 'upgrade-assessment.json'))
+  const state = safeFile(join(root, 'context', 'upgrade-state.md'))
+
+  let project = null
+  const name = typeof composer?.name === 'string' ? clip(composer.name, 120) : ''
+  if (name && !STOCK_PROJECT.test(name)) project = name
+  else if (typeof composer?.description === 'string') {
+    const described = clip(composer.description.replace(/\s*\([^)]*\)\s*$/, ''), 120)
+    if (described && !/^magento/i.test(described)) project = described
+  }
+
+  const hostingRaw = String(assessment?.project?.hostingProfile ?? stateField(state, 'hostingProfile') ?? '').toLowerCase()
+  const hosting = hostingRaw === 'cloud' ? 'Adobe Commerce Cloud' : hostingRaw === 'on-premises' ? 'On-premises' : null
+
+  const installed = new Set([...(lock?.packages ?? []).map((p) => p?.name), ...Object.keys(composer?.require ?? {})])
+  let edition = (EDITION_PACKAGES.find(([pkg]) => installed.has(pkg)) ?? [])[1] ?? null
+  if (!edition) {
+    const type = String(stateField(state, 'editionType') ?? '').toLowerCase()
+    edition = { enterprise: 'Adobe Commerce', cloud: 'Adobe Commerce', community: 'Adobe Commerce Open Source' }[type] ?? null
+  }
+
+  const lines = [['Project', project], ['Hosting profile', hosting], ['Edition', edition]]
+    .filter(([, value]) => value)
+    .map(([label, value]) => ({ label, value }))
+  const html = lines.map(({ label, value }) => `  <div class="meta">${label}: ${htmlEscape(value)}</div>`).join('\n')
+  return { lines, html }
+}
+
 function main(argv) {
   const [cmd, ...args] = argv
   try {
+    if (cmd === 'project-header' && args.length === 1) {
+      console.log(escaped(projectHeader(args[0])))
+      return 0
+    }
     if (cmd === 'diff-uct' && args.length === 2) {
       console.log(escaped(diffUct(readJson(args[0]), readJson(args[1]))))
     } else if (cmd === 'rollup' && args.length === 1) {
@@ -2331,6 +2443,13 @@ function main(argv) {
       const result = recommendTarget(readJson(args[0]))
       console.log(escaped(result))
       return result.options.some((o) => o.recommended) || result.status === 'services-only' ? 0 : 2
+    } else if (cmd === 'assess-progress' && args.length >= 1) {
+      const i = args.indexOf('--target')
+      const target = i > 0 ? args[i + 1] : null
+      if (target !== null && !COMMERCE_VERSION.test(target || '')) throw new Error('bad --target')
+      const result = assessProgress(existsSync(args[0]) ? readJson(args[0]) : { steps: {} }, { target })
+      console.log(escaped(result))
+      return result.complete ? 0 : 3
     } else if (cmd === 'plan-tasks' && args.length >= 1) {
       const i = args.indexOf('--fingerprint')
       const fp = i > 0 ? args[i + 1] : null

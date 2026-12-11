@@ -53,7 +53,9 @@ node .claude/scripts/assess_tools.mjs next-steps . --agent claude-code --text
 ```
 Use its `Phase:` line (`assess`, `plan` or `analyze`). If it reports `execute` or `deploy`, run nothing: print
 "Next: `/upgrade-hop-execute`". Run **one phase per invocation**, then stop and print the next command from the
-helper; never roll one phase straight into the next. A version argument sets the target (validated in Step 3).
+helper; never roll one phase straight into the next. "One phase" bounds the phase, not the turn: within a phase, keep working
+through every permitted step in the same run and never end the turn merely to ask for the same command again (see
+**Run to completion** in Step 3b). A version argument sets the target (validated in Step 3).
 With `--phase`, run that phase if its inputs exist; a later phase whose earlier phase is missing or stale reports
 what to run first instead of guessing.
 
@@ -87,7 +89,7 @@ scope so every phase reuses them. Everything else is detected or defaulted:
 | Local/dev non-production | Standing profile; withdrawn only on a production signal |
 | `implementationType` | Detected from packages/themes (`hyva-themes/*`, `magento/pwa*`, `app/design`); else `~` with both storefront and API tracks |
 | Upgrade path | Direct to the target, one hop. An intermediate version only after the developer confirms it (Step 3) |
-| Project name | `composer.json` `name` labelled "auto-detected, unconfirmed"; else "Project name not confirmed" |
+| Project name | `project-header` helper (`composer.json` `name`/`description`); shown plain, omitted when not detected |
 | Module inventory | Regenerated from `app/code` |
 | Encryption decision | Stays `~`, listed as an open item; resolved by human review at `/upgrade-hop-execute` Gate 4 |
 | UCT missing | Reported as a prerequisite gap with the `uct-install` runbook; never a question |
@@ -255,7 +257,25 @@ stop, with its reason and follow-up. Carry the result into `sections.commerceCom
 target tree as `not provided` unless already in state or supplied in chat; they appear under open items. Never
 infer the project name from the directory.
 
-Write `context/upgrade-assessment.json` and the report as the skill specifies (exact file approval, `validate`
+**Run to completion (Assess).** Assess is complete only when `context/upgrade-assessment.json` is written and
+validated and the HTML report is saved and read back. Never end the turn, summarize "remaining work" or ask for a rerun
+while a permitted step is left. Checkpoint after each evidence step in `context/upgrade-assessment.partial.json`
+(`{"target":"X.Y.Z","steps":{"<step>":{"status":"done|gap|awaiting-approval|blocked","reason":"..."}}}`; steps:
+`platformServices`, `phpCompatibility`, `commerceCompatibility`, `thirdParty`, `customModules`, `patches`, `composer`,
+`coreDelivery`, `projectContext`, then `dataFile`, `rollup`, `validate`, `report`, `readBack`) and at the start of every run and
+after each approval resolves, ask:
+```bash
+node .claude/scripts/assess_tools.mjs assess-progress context/upgrade-assessment.partial.json --target {resolvedTarget}
+```
+Do the step it names as `next`; reuse recorded evidence instead of redoing or re-asking. An exact-action approval
+(third-party `resolve|fetch`, `--on-host`, patch tree) is the only reason to pause: mark that step
+`awaiting-approval`, continue every independent step, and resume the same step when it is answered. A declined or failed
+approval is recorded as a `gap` (`Not assessed` / `UNABLE_TO_VALIDATE`, with the reason and human-run commands) and the
+run continues. If you must stop, name the exact step and the one action that resumes it; `complete: true` and a verified
+report path are the only success. The partial file is evidence, not consent; delete it once the report is verified.
+
+Write `context/upgrade-assessment.json` and the report as the skill specifies (written under the standing metadata scope
+without a further question, `validate`
 before the documentation agent, read-back before claiming it saved). Then record the evidence fingerprint
 (`assessmentFingerprint`, `assessmentInputs`) with the command from Phase 3 Step 2 (without `--check`). The
 assessment is not execution approval and not proof of production readiness. Stop: the next phase is Plan.

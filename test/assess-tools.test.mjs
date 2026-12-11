@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1623,4 +1623,72 @@ test('dryRunPatch reports missing target files as UNABLE_TO_VALIDATE, not CONFLI
   const patch = join(base, 'p.patch')
   writeFileSync(patch, '--- a/none.txt\n+++ b/none.txt\n@@ -1 +1 @@\n-one\n+two\n')
   assert.equal(dryRunPatch(tree, patch).outcome, 'UNABLE_TO_VALIDATE')
+})
+
+test('projectHeader shows detected values plainly and omits what it cannot detect', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'hdr-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ name: 'acme/shop', require: { 'magento/product-enterprise-edition': '2.4.0' } }))
+    const header = projectHeader(dir)
+    assert.deepEqual(header.lines, [{ label: 'Project', value: 'acme/shop' }, { label: 'Edition', value: 'Adobe Commerce' }])
+    assert.doesNotMatch(header.html, /unconfirmed|not confirmed|Hosting/i)
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ name: 'magento/project-enterprise-edition' }))
+    assert.deepEqual(projectHeader(dir).lines, [])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('complexitySummary gives customer-readable highlights without array paths', () => {
+  const d = assessedDoc()
+  d.sections.thirdParty.rows = [
+    { package: 'vendor/a', decision: 'BLOCKED', complexity: 'Low', reason: 'no compatible release' },
+    { package: 'vendor/b', decision: 'UPGRADE', complexity: 'Low', reason: 'minor bump' }]
+  const s = complexitySummary(d)
+  const tp = s.areas.thirdParty
+  assert.equal(tp.highlights[0], '2 items assessed: 1 High, 1 Low.')
+  assert.ok(tp.highlights.some((h) => h.startsWith('vendor/a: High')))
+  assert.doesNotMatch(tp.highlights.join(' '), /sections\.|\[\d+\]/)
+  assert.ok(s.overall.highlights.some((h) => /^High complexity: .*Third-Party Modules/.test(h)))
+})
+
+test('assess-progress resumes at the first unresolved step and keeps going past an approval wait', () => {
+  const evidence = ASSESS_STEPS.slice(0, 9)
+  const fresh = assessProgress({ steps: {} })
+  assert.equal(fresh.next, 'platformServices')
+  assert.equal(fresh.complete, false)
+
+  const steps = Object.fromEntries(evidence.map((id) => [id, { status: 'done' }]))
+  steps.thirdParty = { status: 'awaiting-approval', reason: 'composer_probe resolve needs exact-action approval' }
+  const waiting = assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' })
+  assert.equal(waiting.next, null, 'finalization never starts while evidence is unresolved')
+  assert.deepEqual(waiting.waitingOn.map((w) => w.id), ['thirdParty'])
+
+  steps.thirdParty = { status: 'gap', reason: 'approval declined' }
+  const finalizing = assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' })
+  assert.equal(finalizing.next, 'dataFile')
+  assert.deepEqual(finalizing.gaps, [{ id: 'thirdParty', reason: 'approval declined' }])
+
+  for (const id of ASSESS_STEPS.slice(9)) steps[id] = { status: 'done' }
+  assert.equal(assessProgress({ target: '2.4.9', steps }, { target: '2.4.9' }).complete, true)
+})
+
+test('assess-progress rejects bad input and treats a different target as a fresh start', () => {
+  assert.throws(() => assessProgress({ steps: { nope: { status: 'done' } } }), /unknown step/)
+  assert.throws(() => assessProgress({ steps: { patches: { status: 'gap' } } }), /needs a non-empty reason/)
+  assert.throws(() => assessProgress({ steps: { report: { status: 'maybe' } } }), /status must be/)
+  const stale = assessProgress({ target: '2.4.8', steps: { platformServices: { status: 'done' } } }, { target: '2.4.9' })
+  assert.equal(stale.stale, true)
+  assert.equal(stale.next, 'platformServices')
+})
+
+test('assess-progress works from the command line; a missing file means start fresh', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'assess-progress-'))
+  try {
+    const tool = fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url))
+    const missing = spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'none.json'), '--target', '2.4.9'], { encoding: 'utf8' })
+    assert.equal(missing.status, 3, missing.stderr)
+    assert.equal(JSON.parse(missing.stdout).next, 'platformServices')
+    assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'none.json'), '--target', 'bad'], { encoding: 'utf8' }).status, 1)
+    writeFileSync(join(dir, 'p.json'), JSON.stringify({ steps: Object.fromEntries(ASSESS_STEPS.map((id) => [id, { status: 'done' }])) }))
+    assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'p.json')], { encoding: 'utf8' }).status, 0)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })

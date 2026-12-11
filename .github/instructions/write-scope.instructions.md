@@ -238,6 +238,7 @@ bookkeeping may precede any UCT finding. Do not invent an issue ID or require a 
 to create that plan's own fixtures. The standing metadata scope covers exactly these
 non-secret files, written without an extra question: `context/upgrade-state.md`,
 `context/upgrade-mcp-cache.json`, `context/upgrade-findings*`, `context/upgrade-assessment.json`,
+`context/upgrade-assessment.partial.json` (Assess checkpoint),
 `context/module-inventory.md`, and the report documents under `output/` and `.github/reports/`
 or `.github/reports/`. Any other destination needs the exact-diff approval below; commands outside the
 approved routine scope need their own approval. Before dispatching the documentation agent, the orchestrator creates any missing report
