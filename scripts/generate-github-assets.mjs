@@ -33,8 +33,11 @@ const githubDir = path.join(root, '.github')
 // report assets, so all become Skills rather than Prompts — there is no simple one-shot command
 // in this toolkit that maps cleanly to a Copilot .prompt.md file.
 const SKILL_COMMANDS = new Set([
-  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-deploy-prep', 'upgrade-assessment', 'upgrade-help'
+  'upgrade-hop', 'upgrade-hop-execute', 'upgrade-help'
 ])
+
+// Internal skills applied by the commands; they get no slash command of their own.
+const NON_INVOCABLE_SKILLS = new Set(['upgrade-assessment', 'upgrade-hop-report', 'upgrade-uca-scan'])
 
 // context/*.html templates that move under their owning skill's assets/ folder.
 const CONTEXT_ASSET_OWNERS = {
@@ -209,7 +212,9 @@ async function generateKnowledgeSkills () {
     const raw = await fs.readFile(path.join(srcDir, file), 'utf8')
     const description = portClaudePaths(firstParagraph(raw) ||
       `Reference and remediation patterns for ${name.replace(/-/g, ' ')} during an Adobe Commerce upgrade.`)
-    const fm = ['---', `name: ${name}`, `description: ${yamlScalar(description)}`, '---'].join('\n')
+    const fm = ['---', `name: ${name}`,
+      ...(NON_INVOCABLE_SKILLS.has(name) ? ['user-invocable: false'] : []),
+      `description: ${yamlScalar(description)}`, '---'].join('\n')
     const destDir = path.join(destRoot, name)
     await fs.ensureDir(destDir)
     await fs.writeFile(path.join(destDir, 'SKILL.md'), `${fm}\n\n${portClaudePaths(raw)}`)
@@ -233,9 +238,7 @@ async function generateCommands () {
     const name = file.replace(/\.md$/, '')
     const raw = await fs.readFile(path.join(srcDir, file), 'utf8')
     const body = portClaudePaths(raw)
-    const description = portClaudePaths(name === 'upgrade-deploy-prep'
-      ? 'Review deployment-readiness and prepare the deploy runbook for a completed Adobe Commerce upgrade.'
-      : firstParagraph(raw) || `Run the ${name} workflow.`)
+    const description = portClaudePaths(firstParagraph(raw) || `Run the ${name} workflow.`)
     if (SKILL_COMMANDS.has(name)) {
       const destDir = path.join(skillsRoot, name)
       await fs.ensureDir(destDir)

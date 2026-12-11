@@ -157,7 +157,7 @@ the agent session after setup.
 
 ## Reducing editor "Allow" prompts (optional)
 
-`/upgrade-hop` and `/upgrade-assessment` ask only for edition and target version. Any remaining
+`/upgrade-hop` asks only for the edition and the target version. Any remaining
 "Allow Once" prompt for a terminal command comes from your editor, not the toolkit. To cut them,
 add an exact-command allow-list in your editor/CLI settings (for example VS Code
 `chat.tools.terminal.autoApprove`) for the routine read-only commands only:
@@ -192,7 +192,7 @@ from updating the project's installed workflows; rerun setup for those.
 | `aio: command not found` | Open a new shell so the npm global directory or `$HOME/.local/bin` is on PATH, or reinstall the CLI as described above. Inside a container, reinstall if its home was not persisted. |
 | npm `EACCES` | Install into your user home with `--prefix "$HOME/.local"` as described above. Fix incorrect home/cache ownership and run setup as your normal user. |
 | Node.js is missing or below 22 | Install Node.js 22+ where you run setup and recheck `node --version`. For a container, update its image, recreate it and recheck there. |
-| Setup command is unrecognized, or macOS is reported unsupported | Update the plugin with `aio plugins:update`, then check `aio commerce upgrade tools-setup --help`. The toolkit plugin is the only plugin you need. |
+| Setup command is unrecognized, or macOS is reported unsupported | Update the plugin with `aio plugins:update`, then run `aio commerce upgrade tools-setup` again. The toolkit plugin is the only plugin you need. |
 | npm download returns `403` or `404` | Check registry/package availability. A private package needs authenticated npm access and the appropriate organization/team permissions. Never commit credentials. |
 | `cannot provide the protected file writes setup requires` | The project path contains a symbolic link, or its filesystem does not support the protected writes. Use the real path (`cd -P`), move the project to a local volume, or use the [fallback](#fallback-temporary-linux-container). See the [platform requirements](security-linux-publication.md). |
 | `composer.json` or `bin/magento` is missing | Run from the Commerce project root (the host path for Option A, the container path for Option B), not a parent folder or a database container. |
@@ -204,5 +204,5 @@ from updating the project's installed workflows; rerun setup for those.
 | A preserved installation cannot be updated | Back up project-owned files and follow the [existing-install guidance](security-migration.md). |
 
 Full compatibility assessment requires successful captures and supported normalization,
-including baseline and target UCT evidence for `/upgrade-assessment`. Unknown schemas and
+including the UCT evidence for the Assess phase of `/upgrade-hop`. Unknown schemas and
 quarantined records remain blockers. See the [workflow guide](upgrade-workflow.md).

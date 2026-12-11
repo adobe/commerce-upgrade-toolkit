@@ -16,12 +16,14 @@ Reports and scans are evidence, not approval. Production deployment, backups and
 | Step | Type in agent chat | What you get |
 |---|---|---|
 | 0. Where am I? | `/upgrade-help` | Status, next command, open decisions |
-| 1. Plan | `/upgrade-hop` | Roadmap of hops; asks only for edition and target version |
-| 2. Analyze a hop | `/upgrade-hop <version>` | UCT scan, classified findings, pre-hop report |
-| 3. Fix the hop | `/upgrade-hop-execute <version>` | Approved changes, validation, post-hop report |
-| 4. Next hop | repeat 2 and 3 for each hop | Do not skip to execute without analysing |
-| 5. Finish | `/upgrade-deploy-prep` | Readiness verdict and a runbook you run yourself |
-| Any time | `/upgrade-assessment <version>` | Read-only compatibility report (HTML) |
+| 0. Detect | `/upgrade-hop` | At the start of the first run: edition, target, environment and the installed version from `composer.lock` (once) |
+| 1. Assess | `/upgrade-hop` | A read-only compatibility assessment (HTML) for the confirmed target |
+| 2. Plan | `/upgrade-hop` | The ordered task list from the assessment; no new research |
+| 3. Analyze | `/upgrade-hop` | UCT findings (the assessment's scan is reused when nothing changed), pre-hop report |
+| 4. Fix | `/upgrade-hop-execute` | Runs the planned tasks in order (`--task=ID` to pick one); approved changes, validation, post-hop report |
+| 5. Finish | `/upgrade-hop-execute` | Once every hop is complete: readiness verdict and a runbook you run yourself |
+
+A bare `/upgrade-hop` runs the next phase and stops; run it again for the following one. `/upgrade-help` always shows which phase is next.
 
 Use the next version in your approved roadmap, not an arbitrary one. Details: [workflow guide](upgrade-workflow.md).
 
@@ -32,6 +34,7 @@ Use the next version in your approved roadmap, not an arbitrary one. Details: [w
 | Run notice (local/dev) | Names the instance, version pair and routine commands the run will use. Printed, not a question. A production signal withdraws it. |
 | UCT install | One approval for the project-local install under `var/commerce-upgrade/uct-standalone`. |
 | Exact-diff approval | Every code or config change is shown and approved before it is applied, one finding at a time. |
+| Typed approval for sensitive changes | Run `security_gate.py approve` in your own terminal, review the diffs, and type the full phrase it prints: `APPROVE <12 hex>` (for example `APPROVE 3fa9c0b17d2e`). Typing only `APPROVE` is rejected. |
 | Human-only items | Encryption keys, backups, infrastructure and production deployment. The agent lists them; it never performs them. |
 
 ## uct: Compatibility scan
@@ -63,8 +66,15 @@ Run `/upgrade-help` first. To continue a hop, run `/upgrade-hop-execute <version
 | UCT capture is empty or "capture path changed" | The project directory is probably not shared with the host. Approve the isolated runner on an existing PHP image (`--from-container <php container>`); do not retry the same capture. |
 | Runner image not found | The runner never pulls images. Use `--from-container <php container>` to reuse an existing image, or build the image as described in the `uct-install` skill (Step 3b). |
 | Cloud metapackage version differs from the installed product | Informational (`versionDivergence`), not a blocker. |
+| Status says the UCT report "cannot be used" (invalid or stale) | The normalized report is malformed, is for another target, or its raw capture changed. It is not evidence: re-run the scan with `--rescan`. |
 | Findings quarantined or schema rejected | Blockers. Keep the capture as evidence; do not delete or edit it. See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 | PHP or UCT "NOT ASSESSED" | Read the reason and the human-run follow-up; the report does not authorize fixes. |
+| `scanner-unavailable`, or a review rejected with `php-tokenizer-unavailable` | The tool was not found on the `PATH` of the shell running the helpers (Homebrew tools often live only in `/opt/homebrew/bin`). The output lists the `PATH` searched and any copy found in a standard location. Add that directory to `PATH`, then re-run; nothing is run from the other location for you. The same applies to `node` and `php`. |
+| Security gate shows `[baseline: pre-existing, not blocking]` | The finding already existed, on identical lines, before your change. It stays visible but does not block an unrelated edit; fix it in its own reviewed change. Critical findings and new or edited code always block. |
+| `phpcs` or `phpunit` not installed | Never counted as passed. Approve a dev-dependency install, or record `not-applicable: tool not installed` with the reason; the post-hop report says which. |
+| A hotfix patch in `m2-hotfixes/` must be removed | No agent role can edit that directory by design. The toolkit lists the exact files and commands; you run them and confirm. |
+| `state-validate` reports a backup reference "inside the project" | Record the backup as an absolute path outside the repository, or as a URI, `vault:` or `ticket:` reference. A path inside the project could be read, changed or committed by the workflow, so it is not a real backup. Never put credentials in the reference. |
+| `review-missing` from the security gate | Run `review_change_plan.py review` on the exact plan first. Any change to the plan or the write policy needs a new review. |
 | Setup or update problems | See [setup guide](https://github.com/adobe/commerce-upgrade-toolkit/blob/main/docs/setup-guide.md#troubleshooting). |
 
 ## security: Guarantees

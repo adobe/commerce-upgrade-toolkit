@@ -16,6 +16,11 @@ const snippets = ['\\ExEc("fixture");', 'namespace\\exec("fixture");',
   'file_get_contents("../relative");', 'include "missing.php";',
   'new \\ReflectionFunction("exec");'];
 const input = after => JSON.stringify({ before: '<?php\n', after: '<?php\n' + after });
+// Request the tokenizer only when it is not compiled in: loading it again prints a startup warning that corrupts stdout.
+const phpFlags = (bin = 'php') => {
+  const probe = spawnSync(bin, ['-n', '-r', "echo function_exists('token_get_all') ? '1' : '0';"], { encoding: 'utf8', timeout: 10000 });
+  return probe.status === 0 && probe.stdout.trim() === '1' ? ['-n'] : ['-n', '-d', 'extension=tokenizer'];
+};
 const php74 = spawnSync('php7.4', ['-r', 'echo PHP_VERSION;'], { encoding: 'utf8', timeout: 10000 });
 
 test('PHP inspection avoids unguarded PHP 8 tokens and string functions', () => {
@@ -49,16 +54,16 @@ function token_get_all($source) {
     const file = join(root, prefix, 'scripts/inspect_changed_php.php');
     const source = readFileSync(file, 'utf8').replace(/^<\?php/, '');
     for (const snippet of [...snippets, 'file_get_contents("local.txt");', '$object->exec("local");']) {
-      const normal = spawnSync('php', ['-n', '-d', 'extension=tokenizer', file],
+      const normal = spawnSync('php', [...phpFlags(), file],
         { input: input(snippet), encoding: 'utf8', timeout: 10000 });
-      const split = spawnSync('php', ['-n', '-d', 'extension=tokenizer', '-r', shim + source],
+      const split = spawnSync('php', [...phpFlags(), '-r', shim + source],
         { input: input(snippet), encoding: 'utf8', timeout: 10000 });
       assert.equal(normal.status, 0, normal.stderr);
       assert.equal(split.status, 0, split.stderr);
       assert.deepEqual(JSON.parse(split.stdout), JSON.parse(normal.stdout), snippet);
       if (snippets.includes(snippet)) assert.ok(JSON.parse(split.stdout).introduced.length > 0, snippet);
       else assert.deepEqual(JSON.parse(split.stdout).introduced, []);
-      const unchanged = spawnSync('php', ['-n', '-d', 'extension=tokenizer', '-r', shim + source],
+      const unchanged = spawnSync('php', [...phpFlags(), '-r', shim + source],
         { input: JSON.stringify({ before: '<?php\n' + snippet, after: '<?php\n' + snippet + '\n// unchanged' }),
           encoding: 'utf8', timeout: 10000 });
       assert.equal(unchanged.status, 0, unchanged.stderr);
@@ -70,7 +75,7 @@ function token_get_all($source) {
 test('actual PHP 7.4 inspects both helpers without executing submitted source',
   { skip: php74.status !== 0 || !/^7\.4\./.test(php74.stdout) ? 'PHP 7.4 executable unavailable' : false }, () => {
     for (const prefix of prefixes) for (const snippet of snippets) {
-      const result = spawnSync('php7.4', ['-n', '-d', 'extension=tokenizer',
+      const result = spawnSync('php7.4', [...phpFlags('php7.4'),
         join(root, prefix, 'scripts/inspect_changed_php.php')],
         { input: input(snippet), encoding: 'utf8', timeout: 10000 });
       assert.equal(result.status, 0, result.stderr);

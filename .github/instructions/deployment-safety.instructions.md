@@ -87,7 +87,7 @@ bin/magento maintenance:disable         # manual step after deploy
 Check @.github/context/integrations.md for which of these actually apply to this project.
 
 ## CI/CD safety
-- `/upgrade-deploy-prep`'s Step 2 automated pre-deploy checks MUST pass before any production deploy
+- The Deploy phase of `/upgrade-hop-execute` (Deploy Step 2) automated pre-deploy checks MUST pass before any production deploy
 - Staging deploy must succeed before production deploy is allowed
 - Rollback plan must exist before every production deploy
 - Never auto-merge to main without passing CI
@@ -96,4 +96,4 @@ Check @.github/context/integrations.md for which of these actually apply to this
 During upgrade workflow:
 - One finding fixed per commit (`/upgrade-hop-execute` enforces this)
 - DI compile after every fix (catches cascade failures early)
-- No production deploy until `/upgrade-hop-execute` validation and the `/upgrade-deploy-prep` readiness verdict pass completely
+- No production deploy until `/upgrade-hop-execute` validation and its Deploy-phase readiness verdict pass completely

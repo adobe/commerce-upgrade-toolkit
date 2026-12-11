@@ -631,7 +631,7 @@ test('all report flows permit approved parent persistence without granting child
   for (const file of [
     'agents/commerce-documentation-engineer.md',
     'commands/upgrade-hop.md', 'commands/upgrade-hop-execute.md',
-    'commands/upgrade-deploy-prep.md', 'commands/upgrade-assessment.md',
+    'skills/upgrade-assessment.md',
     'skills/upgrade-hop-report.md',
   ]) {
     assert.match(read(`.claude/${file}`), /Document report persistence handoff/, file);
@@ -756,7 +756,7 @@ test('automatic routine profile separates scoped consent from sensitive action a
   const hop = read('.claude/commands/upgrade-hop.md');
   assert.match(hop, /Visible terminal tools alone do not block planning/);
   assert.match(hop, /standing metadata scope/);
-  assert.ok(hop.indexOf('guardrails/write-scope.md') < hop.indexOf('## PLANNING MODE'));
+  assert.ok(hop.indexOf('guardrails/write-scope.md') < hop.indexOf('## PHASE 1: ASSESS'));
 });
 
 test('unanswered planning intake returns provisional evidence without granting execution or persistence', () => {
@@ -765,7 +765,7 @@ test('unanswered planning intake returns provisional evidence without granting e
       : `${prefix}/skills/upgrade-hop/SKILL.md`);
     const scope = read(prefix === '.claude' ? `${prefix}/guardrails/write-scope.md`
       : `${prefix}/instructions/write-scope.instructions.md`);
-    const planning = hop.split('## PLANNING MODE')[1].split('## ANALYSIS MODE')[0];
+    const planning = hop.split('## PHASE 1: ASSESS')[1].split('## PHASE 3: ANALYZE')[0];
     assert.match(hop, /\*\*Provisional roadmap - execution not authorized\*\*/);
     assert.match(scope, /Do not execute\s+project commands, read project source without/);
     assert.match(scope, /Missing version pairs permit\s+only an unversioned planning checklist/);

@@ -15,8 +15,13 @@ const helper = join(root, '.claude/scripts/review_change_plan.py');
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const python = spawnSync('python3', ['-c', 'import sys; print(sys.executable)'],
   { encoding: 'utf8' }).stdout.trim();
-const php = spawnSync('php', ['-n', '-d', 'extension=tokenizer', '-r',
-  'exit(extension_loaded("tokenizer") ? 0 : 1);']).status === 0;
+// Request the tokenizer only when it is not compiled in: loading it again prints a startup warning that corrupts stdout.
+const phpFlags = (bin = 'php') => {
+  const probe = spawnSync(bin, ['-n', '-r', "echo function_exists('token_get_all') ? '1' : '0';"], { encoding: 'utf8', timeout: 10000 });
+  return probe.status === 0 && probe.stdout.trim() === '1' ? ['-n'] : ['-n', '-d', 'extension=tokenizer'];
+};
+const php = spawnSync('php', [...phpFlags(), '-r',
+  'exit(function_exists("token_get_all") ? 0 : 1);']).status === 0;
 const target = 'app/code/Example/Module/Model/Fix.xml';
 const put = (dir, path, content) => {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
@@ -103,6 +108,34 @@ test('ordinary scoped review emits exact escaped diff and cannot apply it or gra
     assert.doesNotMatch(result.stdout, /<old|<new/);
     assert.equal(readFileSync(join(dir, target), 'utf8'), '<old/>\n');
     assert.equal(existsSync(join(dir, '.commerce-upgrade/audit-log.jsonl')), false);
+  }));
+
+test('a completed review leaves a plan-bound receipt and a rejected one does not', () =>
+  fixture((dir, plan) => {
+    const receipt = (content) =>
+      join(dir, `.commerce-upgrade/review/review-receipt-${sha(content).slice(0, 12)}.json`);
+    const ok = run(dir, plan);
+    assert.equal(ok.status, 0, ok.stderr);
+    const saved = JSON.parse(readFileSync(receipt(JSON.stringify(plan)), 'utf8'));
+    assert.deepEqual([saved.event, saved.planSha256], ['reviewed', ok.data.planSha256]);
+    assert.equal(saved.reviewPolicySha256, ok.data.policySha256);
+
+    plan.changes[0].path = 'vendor/x.php';
+    const rejected = run(dir, plan);
+    assert.equal(rejected.status, 1);
+    assert.equal(existsSync(receipt(JSON.stringify(plan))), false);
+  }));
+
+test('a PHP change reviewed without php explains where it looked and writes no receipt', () =>
+  fixture((dir, plan) => {
+    const emptyBin = join(dir, 'empty-bin');
+    mkdirSync(emptyBin);
+    change(dir, plan, 'app/code/Example/Module/Model/Fix.php', '<?php\n', '<?php\n// changed\n');
+    const result = run(dir, plan, 'review', [], { env: { ...process.env, PATH: emptyBin } });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Change review rejected \(php-tokenizer-unavailable\)/);
+    assert.match(result.stderr, new RegExp(`HINT: php not found on PATH \\(searched: ${emptyBin}\\)`));
+    assert.equal(existsSync(join(dir, `.commerce-upgrade/review/review-receipt-${sha(JSON.stringify(plan)).slice(0, 12)}.json`)), false);
   }));
 
 test('QA, DevOps, documentation and orchestrator legitimate scopes remain usable', () =>
@@ -458,7 +491,7 @@ test('normalized accepted IDs are tied, quarantine/type/diagnostic drift and for
   }));
 
 function inspect(before, after, options = {}) {
-  return spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+  return spawnSync('php', [...phpFlags(),
     join(root, '.claude/scripts/inspect_changed_php.php')], {
     input: JSON.stringify({ before, after }), encoding: 'utf8', ...options,
   });
@@ -494,7 +527,7 @@ test('PHP tokenizer catches introduced multiline/mixed case/qualified/indirect d
 test('both PHP inspectors flag loading tokens without executing them and preserve baseline accounting',
   { skip: !php }, () => {
     for (const prefix of ['.claude', '.github']) {
-      const check = (before, after) => spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+      const check = (before, after) => spawnSync('php', [...phpFlags(),
         join(root, prefix, 'scripts/inspect_changed_php.php')], {
         input: JSON.stringify({ before, after }), encoding: 'utf8',
       });
@@ -545,7 +578,7 @@ test('new PHP loading constructs block review and verification before submitted 
 test('both PHP inspectors flag absolute/traversing reads and preserve ordinary relative literals',
   { skip: !php }, () => {
     for (const helper of ['.claude', '.github']) {
-      const check = (value) => spawnSync('php', ['-n', '-d', 'extension=tokenizer',
+      const check = (value) => spawnSync('php', [...phpFlags(),
         join(root, helper, 'scripts/inspect_changed_php.php')], {
         input: JSON.stringify({ before: '<?php\n',
           after: `<?php file_get_contents(${JSON.stringify(value)});` }), encoding: 'utf8',
@@ -610,7 +643,7 @@ test('canonical/generated policy, scripts, all roles and workflow gates remain i
   assert.match(read('.github/instructions/write-scope.instructions.md'), /applyTo: "\*\*"/);
   assert.match(read('CLAUDE.md'), /guardrails\/write-scope\.md/);
   assert.match(read('.claude/commands/upgrade-hop-execute.md'), /BEFORE WRITE/);
-  assert.match(read('.claude/commands/upgrade-deploy-prep.md'), /Magento2\.Security/);
+  assert.match(read('.claude/commands/upgrade-hop-execute.md'), /Magento2\.Security/);
   for (const [canonical, generated] of [
     ['.claude/skills/marketplace-extension-analysis.md', '.github/skills/marketplace-extension-analysis/SKILL.md'],
     ['.claude/skills/data-migration-plan.md', '.github/skills/data-migration-plan/SKILL.md'],
@@ -629,4 +662,29 @@ test('canonical/generated policy, scripts, all roles and workflow gates remain i
     }
   }
   assert.match(read('docs/upgrade-workflow.md'), /human creates\/executes script/);
+});
+
+test('PHP review adds the tokenizer flag only when needed and rejects polluted output', () => {
+  const dir = mkdtempSync(join(root, '.fake-php-test-'));
+  try {
+    writeFileSync(join(dir, 'php'), `#!/bin/sh
+for a in "$@"; do case "$a" in -r) probe=1;; extension=tokenizer) ext=1;; esac; done
+if [ -n "$probe" ]; then echo "$FAKE_TOKENIZER_BUILTIN"; exit 0; fi
+if [ -n "$ext" ] && [ "$FAKE_TOKENIZER_BUILTIN" = 1 ]; then echo "Warning: Unable to load dynamic library 'tokenizer'"; fi
+if [ "$FAKE_PHP_BAD_JSON" = 1 ]; then echo "not json"; exit 0; fi
+cat >/dev/null
+echo '{"introduced":[],"baselineCount":0}'
+`, { mode: 0o755 });
+    const risks = (builtin, extra = {}) => spawnSync(python, ['-B', '-c', `
+import sys
+sys.path.insert(0, ${JSON.stringify(join(root, '.claude/scripts'))})
+import review_change_plan as m
+try: print(m.php_risks("<?php\\n", "<?php\\n"))
+except ValueError as e: print("ERR", e)
+`], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`,
+      FAKE_TOKENIZER_BUILTIN: builtin, ...extra } });
+    assert.match(risks('1').stdout, /'baselineCount': 0/, 'a compiled-in tokenizer must not be loaded again');
+    assert.match(risks('0').stdout, /'baselineCount': 0/, 'a missing tokenizer is still requested');
+    assert.match(risks('1', { FAKE_PHP_BAD_JSON: '1' }).stdout, /ERR php-helper-output-invalid/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

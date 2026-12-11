@@ -24,7 +24,8 @@ import sys
 import tempfile
 from datetime import datetime, timezone
 
-from normalize_uct import contained, escaped, read_file_bytes, unique_object, reject_constant
+from normalize_uct import (contained, escaped, executable_hints, read_file_bytes, unique_object,
+                           reject_constant)
 
 HERE = Path(__file__).absolute().parent
 RANKS = {"INFO": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
@@ -107,6 +108,10 @@ def now():
 
 # ---------------------------------------------------------------- scanning
 
+# Filled when the scanner binary cannot be started; shown by render() next to its blocker.
+SCANNER_HINTS = []
+
+
 def scanner_argv(policy, stage, override):
     template = override if override is not None else policy["scanner"]["command"]
     mapping = {"{rules}": str(rules_path()), "{target}": "."}
@@ -165,6 +170,7 @@ def run_scanner(policy, stage, override, names=()):
     except subprocess.TimeoutExpired:
         raise GateError("scanner-timeout") from None
     except (OSError, ValueError):
+        SCANNER_HINTS[:] = executable_hints(argv[0]) if argv else []
         raise GateError("scanner-unavailable") from None
     if result.returncode != 0:
         raise GateError("scanner-failed")
@@ -185,6 +191,8 @@ def run_scanner(policy, stage, override, names=()):
         metadata = extra.get("metadata") if type(extra.get("metadata")) is dict else {}
         findings.append({
             "file": item["path"].removeprefix("./"), "line": item["start"]["line"],
+            "endLine": item["end"]["line"] if type(item.get("end")) is dict and
+            type(item["end"].get("line")) is int else item["start"]["line"],
             "rule": item["check_id"].split(".commerce-upgrade.")[-1] if ".commerce-upgrade." in item["check_id"] else item["check_id"],
             "severity": severity_of(item),
             "message": str(extra.get("message", ""))[:500],
@@ -196,7 +204,42 @@ def run_scanner(policy, stage, override, names=()):
 
 def blocking(policy, findings):
     floor = RANKS[policy["blockAtOrAbove"]]
-    return [f for f in findings if RANKS[f["severity"]] >= floor]
+    return [f for f in findings if RANKS[f["severity"]] >= floor and not f.get("baseline")]
+
+
+def snippet(text_by_file, finding):
+    """The finding's source lines with whitespace collapsed, or None when they cannot be located."""
+    lines = text_by_file.get(finding["file"])
+    start, end = finding["line"], finding.get("endLine", finding["line"])
+    if lines is None or not 1 <= start <= end <= len(lines):
+        return None
+    return " ".join(" ".join(lines[start - 1:end]).split())
+
+
+def mark_baseline(policy, after_files, before_files, findings, override):
+    """Flag findings that already existed, unchanged, in the file's before-state.
+
+    A finding is baseline only if the same rule fires on identical source lines in the same file
+    before the change. It stays visible but does not block, so an edit is not held hostage to old
+    code it did not touch. New or edited code, and CRITICAL findings, always block. Matching is
+    one-to-one: each pre-existing finding excuses at most one current finding.
+    """
+    if not before_files or not findings:
+        return findings
+    before = scan_files(policy, before_files, override)
+    decode = lambda files: {n: raw.decode("utf-8", errors="replace").splitlines() for n, raw in files}
+    before_text, after_text = decode(before_files), decode(after_files)
+    remaining = {}
+    for f in before:
+        key = (f["file"], f["rule"], snippet(before_text, f))
+        if key[2] is not None:
+            remaining[key] = remaining.get(key, 0) + 1
+    for f in findings:
+        key = (f["file"], f["rule"], snippet(after_text, f))
+        if key[2] is not None and remaining.get(key, 0) > 0 and f["severity"] != "CRITICAL":
+            remaining[key] -= 1
+            f["baseline"] = True
+    return findings
 
 
 def scan_files(policy, files, override):
@@ -372,6 +415,7 @@ def build_report(kind, status, blockers, findings, policy, extra):
     return {"schemaVersion": 1, "kind": kind, "status": status, "recordedAt": now(),
             "blockAtOrAbove": policy["blockAtOrAbove"], "blockers": blockers,
             "counts": {s: sum(1 for f in findings if f["severity"] == s) for s in RANKS},
+            "baselined": sum(1 for f in findings if f.get("baseline")),
             "findings": findings, **extra}
 
 
@@ -380,11 +424,14 @@ def render(report):
              "Blocks at or above %s" % report["blockAtOrAbove"]]
     for blocker in report["blockers"]:
         lines.append("BLOCKER: " + blocker)
+        if blocker == "scanner-unavailable":
+            lines.extend("HINT: " + hint for hint in SCANNER_HINTS)
     if report["findings"]:
         lines.append("%-9s %-40s %-28s %s" % ("SEVERITY", "LOCATION", "RULE", "REMEDIATION"))
     for f in report["findings"]:
-        lines.append("%-9s %-40s %-28s %s" % (f["severity"], "%s:%d" % (f["file"], f["line"]),
-                                            f["rule"], f["remediation"] or f["message"]))
+        lines.append("%-9s %-40s %-28s %s%s" % (f["severity"], "%s:%d" % (f["file"], f["line"]),
+                                              f["rule"], f["remediation"] or f["message"],
+                                              "  [baseline: pre-existing, not blocking]" if f.get("baseline") else ""))
     for item in report.get("sensitive", []):
         lines.append("SENSITIVE: %s (%s)" % (item["path"], ", ".join(item["reasons"])))
     for item in report.get("recovery", []):
@@ -392,11 +439,36 @@ def render(report):
     return "\n".join(lines)
 
 
+def review_receipt_valid(root, plan_sha):
+    """True only when review_change_plan.py finished a review of this exact plan under the current write policy."""
+    record = read_json(root / ".commerce-upgrade" / "review" / ("review-receipt-%s.json" % plan_sha[:12]))
+    try:
+        write_policy = digest(read_file_bytes(HERE / "write-policy.json", MAX_BYTES))
+    except (ValueError, OSError):
+        return False
+    return (type(record) is dict and record.get("schemaVersion") == 1 and record.get("event") == "reviewed"
+            and record.get("planSha256") == plan_sha and record.get("reviewPolicySha256") == write_policy)
+
+
+def modified_before(root, policy, plan):
+    """(path, bytes) of the reviewed before-state of each file the plan modifies in place."""
+    pairs = []
+    for change in plan["changes"]:
+        if change.get("before") is not None and change.get("after") is not None and scannable(policy, change["path"]):
+            raw = read_file_bytes(contained(root, change["before"]), MAX_BYTES)
+            require(digest(raw) == change["beforeSha256"], "fixture-hash-mismatch")
+            pairs.append((change["path"], raw))
+    return pairs
+
+
 def scan_plan(root, plan, plan_sha, policy, override):
     files, deleted, changes = proposed_files(root, plan)
     blockers, findings = [], []
+    if not review_receipt_valid(root, plan_sha):
+        blockers.append("review-missing")
     try:
         findings = scan_files(policy, files, override)
+        findings = mark_baseline(policy, files, modified_before(root, policy, plan), findings, override)
         if blocking(policy, findings):
             blockers.append("blocking-findings")
     except GateError as error:
@@ -565,6 +637,15 @@ def cmd_final(args):
     findings = []
     try:
         findings = scan_files(policy, files, args.scanner_cmd)
+        original = {}
+        for plan, _ in loaded:
+            for change in plan["changes"]:
+                if change["path"] in original:
+                    continue
+                original[change["path"]] = None if change.get("before") is None else read_file_bytes(
+                    contained(root, change["before"]), MAX_BYTES)
+        before_files = [(n, original[n]) for n, _ in files if original.get(n) is not None]
+        findings = mark_baseline(policy, files, before_files, findings, args.scanner_cmd)
         if blocking(policy, findings):
             blockers.append("blocking-findings")
     except GateError as error:

@@ -182,7 +182,7 @@ steps; then generate or validate.
 
 Dispatched subagents must not run git operations during a hop; only the top-level
 session commits approved per-finding changes. Deploy checks are self-contained in
-`upgrade-deploy-prep` Step 2; hop completion is `upgrade-hop-execute` Step 6.
+`upgrade-hop-execute` Deploy Step 2; hop completion is `upgrade-hop-execute` Step 6.
 
 ---
 
@@ -192,11 +192,9 @@ session commits approved per-finding changes. Deploy checks are self-contained i
 
 | Command | Description |
 |---------|-------------|
-| `/upgrade-hop [version]` | Planning mode (no arg): detect versions, generate multi-hop roadmap, write `upgrade-state.md`. Analysis mode (version arg): run UCT scan, categorise findings by severity across 6 domains. |
-| `/upgrade-hop-execute <version>` | Execute one hop: pre-gate checks, per-chunk fixes with DI compile + PHPCS + PHPUnit validation, resumable via `--chunk=N`. |
-| `/upgrade-deploy-prep` | Prepare an upgraded codebase for deployment. |
+| `/upgrade-hop [version]` | Assess, then Plan, then Analyze, one read-only phase per run (a bare run does the next one). Assess: detect versions, decide the target (direct first), read-only compatibility assessment with an HTML report. Plan: ordered task list from the assessment. Analyze: per-hop UCT findings across 6 domains, reusing the assessment's scan when its fingerprint matches. |
+| `/upgrade-hop-execute [version]` | Execute one hop: pre-gate checks, per-chunk fixes with DI compile + PHPCS + PHPUnit validation, resumable via `--chunk=N`. Once every hop is complete, its Deploy phase prepares the upgraded codebase for deployment (readiness checks and a human-run runbook). |
 | `/upgrade-help [topic]` | Read-only help: project status, the exact next command and how-to answers from `docs/upgrade-runbook.md`. Never changes anything. |
-| `/upgrade-assessment <version>` | Read-only Upgrade Assessment report: PHP and UCT differential compatibility, platform/cloud services, third-party and custom modules, patches, Composer changes. Complexity is rated High/Medium/Small only (no effort numbers). Writes an HTML report only. |
 
 ### Agents
 
@@ -243,8 +241,6 @@ Read back and verify the saved file before reporting success. The agent:
 **Report flows (upgrade-specific, always through `commerce-documentation-engineer`):**
 these commands don't ask — they always produce their report, dispatched to the same agent,
 per the paths and structure defined in the `upgrade-hop-report` skill:
-- `/upgrade-hop` — planning-mode roadmap report (`output/upgrade-roadmap-{date}.html`) and
-  analysis-mode pre-hop report (`.github/reports/hop-{n}-{from}-{to}-plan.html`)
-- `/upgrade-hop-execute` — post-hop report (`.github/reports/hop-{n}-{from}-{to}-result.html`)
-- `/upgrade-deploy-prep` — deploy-prep runbook report (`.github/reports/upgrade-deploy-plan-{date}.html`)
-- `/upgrade-assessment` — assessment report (`.github/reports/upgrade-assessment-{date}.html`)
+- `/upgrade-hop` — assessment report (`.github/reports/upgrade-assessment-{date}.html`), roadmap report
+  (`output/upgrade-roadmap-{date}.html`) and pre-hop report (`.github/reports/hop-{n}-{from}-{to}-plan.html`)
+- `/upgrade-hop-execute` — post-hop report (`.github/reports/hop-{n}-{from}-{to}-result.html`) and, in its Deploy phase, the deploy-prep runbook report (`.github/reports/upgrade-deploy-plan-{date}.html`)

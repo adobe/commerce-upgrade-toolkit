@@ -57,7 +57,6 @@ install fails with `EACCES`, use the user-home install in Option B step 2 instea
 
 ```bash
 aio plugins:install @adobe/commerce-upgrade-toolkit
-aio commerce upgrade tools-setup --help
 ```
 
 If the plugin is already installed, run `aio plugins:update` to get the latest version
@@ -106,7 +105,6 @@ this user, skip installation. No `sudo` is needed.
 
 ```bash
 aio plugins:install @adobe/commerce-upgrade-toolkit
-aio commerce upgrade tools-setup --help
 ```
 
 **4. Set up the Commerce project**
@@ -149,8 +147,8 @@ In **agent chat, not the terminal**, run:
 /upgrade-hop
 ```
 
-This generates a planning-only roadmap. See the commands below for compatibility analysis
-and approved execution.
+This starts with a read-only compatibility assessment (edition and target first, or a
+recommended target). Run it again for each next phase. See the commands below for execution.
 
 ## Basic usage
 
@@ -159,21 +157,92 @@ for different tasks, not a script to paste as a mandatory sequence.
 
 | Command | Purpose |
 | --- | --- |
-| `/upgrade-hop` | Discover the environment and plan the multi-hop roadmap; no UCT scan required. |
-| `/upgrade-assessment <version>` | Produce a read-only compatibility assessment. HTML is the only report format (no PDF, DOCX or Markdown). |
-| `/upgrade-hop <version>` | Analyze compatibility and blockers for the next approved hop. |
-| `/upgrade-hop-execute <version>` | Apply approved changes for one hop, with validation and safety gates. |
-| `/upgrade-deploy-prep` | Produce deployment-readiness checks and a human-operated runbook; does not deploy. |
+| `/upgrade-hop [version] [--require component=minimum]` | Assess, then Plan, then Analyze, one read-only phase per run. A bare run does the next phase; the first is a read-only compatibility assessment (HTML report only). Asks for the edition and target, or recommends a version. `--require mariadb=10.6` finds the lowest release that meets a service requirement. |
+| `/upgrade-hop-execute [version]` | Apply approved changes for one hop, with validation and safety gates. After every hop is complete its Deploy phase produces readiness checks and a human-operated runbook; it does not deploy. |
 | `/upgrade-help [topic]` | Read-only guide: shows where your upgrade stands, the exact next command, and answers how-to questions from the [runbook](docs/upgrade-runbook.md). |
 
 Complete and validate each approved hop separately. The current agent session runs approved
 scans and normalization; the documentation agent composes reports. See the
 [workflow guide](docs/upgrade-workflow.md) for details.
 
+### Natural-language prompts
+
+You can drive the whole upgrade by describing what you want in the agent chat. GitHub Copilot can
+select the matching skill from plain language; in Claude Code the slash command is the most reliable
+trigger, so use it if the workflow does not start. The toolkit always attempts the direct upgrade,
+recommends but never selects a target for you, and every approval gate still applies.
+
+**Give the agent the full picture in your first message.** Every answer you include is a question
+the agent does not have to stop and ask:
+
+```text
+Assess upgrading this project to Adobe Commerce 2.4.9.
+It is Adobe Commerce Cloud, a local development checkout with no production access.
+Read source only through the toolkit's controlled reader and never open auth.json, .env files,
+env.php or keys. If something cannot be read that way, mark it not assessed and keep going.
+Run UCT in the project container if it is available; if it is missing, tell me the exact install
+step and I will approve it.
+```
+
+Not sure of the target? Say so: "I want to upgrade but don't know which version. Recommend one."
+
+#### The journey in plain language
+
+| Step | You say | What happens | Your part |
+| --- | --- | --- | --- |
+| 1. Assess | "Assess upgrading to 2.4.9" (or the first-message example above) | `/upgrade-hop`: read-only compatibility, services, third-party and patch assessment with an HTML report | Confirm edition and target if you did not give them |
+| 2. Review | "Which third-party modules and patches will cause problems?" / "What are the High complexity items and why?" | Answers from the assessment report; nothing runs | Read the answer |
+| 3. Plan | "The assessment looks right. Build the task list." | `/upgrade-hop`: an ordered task list derived from the assessment | None |
+| 4. Analyze | "Continue with the upgrade." | `/upgrade-hop`: the next read-only phase (UCT findings), then it stops | None |
+| 5. Status | "Where do things stand, and what should I do next?" | `/upgrade-help`: read-only status and the exact next step | None |
+| 6. Execute | "The analysis looks good. Start the next task." | `/upgrade-hop-execute`: pre-execution gates, then one task at a time | Confirm the backup, approve each exact change |
+| 7. Resume | "Continue with the next task." | `/upgrade-hop-execute`: the next runnable task, never skipping a dependency | Approvals as above |
+| 8. Deploy | "Everything is fixed. Prepare the deployment runbook." | `/upgrade-hop-execute`: readiness checks and a runbook you run yourself; deploys nothing | Run the runbook |
+
+#### Approvals you may be asked for during Assess
+
+The assessment is read-only, but a few steps write into the project's `var/commerce-upgrade/` area and
+stop for your approval of the exact commands. A plain-language prompt cannot approve them in advance:
+
+| Stop | Why | If you decline |
+| --- | --- | --- |
+| Install UCT (only when it is missing) | Standalone copy in `var/commerce-upgrade/uct-standalone`; the agent re-probes afterward | You choose to pause, or continue incomplete with UCT marked **Not assessed** |
+| Patch dry-run tree | Two Composer commands that build a throwaway target-version tree | Patch rows stay **Not assessed** |
+| Third-party resolution | Composer resolution against the target PHP platform | Third-party Composer columns stay **Not assessed** |
+
+Install UCT once before the first run and the first stop disappears for later runs.
+
+#### Other things you can ask
+
+| You say | What it starts |
+| --- | --- |
+| "Upgrade straight to 2.4.9. Tell me if that is not possible." | Direct path; asks once, with evidence, only if it is blocked or unpublished |
+| "Adobe says our MariaDB is too old. What is the smallest upgrade that gets us to 10.6 or later?" | `/upgrade-hop --require mariadb=10.6`: lowest compliant release, or a services-only upgrade if your release already complies |
+| "We must be on MariaDB 10.6 by 2026-12-31. Will that be a problem on Cloud?" | The same compliance mode; the report warns when a deadline is overdue or inside the two-business-day Cloud service-change notice |
+| "How do I approve a sensitive change?" | `/upgrade-help approvals`: the exact `APPROVE <12 hex>` phrase you type yourself |
+| "How do I set up UCT?" | `/upgrade-help uct`: the runbook steps |
+
+#### When the agent stops to ask
+
+Reply with only the decision. For example, if it asks how it may read source files:
+
+```text
+Use the controlled reader for reviewed source paths, no secrets. Mark anything unreadable as not
+assessed and continue.
+```
+
+Saying "it is a local instance" tells the agent there is no production access, but it cannot replace
+verified read exclusions for the agent's own file tools; the toolkit will still ask. Naming the
+controlled-reader route up front avoids the question. A step that cannot be completed is listed under
+the report's gaps as **Not assessed**, **Unknown** or **Blocked**, never reported as passed.
+
+Never put credentials, keys or tokens in a prompt. A request in plain language is not an approval:
+backups, exact diffs, key rotation and production deployment stay human-confirmed steps.
+
 ## UCT assessment requirement
 
 **A complete compatibility assessment requires working UCT, successful required captures,
-and supported normalization.** `/upgrade-assessment` runs one UCT scan with
+and supported normalization.** The assessment phase of `/upgrade-hop` runs one UCT scan with
 `--ignore-current-version-compatibility-issues` (or a baseline and target pair when the
 installed UCT lacks that flag).
 A successful installation or version probe alone does not complete an assessment.

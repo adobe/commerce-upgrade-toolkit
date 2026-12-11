@@ -1,10 +1,11 @@
-Execute one analysed Commerce hop in dependency-safe, resumable chunks.
+Execute an analysed Commerce upgrade hop one task at a time (start, fix or resume the next task), then prepare the deployment-readiness review and deploy runbook. Every change needs your approval; deploys nothing.
 
 Read @.claude/guardrails/untrusted-data.md
 Read @.claude/guardrails/write-scope.md
 Read @.claude/guardrails/deployment-safety.md
 Read @.claude/guardrails/no-core-overrides.md
 Read @.claude/guardrails/pii-protection.md
+Read @.claude/skills/pci-checklist.md
 Read @.claude/context/upgrade-state.md
 Read @.claude/context/upgrade-findings.md
 
@@ -30,8 +31,28 @@ Consolidate missing prerequisites with unknown/skip choices, not repeated prompt
 independent permitted planning but never mutate/mark passed as fallback.
 Use live-verified `containerPrefix` from state for every project CLI command (empty for
 plain); stale/unset identity returns `/upgrade-hop` verification guidance.
-Usage: `/upgrade-hop-execute <targetVersion> [--chunk=N]`; require ASCII Commerce version
-and a single integer chunk 1-6. Reject other input.
+Usage: `/upgrade-hop-execute [<targetVersion>] [--task=ID] [--chunk=N] [--phase=execute|deploy]`; require ASCII
+Commerce version, a task id of the form `type:name` and a single integer chunk 1-6. Without a target, use
+`resolvedTarget` from state. Reject other input.
+
+## Phases and routing
+
+| Phase | What it does |
+|---|---|
+| EXECUTE | Apply one analysed hop in dependency-safe, resumable chunks behind the pre-execution gates and per-finding approvals |
+| DEPLOY | After every hop is complete: readiness checks and a human-run deployment runbook. It performs no deployment |
+
+Ask the status helper which phase applies and follow it:
+```bash
+node .claude/scripts/assess_tools.mjs next-steps . --agent claude-code --text
+```
+`Phase: execute` runs EXECUTE; `Phase: deploy` runs DEPLOY; `assess`, `plan` or `analyze` run nothing: print
+"Next: `/upgrade-hop`" with the helper's reason. `--phase` may only name a phase that is not later than the
+helper's; it never bypasses missing evidence. **Execute never starts silently:** its Step 3 chunk-plan
+confirmation, which comes after the pre-execution gates, is the one confirmation, and the per-finding
+approvals still apply. One phase per invocation, then stop and print the next command.
+
+## PHASE: EXECUTE
 
 ### Step 1: State Read
 
@@ -65,6 +86,26 @@ Unknown required answers block execution, not the explanatory review/runbook.
 | Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
 
+Record each gate in `upgrade-state.md` as `gateScope`, `gateFrontend`, `gateConfigBackup`, `gateDbMedia`,
+`gateGit`, `gateEncryption` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
+is recorded only after the helper reports Gates 1-3 passed:
+```bash
+node .claude/scripts/assess_tools.mjs gates . --agent claude-code
+```
+It derives the overall status (exit 0 only when every gate passed, in order) and reports out-of-order
+records; set `preExecutionGates: passed` only when it exits 0. Never set a gate to satisfy the helper.
+
+Record backup references in `configKeyRef`, `dbBackupRef`, `mediaBackupRef` (and `infraBackupRef`) as a URI,
+`vault:`/`ticket:` id or an absolute path **outside** the project. Refuse any path inside the repository
+(for example `app/etc/env.php` or a copy of it) and say why: the workflow could read, change or commit it, so
+it is not an independent backup. Never accept credentials in the reference. `gateConfigBackup` and
+`gateDbMedia` cannot be recorded as `passed` without a valid reference. Keep `upgrade-state.md` to the fixed
+keys of its **Current hop** section (no free-form blocks) and check it:
+```bash
+node .claude/scripts/assess_tools.mjs state-validate . --agent claude-code
+```
+Exit 0 means every gate, backup reference and hop field is well formed; fix what it lists before continuing.
+
 Bare yes is not backup/rotation evidence. Hold `configKeyRef`, `dbBackupRef`,
 `mediaBackupRef` for the hop's `dev-prehop` checkpoint. An advisory media gap requires explicit acknowledgement;
 unanswered remains unknown. Frontend type must be resolved before selecting/skipping chunks/tests.
@@ -88,26 +129,74 @@ DB-engine change without old-engine recovery artifact.
 
 ### Per-finding security and write gates
 
-For each finding, prepare exact change plan, run `review_change_plan.py`, obtain live
+For each finding, build the exact change plan with the helper (it writes the fixtures, evidence ledger,
+diff hashes and plan in one step and applies the reviewer's own scope and secret-path denials before reading
+anything; it grants no consent and applies nothing):
+```text
+python3 .claude/scripts/build_plan.py --name <finding> --agent <role> --environment <env> --from-version <from> --to-version <to> --hop <n> --chunk <n> --issue source|uct <id> [--source <BC-id> <vendor/magento/path|https-url> <sha256|->] [--normalized <report>] --change <path> <proposed-file|-> [--sensitive <path>]
+```
+Then run `review_change_plan.py`, obtain live
 diff/role/developer/security approval BEFORE WRITE, then within routine scope:
 ```text
 python3 .claude/scripts/security_gate.py gate <plan> --project-root .
 python3 .claude/scripts/security_gate.py approve <plan> --expected-plan-sha256 <reviewed-plan-sha256> --project-root .
 python3 .claude/scripts/security_gate.py verify <plan> --applied --project-root .
 ```
-The `approve` step is human-operated through its live TTY challenge, never agent-fed.
-Missing scanners, scanner failures, High/Critical findings or pending approval block.
+The `approve` step is human-operated through its live TTY challenge, never agent-fed. Tell the human
+exactly what it will ask for, copied from the helper: review the exact diffs, then type the whole phrase
+`APPROVE <first 12 hex of the plan hash>` (the helper prints it; typing only `APPROVE` is rejected).
+
+**Build the plan in order.** Finish writing each proposed-content file before running `build_plan.py`; the
+helper hashes the final bytes, so changing a proposed file afterwards means re-running it (it rebuilds the
+fixtures, hashes, diff and plan together) and reviewing again. Do not write fixtures in parallel with it.
+`gate` blocks with `review-missing` unless `review_change_plan.py review` completed for this exact
+plan under the current write policy (re-run the review after any plan or policy change).
+Missing scanners, scanner failures, High/Critical findings or pending approval block. A High finding
+that fires on source lines identical to the file's reviewed before-state is shown as `[baseline]` and does
+not block (one old finding excuses one current finding); new or edited code, new files and every
+Critical finding still block.
 Scanner pass is not permission. Verify applied bytes before changed-code execution, plus
 changed-file/tokenizer/installed Security-sniff checks and hash-only audit.
 After all hops run approved `security_gate.py final --plans <all-hop-plans> --project-root .`;
 no rule disabling or fabricated verification.
 
+### Step 2b: Task selection (the plan drives execution)
+
+When `context/upgrade-tasks.json` exists (Plan wrote it), it decides what runs next; the six chunks below remain
+the workstream labels. Ask the helper, which only reads:
+```bash
+node .claude/scripts/assess_tools.mjs next-task context/upgrade-tasks.json [--task <ID>]
+```
+It returns the first runnable task (interrupted `in-progress` work first; every dependency done or skipped), the
+progress counts and what is blocked or waiting. Exit 0 = ready, 3 = all tasks done (continue to the Deploy
+phase), 2 = nothing runnable (report the blockers; never force one). `--task=ID` runs that task only when its
+dependencies are finished; otherwise it reports what to finish first and runs nothing. Re-run it after every task.
+If the file is missing or stale, print "Next: `/upgrade-hop`" (Plan) and run nothing.
+
+Handle the selected task by its type, applying that step's own gates unchanged:
+
+| Task type | Run as |
+|---|---|
+| `service` | Step 3c (human-run, backup and health evidence) |
+| `core` | Step 3d (method from `upgrade-method`, exact-action approval, fresh Gate 3 baseline) |
+| `composer` | One exact-diff approval for the proposed `composer.json` and dev-dependency changes |
+| `custom-code` | Step 4: expand into its findings, then one finding at a time with exact diff, security gate and (when listed) security review |
+| `third-party`, `patch`, `decommission` | Show the decision or the exact human-run commands; record the outcome only after the human confirms (`m2-hotfixes/` stays human-run) |
+| `decision` | Ask the one decision with its evidence; record the answer; it authorizes nothing else |
+| `checklist` | Show the checklist (frontend, testing, go-live); the human confirms each item |
+
+The workflow, not the helper, records progress: set the task's `status` (`in-progress`, `done`, `blocked`,
+`skipped`) in `context/upgrade-tasks.json` under the standing metadata scope, only after the task's own gates have
+passed, and run `validate-tasks` after editing. A task is never marked `done` on a failed or unverified step.
+Present the selected task, its gates and what it will ask for as the one confirmation; do not start it before
+the pre-execution gates have passed.
+
 ### Step 3: Chunk Plan Display
 
 Apply `remediation-order`; resolve dependency conflicts before presenting six domain
 chunks: 1 Services, 2 Schema, 3 Backend, 4 API Contract, 5 Frontend, 6 Module Decommission.
-Show actual findings and human actions, ask structured approval to start at requested
-chunk (default 1). Chunk selection never bypasses services/platform prerequisites or
+Show actual findings and human actions, ask structured approval to start at the selected task's
+chunk (or the requested chunk, default 1). Chunk selection never bypasses services/platform prerequisites or
 per-finding write approval.
 
 ### Step 3b: Deferred Item Reconciliation
@@ -135,18 +224,44 @@ complete. Verified no-change is a no-op, needs no backup for unchanged infrastru
 
 Mandatory after services floors, before code chunks; resolving on old PHP can select
 unsupported/prerelease dependencies. Map edition to product-community-edition,
-product-enterprise-edition or magento-cloud-metapackage; use reviewed Cloud resolution.
-Preview:
+product-enterprise-edition or magento-cloud-metapackage.
+
+**Resolve the real target first.** For Cloud there may be no plain `2.4.9` metapackage, only `-p1`, `-p2`:
+run `composer_probe.py --op versions` for the package and use a published version; never assume the
+target equals a metapackage version. Check PHP claims against the resolved lock's constraints:
+"documented and tested" is not "required by Composer".
+
+**Choose the Composer method from probed facts** (`composer --version`, whether `composer list` shows
+`require-commerce`):
 ```bash
-{containerPrefix} composer require magento/{editionType-package}={targetVersion} --with-all-dependencies --dry-run
+node .claude/scripts/assess_tools.mjs upgrade-method --from {from} --target {target} --edition {cloud|enterprise|community} --composer {composerVersion} --require-commerce {yes|no} [--metapackage-current X --metapackage-upper Y] [--plugin-unavailable]
 ```
-Present package count/blast radius and obtain separate exact-action confirmation.
-If approved:
+It prints exact commands and runs nothing. `require-commerce` comes from `magento/composer-root-update-plugin`,
+not Composer itself:
+
+| Method | Meaning |
+|---|---|
+| `require-commerce` | Plugin present. Run the printed `require-commerce ... --no-update`, then the `composer update --dry-run` preview, then the real update. |
+| `install-plugin-first` | Plugin missing. Adding it changes `composer.json`: separate exact-action approval, then probe again. |
+| `legacy-human` | Plugin unusable. Plain `composer require --no-update` path, human-run, higher risk; the root `composer.json` is not synced for you. |
+| `intermediate-first` | Installed older than 2.4.1: Adobe requires 2.4.2 first. Show it, ask once, never force. |
+| `blocked` | Composer 1 for a target after 2.4.2: a human upgrades Composer first. |
+
+Back up `composer.json` first. Present the preview's package count/blast radius and obtain separate
+exact-action confirmation, then run the printed commands one at a time:
 ```bash
-{containerPrefix} composer require magento/{editionType-package}={targetVersion} --no-update
-{containerPrefix} composer update --with-all-dependencies --no-interaction
 {containerPrefix} bin/magento --version
 ```
+**Cloud template sync.** `require-commerce` skips the root update for Cloud metapackages, so the root
+`composer.json` must be synced to `magento/magento-cloud` at the target tag. Diff the two, and keep the two
+groups apart: template-owned sections (`require` of Magento packages, `config.allow-plugins`, `extra`
+component paths, scripts) follow the template; project-owned sections (your own `require` entries,
+repositories, patches) stay. Present the diff as a proposal for exact-diff approval; never overwrite.
+
+**Side effects.** With `magento-deploystrategy: copy`, the plugin rewrites root files and the host tree can
+show many files deleted or modified for a minute or more before it settles. Wait for it to settle, then
+re-record Gate 3 (`gateGit`) against a fresh `git status --porcelain` baseline: the earlier baseline is
+no longer valid after the update.
 Every failure stops; failed Composer may have effects, never infer unchanged dependencies.
 Require installed target identity (Cloud package/product distinction per environment skill),
 record verified platform step, then proceed. `--chunk=N` never skips an unverified update.
@@ -175,11 +290,23 @@ precedence. Wrong target blocks validation. Then in order:
 {containerPrefix} vendor/bin/phpcs --standard=Magento2 app/code/
 {containerPrefix} vendor/bin/phpunit -c dev/tests/unit/phpunit.xml.dist app/code/
 ```
+If `vendor/bin/phpcs` or `vendor/bin/phpunit` is not installed, say so; never report it as passed.
+Offer the human an approved dev-dependency install (a Composer change: separate exact-action approval) or
+record the check as `not-applicable: tool not installed` with the reason in the chunk result and post-hop
+report. A PHPCS run through another bundled copy (for example the one shipped with UCT) is acceptable only
+when the Magento2 standard is available to it, and the result names the tool and version used. Handle every
+chunk the same way, so reports stay comparable.
+
 Any fixes, including PHPCBF-generated changes, require their own exact diff/security review;
 never auto-write as a validation fallback. Re-run affected checks. After three failed
 attempts stop with command/error and `/upgrade-hop-execute {targetVersion} --chunk={N}`.
 Mark chunk complete only after all checks and
 `security_gate.py verify <plan> --applied` exit 0 for its findings.
+
+**Patch files under `m2-hotfixes/`.** No agent role may edit `m2-hotfixes/` (the write policy is deliberately
+not widened). Removing or replacing a hotfix patch is a human-run step: list the exact files and commands,
+and record the outcome after the human confirms. Files under `.commerce-upgrade/review/` are review artifacts,
+not application source.
 
 ### Step 5: Post-Hop Checklist
 
@@ -243,3 +370,91 @@ Path `.claude/reports/hop-{n}-{fromVersion}-{targetVersion}-result.html`.
 After verified read-back, update roadmap status/link under approval, record
 `hopVersionReports.{targetVersion}.post` and Hop progress Post-report/Status complete.
 Print verified report path; durable tables, not notes alone, record hop history.
+
+## PHASE: DEPLOY (after all hops are complete)
+
+Review deployment-readiness and prepare the deploy runbook for the completed upgrade. Only approved local/dev
+non-production checks run automatically. Outside-scope actions, fixes and report writes retain separate
+approvals. This phase prepares a human-run plan; it never runs deployment/production commands or treats checks as
+deployment permission.
+
+### Deploy Step 1: Preconditions
+
+Read reviewed `context/upgrade-state.md`. Every Hop progress Status must be complete and
+every Deferred item restored/replaced/signed-off; pending/unverified items block with
+specific `/upgrade-hop-execute`/human follow-up. Preserve roadmap/report paths for links.
+Require accepted final security scan across all hop plans; missing evidence is not a pass.
+
+### Deploy Step 2: Automated Pre-Deploy Checks
+
+Before changed project code, require approved `review_change_plan.py` review/verify,
+changed-PHP tokenizer/hash evidence and discover installed `Magento2.Security.` sniffs:
+`vendor/bin/phpcs -e --standard=Magento2`. Run the reviewed Magento2 standard including
+Security family; unavailable tools/family/unresolved findings block. Restricted fixes need
+developer/security signoff BEFORE WRITE.
+
+Within approved routine scope use detected containerPrefix:
+```bash
+bin/magento setup:upgrade --dry-run
+bin/magento module:status
+bin/magento setup:di:compile
+git status app/etc/config.php composer.lock
+```
+Use contained source evidence for ObjectManager/hardcoded-password checks in `app/code`,
+reporting paths/remediation only, never matched credential lines/values. Do not replace
+the source containment gate with unrestricted grep.
+
+Classify results: BLOCKING for command failure, dirty config/lock, ObjectManager singleton
+or hardcoded credential; ADVISORY for already signed-off disabled modules. Retain all
+blocking results, not only environment/patch checks.
+
+Apply `environment-detection` Step 4 (current-session verified evidence may be reused):
+cloudRuntimeDetected/name/type, envDetectionStatus and envMismatches must identify the
+actual environment, not just Cloud packaging. Unknown/incomplete/mismatch is BLOCKING.
+A recorded `versionDivergence` (Cloud metapackage pin vs installed product) is not an identity
+mismatch: list it as an ADVISORY item, "reconcile the pin in `composer.lock` before deploying", and
+include it in the runbook.
+Apply `ece-tools-config` **Patch Verification** against current installed tree.
+Missing/partially-applied-or-conflicted patches are BLOCKING; successful build/Composer
+exit alone is not proof. Stop before Deploy Step 3 while any blocker remains.
+
+### Deploy Step 2b: Deploy-Readiness Verdict
+
+Deployment-ready requires all preconditions/security/checks passing, complete verified
+environment identity with no unknowns/mismatches, and every applicable patch applied.
+Otherwise say NOT deployment-ready with exact reasons and stop. A passing verdict covers
+checked evidence only, never permission or proof of production readiness.
+
+### Deploy Step 3: Build Human Runbook
+
+Apply deployment-safety/pci-checklist. Numbered instructions, not an executable script:
+1. Stakeholder-approved maintenance window and verified rollback references.
+2. Human maintenance enable.
+3. Environment-specific staging deploy.
+4. Staging smoke/API checklist; all pass before promotion.
+5. Human production deploy with environment-specific command.
+6. Human post-deploy sequence: composer install --no-dev, setup:upgrade, DI compile,
+   static-content deploy, reindex, cache flush.
+7. Human maintenance disable after verification.
+8. Production smoke/API checklist.
+9. Monitor exception logs/APM for 30 minutes.
+
+Reuse final-hop `context/upgrade-smoketest-{finalToVersion}.md` and/or
+`context/upgrade-apitest-{finalToVersion}.md` according to implementationType; missing
+test evidence blocks, never fabricate a shallow checklist.
+Rollback: last known-good pre-upgrade tag/branch plus compatible DB, config/key,
+media and infrastructure references; human restores in maintenance mode and verifies before
+disable. Code rollback alone does not reverse DB/service migrations.
+
+### Deploy Step 4: Write Report
+
+Dispatch `commerce-documentation-engineer` with runbook/check results and `upgrade-hop-report`
+conventions: `.claude/reports/upgrade-deploy-plan-{date}.html`, inline CSS/JS, no CDN,
+checkbox checklist, print-friendly branding and visible evidence/gaps.
+Use **Document report persistence handoff** from `write-scope`; approved parent persists
+only reviewed proposal if child cannot write. Report paths/remediation, never secret
+values or matched credential source lines.
+
+Verify read-back before saved claims/links; update existing roadmap Deploy Prep link only
+under approved metadata/report scope. Print verified plan path and "review and execute
+manually; this phase performs no deployment".
