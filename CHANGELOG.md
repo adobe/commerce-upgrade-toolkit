@@ -4,6 +4,7 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
+- **Re-assess without flags.** `/upgrade-hop <version>` always starts a new Assess and writes the next report version (`-v2`, `-v3`, ...), also several times a day; no `--phase=assess --rescan` is needed. Status prints the `Assess again` command, the task list records the assessment report it was built from and is rebuilt by Plan when a newer assessment exists, and Plan/Assess hand-offs name no version or flag.
 - **Assessment evidence enforcement.** A resolved third-party package that was neither fetched/scanned nor given a recorded `{status:"NOT_RUN", reason}` now fails `validate --require-summary`. `uct_runner.py` can scan a fetched package directory, and `assess_tools.mjs uct-count` tallies a raw UCT capture per package.
 - **PHPStan in the runner image.** `baseline`, `current`, `target` and per-package `package-current|package-target` run through `uct_runner.py` (PHP 8.4+, read-only project, only the PHPStan tool directory writable) instead of the project's older PHP, which crashed on target-PHP syntax. `phpstan-diff --subtract-all` supports package analysis.
 - **Report fixes.** Only Low-rated modules with no findings (both scans assessed) collapse; High/Medium/Not-assessed rows always stay visible. The Cloud/Quality Patches target no longer shows "Not resolved" when chapter 3 resolved it (resolve status casing fixed; `magento/magento-cloud-patches` is now resolved).

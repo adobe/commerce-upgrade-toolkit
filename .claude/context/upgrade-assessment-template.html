@@ -193,7 +193,8 @@ tr.flash { outline: 2px solid var(--brand-accent); }
     <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision</th><th>Complexity <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
     <!-- Row cells: Package = name + small "Purpose · Domain" line; Target = version badge, or a short "Not resolved" badge
          with a numbered footnote in {{THIRDPARTY_NOTES}} (never the long reason in the cell); Composer/Commerce (UCT)/PHP =
-         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision as a badge;
+         composerCompat/commerceCompat/phpTargetCompat; a UCT or PHP cell with `Issues` adds its count ("N critical" / "N findings"), while a
+         `Compatible` cell is the badge alone, never "(0 critical)" or "(0 findings)" (the badge already says there are none); Decision as a badge;
          "Resolved" is not "compatible": show the row's `compatibility` as a .compat-label under the Target version ("Resolved, not
          confirmed" | "Confirmed compatible" | "Findings" | "Unresolved"). A UCT or PHP cell reads "Not required" with the
          row's analysisNote, or "Not assessed" with notAssessedReason; it never shows a bare "Not assessed". For an unresolved or

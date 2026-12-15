@@ -47,7 +47,13 @@ Three read-only phases run in order; **Assess is always first**. Execution and d
 | 2 Plan | Derive the ordered task list from the assessment; services, encryption and per-hop proposals; roadmap report | PHASE 2 |
 | 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), internal effort tier (state only, never shown in reports), pre-hop report | PHASE 3 |
 
-**Routing.** Without `--phase`, ask the status helper which phase is next and run exactly that one:
+**Routing.** A valid target version as the argument (`/upgrade-hop 2.4.9-p1`) without `--phase` always starts a
+**new Assess** and writes the next versioned report (`upgrade-assessment-{date}-v{N}.html`, earlier reports kept),
+however often it is run in a day and whatever the current state. No `--phase` or `--rescan` is needed. Exceptions:
+if `currentHopPhase` is `executing`, run nothing and print "Next: `/upgrade-hop-execute`" (finish or close the hop first);
+if `context/upgrade-assessment.partial.json` exists for the same target, resume it instead of starting over. The new
+assessment makes the task list stale; the next bare `/upgrade-hop` runs Plan and rebuilds it.
+Without a version argument and without `--phase`, ask the status helper which phase is next and run exactly that one:
 ```bash
 node .claude/scripts/assess_tools.mjs next-steps . --agent claude-code --text
 ```
@@ -56,10 +62,11 @@ Use its `Phase:` line (`assess`, `plan` or `analyze`). If it reports `execute` o
 helper; never roll one phase straight into the next. "One phase" bounds the phase, not the turn: within a phase, keep working
 through every permitted step in the same run and never end the turn merely to ask for the same command again (see
 **Run to completion** in Step 3b). A version argument sets the target (validated in Step 3).
+Hand-off commands name no version and no flag: after Assess and Plan print bare `/upgrade-hop`.
 With `--phase`, run that phase if its inputs exist; a later phase whose earlier phase is missing or stale reports
 what to run first instead of guessing.
 
-Validate ASCII `digits.digits.digits[-p<digits>]`. `--rescan` applies to Assess and Analyze. `--require` is
+Validate ASCII `digits.digits.digits[-p<digits>]`. `--rescan` (optional) forces a fresh UCT scan in Assess and Analyze; without it a scan is reused only while the evidence fingerprint matches. `--require` is
 repeatable (components: `php`, `composer`, `mariadb`, `mysql`, `opensearch`, `elasticsearch`, `rabbitmq`, `redis`,
 `valkey`, `security-patch`) for a compliance-driven target. Reject unknown flags/tokens instead of passing them
 to tools.
@@ -358,7 +365,7 @@ installed version from `.claude/context/.commerce-upgrade-version`, unknown if u
 
 Verify saved file by read-back, then record `roadmapReportPath` and seed `## Hop progress`
 rows (Hop/From/To, Status planned, remaining columns `~`). Without approval retain chat
-proposal, never dispatch/claim saved. Next: `/upgrade-hop {firstHopVersion}`.
+proposal, never dispatch/claim saved. Next: `/upgrade-hop` (Analyze).
 
 ## PHASE 3: ANALYZE
 

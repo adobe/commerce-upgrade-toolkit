@@ -887,7 +887,7 @@ export function applyTargetEvidence(row, evidence) {
     const scanned = complete && (analysed.length > 0 || (!scope.uct && !scope.php))
     if (code.includes('Issues')) {
       Object.assign(row, { decision: 'REVIEW', compatibility: 'Findings', complexity: row.commerceFindings > 0 ? 'High' : 'Medium',
-        reason: `Composer resolves ${row.targetVersion}, but its source has target-version findings (UCT critical: ${row.commerceFindings ?? 'not assessed'}; PHP: ${row.phpTargetFindings ?? 'not assessed'}); vendor fix or patch needed.` })
+        reason: `Composer resolves ${row.targetVersion}, but its source has target-version findings (${[row.commerceFindings > 0 ? `UCT critical: ${row.commerceFindings}` : null, row.phpTargetFindings > 0 ? `PHP: ${row.phpTargetFindings}` : null].filter(Boolean).join('; ')}); vendor fix or patch needed.` })
     } else if (!scanned) {
       const rating = ratingWithoutAnalysis(row)
       Object.assign(row, { decision: 'REVIEW', compatibility: 'Resolved, not confirmed', complexity: rating.complexity,
@@ -2097,7 +2097,22 @@ export function planTasks(assessment, { fingerprint = null } = {}) {
   tasks.sort((a, b) => stage(a) - stage(b) || a.order - b.order)
   tasks.forEach((t, i) => { t.order = i + 1; if (!t.blocking) delete t.blocking })
   return { schemaVersion: 1, fromVersion: assessment.versions?.from ?? null, toVersion: assessment.versions?.to ?? null,
-    hop: 1, assessmentFingerprint: fingerprint, tasks }
+    hop: 1, assessmentFingerprint: fingerprint, assessmentReport: assessment.report?.file ?? null, tasks }
+}
+
+// The task list is derived from one specific assessment run (its report file). After the assessment is run
+// again (a new report version) the list is stale and Plan must rebuild it; a list written before reports were
+// versioned carries no marker and counts as stale as soon as the assessment records a report.
+export function tasksCurrent(contextDir) {
+  const raw = safeFile(join(contextDir, 'upgrade-tasks.json'), 16 * 1024 * 1024)
+  if (raw === null) return { exists: false, current: false }
+  let tasks = null
+  let assessment = null
+  try { tasks = JSON.parse(raw) } catch { return { exists: true, current: false } }
+  try { assessment = JSON.parse(safeFile(join(contextDir, 'upgrade-assessment.json'), 64 * 1024 * 1024) ?? 'null') } catch { /* unreadable */ }
+  const report = assessment?.report?.file ?? null
+  if (report === null) return { exists: true, current: true }
+  return { exists: true, current: tasks?.assessmentReport === report }
 }
 
 export function validateTasks(doc, assessment = null) {
@@ -2398,8 +2413,9 @@ export function nextSteps(projectDir, { agent } = {}) {
       { mode: 'human', invoke: 'show-cleanup-commands', label: 'Show me the cleanup commands (I run them)', humanCommands: commands })
   } else add('cleanup', 'done', 'No stale state or unfinished captures found', null)
 
-  const hasTasks = safeFile(join(contextDir, 'upgrade-tasks.json')) !== null
-  const planned = (stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new') || hasTasks
+  const taskList = tasksCurrent(contextDir)
+  const hasTasks = taskList.current
+  const planned = taskList.exists ? taskList.current : stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new'
   const toolkit = toolkitVersion(root, { agent: detected })
   const assessed = assessmentStatus(contextDir, stateText, root, { toolkit: toolkit.status === 'supported' ? toolkit.version : null })
   const assessTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion') || '')
@@ -2415,6 +2431,9 @@ export function nextSteps(projectDir, { agent } = {}) {
         : assessed.reasons.join('; ') + '. Run /upgrade-hop to assess again; the old assessment is not evidence.',
       { mode: 'agent', invoke: 'assessment-phase', label: 'Assess the upgrade now', target: assessTarget })
     if (planned) add('plan', 'done', 'Upgrade path planned', null)
+    else if (taskList.exists) add('plan', assessed.status === 'current' ? 'todo' : 'info', 'The task list is out of date (built from an earlier assessment)',
+      'Run /upgrade-hop. It rebuilds the ordered task list from the latest assessment; no new research.',
+      { mode: 'agent', invoke: 'planning-mode', label: 'Rebuild the task list now' })
     else add('plan', assessed.status === 'current' ? 'todo' : 'info', 'Plan the upgrade path and its tasks',
       'Run /upgrade-hop. It derives the ordered task list from the assessment; no new research.',
       { mode: 'agent', invoke: 'planning-mode', label: 'Plan the upgrade path now' })
@@ -2441,7 +2460,7 @@ export function nextSteps(projectDir, { agent } = {}) {
   const scanTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'toVersion') || '') ? stateField(stateText, 'toVersion') : null
   if (normalized) add('scan', 'done', `A normalized UCT report exists for ${evidence.status === 'quarantined' ? 'the target, with quarantined records' : 'the target'}`, null)
   else if (evidence.status === 'invalid' || evidence.status === 'stale') add('scan', 'todo', `The UCT report cannot be used (${evidence.status})`,
-    evidence.reasons.join('; ') + '. Re-run the scan with /upgrade-hop <version> --rescan; the old report is not evidence.',
+    evidence.reasons.join('; ') + '. Run /upgrade-hop <version> to assess and scan again; the old report is not evidence.',
     { mode: 'agent', invoke: 'analysis-mode', label: 'Re-run the UCT scan now (can take 15+ minutes)', target: scanTarget })
   else add('scan', planned && assessed.status === 'current' ? 'todo' : 'info', 'Analyze the hop (UCT findings)',
     'Run /upgrade-hop. A scan from the assessment is reused when the evidence fingerprint matches; otherwise one scan runs (it can take 15+ minutes on a large project).',
@@ -2494,6 +2513,7 @@ export function nextSteps(projectDir, { agent } = {}) {
   const routed = stateText ? workflowPhase({ assessment: assessed.status, hasTasks, hopPhase: stateField(stateText, 'currentHopPhase'),
     finalTarget: stateField(stateText, 'finalTarget'), resolvedTarget: stateField(stateText, 'resolvedTarget') }) : { phase: null, command: null }
   return { agent: detected, phase: routed.phase, command: routed.command,
+    reassess: assessTarget && routed.phase !== 'execute' && routed.phase !== 'deploy' ? `/upgrade-hop ${assessTarget}` : null,
     next: first ? { id: first.id, title: first.title, action: first.action } : null, options, steps }
 }
 
@@ -2504,6 +2524,7 @@ function renderSteps(result) {
   const choices = result.options.map((o, i) => `  ${i + 1}. ${o.label}  [${modes[o.mode]}]`)
   return ['Upgrade status and next steps', ...lines,
     ...(result.phase ? [`\nPhase: ${result.phase} -> ${result.command}`] : []),
+    ...(result.reassess ? [`Assess again (a new report version, earlier reports are kept): ${result.reassess}`] : []),
     result.next ? `\nNext: ${result.next.title}` : '\nNothing outstanding among the items this helper checks.',
     '\nNot checked here: service versions. Pre-execution gates are tracked once a scan exists.',
     ...(choices.length ? ['\nAvailable next actions:', ...choices] : [])].join('\n')

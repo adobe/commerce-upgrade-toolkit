@@ -465,6 +465,9 @@ Composer would actually install alongside the target Commerce version, not the i
    - PHP: the `packageSteps` of `phpstan-plan` (`phpstan package-current|package-target <dir>`), then
      `phpstan-diff <current.json> <target.json> --subtract-all` gives `php.findings`.
    Record `uct.critical` and `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged).
+   Cell wording: `Compatible` and `Same PHP` are shown as the badge alone. A count is added only when it is above zero
+   (`Issues` + "N critical" or "N findings"); never print "(0 critical)" or "(0 findings)" next to `Compatible`, and
+   never list a zero count in the row's complexity reason.
    A scan that cannot run is recorded as `{status: "NOT_RUN", reason: "<why>"}`: the row stays `Not assessed`
    with that reason and is never reported as clean. A resolved row that is neither analysed nor given a
    reason fails `validate --require-summary` (`analysisUnexplained`); fetch and scan it, or record the reason.

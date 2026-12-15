@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1856,4 +1856,26 @@ test('uctCount tallies a raw UCT report by level', () => {
     { critical: 2, error: 1, warning: 1, total: 4, note: uctCount({ issues: [] }).note })
   assert.equal(uctCount({ errors: [1, 2], warnings: [3] }).total, 3)
   assert.throws(() => uctCount([]), /not a UCT report/)
+})
+
+test('a new assessment report makes the task list stale and status offers the re-assess command', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tasks-current-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    assert.deepEqual(tasksCurrent(ctx), { exists: false, current: false })
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: '.github/reports/upgrade-assessment-2026-12-15-v1.html', tasks: [] }))
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file: '.github/reports/upgrade-assessment-2026-12-15-v1.html' } }))
+    assert.equal(tasksCurrent(ctx).current, true)
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 2, file: '.github/reports/upgrade-assessment-2026-12-15-v2.html' } }))
+    assert.deepEqual(tasksCurrent(ctx), { exists: true, current: false })
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ tasks: [] }))
+    assert.equal(tasksCurrent(ctx).current, false, 'a list without the marker is stale once reports are versioned')
+
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.0-p1\ntoVersion: 2.4.9-p1\nresolvedTarget: 2.4.9-p1\nphase: planned\n')
+    const result = nextSteps(root, { agent: 'github-copilot' })
+    assert.equal(result.reassess, '/upgrade-hop 2.4.9-p1')
+    assert.equal(result.steps.find((s) => s.id === 'plan').status === 'done', false)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
