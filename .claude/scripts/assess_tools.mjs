@@ -396,8 +396,14 @@ export function complexitySummary(data) {
     (unknownAreas.length && tier !== 'UNKNOWN' ? ` Unknown areas still need evidence: ${unknownAreas.join(', ')}.` : '')
   const highlights = parts.map((p) => p.replace(/^(\w+): /, '$1 complexity: '))
   if (unknownAreas.length && tier !== 'UNKNOWN') highlights.push(`Still needs evidence: ${unknownAreas.join(', ')}.`)
-  return { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, highlights, unknownAreas,
+  const out = { areas, overall: { label: 'Overall Upgrade Complexity', tier, reason, highlights, unknownAreas,
     evidenceRefs: SUMMARY_AREAS.map(([k]) => `complexitySummary.areas.${k}`) } }
+  // Supplementary tabs carry their own tier; they never feed the five areas, the overall tier or the item counts.
+  if (s.dbSchemaDiff !== undefined) {
+    out.supplementary = { dbSchemaDiff: summariseArea('DB Schema Diff',
+      [collectRows('dbSchema', s.dbSchemaDiff, 'sections.dbSchemaDiff', 'DB schema difference')]) }
+  }
+  return out
 }
 
 export function validate(data, { requireSummary = false } = {}) {
@@ -503,6 +509,33 @@ export function validate(data, { requireSummary = false } = {}) {
       errors.push(`${at} decision ${row.decision} needs Composer resolution and UCT analysis of the target release, not resolution alone`)
     }
   }
+  const db = data.sections?.dbSchemaDiff
+  if (db !== undefined) {
+    const at = 'sections.dbSchemaDiff'
+    if (!db || typeof db !== 'object' || Array.isArray(db)) errors.push(`${at} must be an object`)
+    else if (!['assessed', 'not-assessed'].includes(db.status)) errors.push(`${at}.status must be assessed or not-assessed`)
+    else if (db.status === 'not-assessed') {
+      if (typeof db.reason !== 'string' || !db.reason.trim()) errors.push(`${at}.reason is required when the DB schema diff is Not assessed`)
+      if (db.totalReported !== null || !Array.isArray(db.rows) || db.rows.length !== 0) errors.push(`${at} Not assessed must have a null totalReported and no rows`)
+      if (!Array.isArray(data.gaps) || data.gaps.length === 0) errors.push(`${at} is Not assessed but gaps is empty`)
+    } else {
+      if (!DB_VERSION.test(db.fromVersion || '') || !DB_VERSION.test(db.toVersion || '') || db.fromVersion === db.toVersion) errors.push(`${at} needs different fromVersion and toVersion`)
+      if (!Array.isArray(db.rows)) errors.push(`${at}.rows must be an array`)
+      else {
+        const real = db.rows.filter((r) => r?.change !== 'UNKNOWN').length
+        if (!Number.isInteger(db.totalReported) || db.totalReported !== real) errors.push(`${at}.totalReported is ${db.totalReported} but ${real} parsed difference rows are recorded`)
+        db.rows.forEach((row, i) => {
+          const rat = `${at}.rows[${i}]`
+          if (!DB_CHANGES.includes(row?.change)) errors.push(`${rat}.change must be one of ${DB_CHANGES.join('/')}`)
+          if (row?.object !== undefined && row.object !== 'table' && !DB_OBJECTS.includes(row.object)) errors.push(`${rat}.object must be table, ${DB_OBJECTS.join(', ')}`)
+          if (typeof row?.table !== 'string' || !row.table) errors.push(`${rat}.table is required`)
+          if (!LEVELS.includes(row?.complexity)) errors.push(`${rat}.complexity must be one of ${LEVELS.join('/')}`)
+          if (!row?.reason) errors.push(`${rat}.reason is required`)
+          if ((row?.complexity === 'UNKNOWN' || row?.change === 'UNKNOWN') && (!Array.isArray(data.gaps) || data.gaps.length === 0)) errors.push(`${rat} is UNKNOWN but gaps is empty`)
+        })
+      }
+    }
+  }
   const roll = rollup(data)
   for (const key of Object.keys(roll.counts)) {
     if (data.complexity && typeof data.complexity[key] === 'number' && data.complexity[key] !== roll.counts[key]) {
@@ -523,6 +556,13 @@ export function validate(data, { requireSummary = false } = {}) {
         errors.push(`complexitySummary.areas.${key}.tier is ${area.tier} but the assessment rows give ${expected.areas[key].tier}`)
       }
       if (typeof area.reason !== 'string' || !area.reason.trim()) errors.push(`complexitySummary.areas.${key}.reason is required`)
+    }
+    if (data.sections?.dbSchemaDiff !== undefined) {
+      const sup = given?.supplementary?.dbSchemaDiff
+      if (!sup || typeof sup !== 'object') errors.push('complexitySummary.supplementary.dbSchemaDiff is missing: run `rollup` and copy its summary into the data file')
+      else if (sup.tier !== expected.supplementary?.dbSchemaDiff?.tier) {
+        errors.push(`complexitySummary.supplementary.dbSchemaDiff.tier is ${sup.tier} but the rows give ${expected.supplementary?.dbSchemaDiff?.tier}`)
+      }
     }
     const overall = given?.overall
     if (!overall || typeof overall !== 'object') errors.push('complexitySummary.overall is missing')
@@ -2313,6 +2353,156 @@ function phpstanModule(file) {
   return { rel, module: rel.split('/').slice(0, 2).join('/') }
 }
 
+// ---- DB schema diff (UCT `dbschema:diff <current> <target>`) ----
+// UCT compares two vanilla releases from its bundled index, offline. It never reads this project's database
+// or custom tables, so the section is a core release-to-release difference plus a read-only check of which
+// custom/third-party `etc/db_schema.xml` files declare the same tables. Input is untrusted text, parsed only.
+const DB_VERSION = /^\d+\.\d+\.\d+(?:-(?:p|alpha|beta)\d+)?$/
+const DB_IDENT = '[A-Za-z0-9_$]{1,128}'
+const DB_OBJECTS = ['column', 'index', 'constraint']
+const DB_CHANGES = ['ADDED', 'REMOVED', 'ALTERED', 'UNKNOWN']
+const DB_MAX_BYTES = 8 * 1024 * 1024
+const DB_LIMITATIONS = [
+  'UCT compares two vanilla releases from its bundled index. It does not read this project\'s database, so drift between the live database and the installed release is not detected.',
+  'Custom and third-party tables are not part of the UCT index; only declarations in etc/db_schema.xml are cross-checked for the same table names.'
+]
+
+function dbContained(root, ...parts) {
+  const path = join(root, ...parts)
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || st.isSymbolicLink() || st.size > 2 * 1024 * 1024) return null
+    const real = realpathSync(path)
+    return real === root || real.startsWith(root + sep) ? readFileSync(real, 'utf8') : null
+  } catch { return null }
+}
+
+// Which module declares which table. vendor/magento/* is core; app/code and other vendors are not.
+export function schemaDeclarations(projectDir) {
+  let root
+  try { root = realpathSync(projectDir) } catch { return { tables: new Map(), coreReadable: false, otherReadable: false } }
+  const tables = new Map()
+  let coreReadable = false
+  let otherReadable = false
+  const dirs = (d) => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink() && !e.name.startsWith('.')) } catch { return [] } }
+  const scan = (base, vendors, source) => {
+    for (const v of vendors) for (const m of dirs(join(base, v.name))) {
+      const xml = dbContained(root, ...relative(root, join(base, v.name, m.name)).split(sep), 'etc', 'db_schema.xml')
+      if (xml === null) continue
+      const modXml = dbContained(root, ...relative(root, join(base, v.name, m.name)).split(sep), 'etc', 'module.xml')
+      const module = (modXml && /<module\s+name="([A-Za-z0-9_]+)"/.exec(modXml)?.[1]) || `${v.name}/${m.name}`
+      const kind = source === 'vendor' ? (v.name === 'magento' ? 'core' : 'third-party') : 'custom'
+      if (kind === 'core') coreReadable = true; else otherReadable = true
+      for (const t of xml.matchAll(/<table\b[^>]*?\bname="([A-Za-z0-9_$]{1,128})"/g)) {
+        const list = tables.get(t[1]) || []
+        if (!list.some((x) => x.module === module)) list.push({ module, kind })
+        tables.set(t[1], list)
+      }
+    }
+  }
+  scan(join(root, 'app', 'code'), dirs(join(root, 'app', 'code')), 'app')
+  scan(join(root, 'vendor'), dirs(join(root, 'vendor')), 'vendor')
+  return { tables, coreReadable, otherReadable }
+}
+
+function parseDbSchemaLine(line, from, to) {
+  let m = new RegExp(`^Table (${DB_IDENT}) is present only in version (\\S+)$`).exec(line)
+  if (m) return { table: m[1], object: 'table', name: null, change: m[2] === to ? 'ADDED' : m[2] === from ? 'REMOVED' : 'UNKNOWN', attribute: null, from: null, to: null }
+  m = new RegExp(`^Table (${DB_IDENT}) (column|index|constraint) (${DB_IDENT}) is present only in version (\\S+)$`).exec(line)
+  if (m) return { table: m[1], object: m[2], name: m[3], change: m[4] === to ? 'ADDED' : m[4] === from ? 'REMOVED' : 'UNKNOWN', attribute: null, from: null, to: null }
+  m = new RegExp(`^Table (${DB_IDENT}) (?:(column|index|constraint) (${DB_IDENT}) )?([A-Za-z][A-Za-z ]{0,60}?) value is different\\. (\\S+): "(.{0,200})", (\\S+): "(.{0,200})"$`).exec(line)
+  if (m && ((m[5] === from && m[7] === to) || (m[5] === to && m[7] === from))) {
+    return { table: m[1], object: m[2] || 'table', name: m[3] || null, change: 'ALTERED', attribute: m[4], from: m[5] === from ? m[6] : m[8], to: m[5] === from ? m[8] : m[6] }
+  }
+  return null
+}
+
+const DB_IMPACT = {
+  ADDED: { table: 'None; the table is created by setup:upgrade', column: 'New column; existing rows receive the default',
+    index: 'Index is built on existing rows', constraint: 'Constraint is validated against existing rows' },
+  REMOVED: 'Object is dropped by the target schema; confirm nothing depends on it',
+  ALTERED: 'Definition changes; setup:upgrade applies it to existing data'
+}
+
+export function dbSchemaDiff(text, { from, to, requested = null, projectDir = null } = {}) {
+  if (!DB_VERSION.test(from || '') || !DB_VERSION.test(to || '') || from === to) throw new Error('from and to must be different UCT-listed versions')
+  if (requested !== null && !DB_VERSION.test(requested)) throw new Error('bad requested version')
+  if (typeof text !== 'string' || text.length > DB_MAX_BYTES) throw new Error('dbschema output missing or too large')
+  const lines = text.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  const errors = []
+  const gaps = []
+  let total = null
+  let headerOk = false
+  const parsed = []
+  const unparsed = []
+  for (const line of lines) {
+    let m
+    if ((m = /^Total detected differences between version (\S+) and (\S+): (\d+)$/.exec(line))) {
+      if (m[1] !== from || m[2] !== to) errors.push('the reported total is for a different version pair')
+      total = Number(m[3])
+    } else if ((m = /^DB schema differences between versions (\S+) and (\S+):$/.exec(line))) {
+      if (m[1] !== from || m[2] !== to) errors.push('the output is for a different version pair')
+      else headerOk = true
+    } else if (/^Upgrade compatibility tool$/i.test(line) || /^Check \S+ for a detailed documentation/.test(line)) {
+      continue
+    } else {
+      const row = parseDbSchemaLine(line, from, to)
+      if (row && row.change !== 'UNKNOWN') parsed.push(row)
+      else unparsed.push(line)
+    }
+  }
+  if (!headerOk && !errors.length) errors.push('the "DB schema differences between versions" header was not found')
+  if (total === null) errors.push('the "Total detected differences" line was not found, so completeness cannot be verified')
+  else if (total !== parsed.length) errors.push(`parsed ${parsed.length} difference(s) but UCT reported ${total}`)
+
+  const notAssessed = (reason) => ({
+    status: 'not-assessed', reason, command: `bin/uct dbschema:diff ${from} ${to}`, scope: null, fromVersion: from, toVersion: to,
+    requestedTarget: requested, totalReported: null, rows: [] })
+  if (errors.length) {
+    const reason = `UCT dbschema:diff output could not be verified: ${errors.join('; ')}`
+    return { valid: false, errors, section: notAssessed(reason), gaps: [reason], limitations: DB_LIMITATIONS }
+  }
+
+  const decl = projectDir ? schemaDeclarations(projectDir) : { tables: new Map(), coreReadable: false, otherReadable: false }
+  if (!projectDir) gaps.push('Owner and custom/third-party table cross-check not performed: no project directory was supplied.')
+  else {
+    if (!decl.coreReadable) gaps.push('Core table owners are not determined: vendor/magento db_schema.xml files are not readable on the host.')
+    if (!decl.otherReadable) gaps.push('No custom or third-party etc/db_schema.xml was readable, so tables changed by custom code could not be cross-checked.')
+  }
+  const rows = parsed.map((r) => {
+    const declared = decl.tables.get(r.table) || []
+    const core = declared.find((d) => d.kind === 'core')
+    const touchedBy = declared.filter((d) => d.kind !== 'core').map((d) => d.module)
+    const owner = core ? core.module : r.object === 'table' && r.change === 'ADDED' ? 'New in the target release' : (decl.coreReadable ? 'Not found in the installed core schema' : 'Not determined')
+    let complexity = r.change === 'ADDED' ? 'Low' : 'Medium'
+    let reason = r.change === 'ADDED' ? 'Additive change applied by setup:upgrade; no business logic.'
+      : r.change === 'REMOVED' ? 'Schema object removed by the target release; dependent code or data must be checked.'
+      : `Definition of ${r.object}${r.name ? ` ${r.name}` : ''} changes (${r.attribute}); existing data is converted during setup:upgrade.`
+    let comment = complexity === 'Low' ? 'Applied by setup:upgrade.' : 'Schedule inside the maintenance window; validate on a production-size copy.'
+    if (touchedBy.length) {
+      complexity = 'High'
+      reason = `Custom or third-party code also declares this table (${touchedBy.slice(0, 3).join(', ')}); logic and schema both involved.`
+      comment = 'Confirm with the module owner that its db_schema.xml stays compatible before running setup:upgrade.'
+    }
+    const dataImpact = r.change === 'ADDED' ? DB_IMPACT.ADDED[r.object] : DB_IMPACT[r.change]
+    const detail = r.change === 'ALTERED' ? `${r.object === 'table' ? 'Table' : `${r.object[0].toUpperCase()}${r.object.slice(1)} ${r.name}`}: ${r.attribute} ${r.from} to ${r.to}`
+      : `${r.object === 'table' ? 'Table' : `${r.object[0].toUpperCase()}${r.object.slice(1)} ${r.name}`} ${r.change === 'ADDED' ? 'added' : 'removed'} in ${r.change === 'ADDED' ? to : from}`
+    return { ...r, detail, owner, touchedBy, dataImpact, complexity, reason, comment }
+  })
+  for (const line of unparsed) {
+    rows.push({ table: 'unparsed', object: 'table', name: null, change: 'UNKNOWN', attribute: null, from: null, to: null,
+      detail: line.slice(0, 200), owner: 'Not determined', touchedBy: [], dataImpact: 'Unknown', complexity: 'UNKNOWN',
+      reason: 'UCT output line not understood by the parser; needs human review.', comment: 'Review the raw UCT output for this line.' })
+  }
+  if (unparsed.length) gaps.push(`${unparsed.length} UCT output line(s) could not be parsed and are listed as Unknown rows.`)
+  const counts = { ADDED: 0, REMOVED: 0, ALTERED: 0, UNKNOWN: 0 }
+  for (const r of rows) counts[r.change]++
+  return { valid: true, errors: [], counts,
+    section: { status: 'assessed', reason: '', command: `bin/uct dbschema:diff ${from} ${to}`, scope: 'core-release-diff',
+      fromVersion: from, toVersion: to, requestedTarget: requested, totalReported: total, rows },
+    gaps, limitations: DB_LIMITATIONS }
+}
+
 export function phpstanDiff(currentReport, targetReport) {
   const current = phpstanMessages(currentReport)
   const target = phpstanMessages(targetReport)
@@ -2519,6 +2709,12 @@ function main(argv) {
       const opt = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined }
       console.log(escaped(phpstanPlan({ current: opt('--current'), target: opt('--target'),
         script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
+    } else if (cmd === 'dbschema-diff' && args.length >= 1) {
+      const opt = (flag) => { const i = args.indexOf(flag); return i > 0 ? args[i + 1] : undefined }
+      const result = dbSchemaDiff(readSmall(args[0], DB_MAX_BYTES) ?? '', { from: opt('--from'), to: opt('--to'),
+        requested: opt('--requested') ?? null, projectDir: opt('--project') ?? null })
+      console.log(escaped(result))
+      return result.valid ? 0 : 1
     } else if (cmd === 'phpstan-diff' && args.length === 2) {
       console.log(escaped(phpstanDiff(readJson(args[0]), readJson(args[1]))))
     } else if (cmd === 'third-party' && args.length >= 1) {

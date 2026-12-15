@@ -235,7 +235,8 @@ approval), never reads or writes secrets or `env.php`, and never states an upgra
 Name in the run notice, besides the common commands: PHPStan (a baseline run at the current PHP and a target-PHP
 run, plus the isolated latest-stable `composer require --dev phpstan/phpstan` inside
 `var/commerce-upgrade/tools/phpstan/` only), one UCT scan with
-`--ignore-current-version-compatibility-issues` (or a baseline and target scan pair), read-only
+`--ignore-current-version-compatibility-issues` (or a baseline and target scan pair), one offline
+`dbschema:diff <installed> <listed target>` capture (`capture_uct.py --artifact dbschema`) and its `dbschema-diff` normalization, read-only
 `composer_probe.py` lookups, normalization and the controlled URL/source helpers. Third-party target-release
 resolution (`composer_probe.py --op resolve|fetch` in `var/commerce-upgrade/tools/resolve`) is not routine: list
 it in the notice as a separate exact-action step and run it only after that approval; if declined, the

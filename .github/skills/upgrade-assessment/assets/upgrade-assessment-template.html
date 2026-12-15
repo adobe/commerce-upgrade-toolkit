@@ -138,7 +138,8 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <button class="tab-btn" onclick="showTab(2)">3. Third-Party Modules</button>
     <button class="tab-btn" onclick="showTab(3)">4. Custom Modules</button>
     <button class="tab-btn" onclick="showTab(4)">5. Patches</button>
-    <button class="tab-btn" onclick="showTab(5)">6. Expert Analysis</button>
+    <button class="tab-btn" onclick="showTab(5)">6. DB Schema Diff</button>
+    <button class="tab-btn" onclick="showTab(6)">7. Expert Analysis</button>
   </div>
 
   <!--
@@ -199,21 +200,33 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   </div>
 
   <div class="tab-content">
-    <h2>6. Expert Analysis</h2>
+    <h2>6. DB Schema Diff</h2>
+    <!-- Supplementary chapter: its tier comes from complexitySummary.supplementary.dbSchemaDiff and never changes the
+         summary table or the overall tier. The method note below must say that UCT dbschema:diff compares two vanilla
+         releases (current and UCT-listed target) and does not read this project's database or custom tables. -->
+    <div class="area-complexity">{{DBSCHEMA_AREA_COMPLEXITY}}</div>
+    {{DBSCHEMA_METHOD_NOTE}}
+    <div class="filters" data-table="dbschema-table">{{DBSCHEMA_FILTERS}}</div>
+    <table id="dbschema-table"><thead><tr><th>#</th><th>Table</th><th>Owner</th><th>Change</th><th>Detail</th><th>Data impact</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{DBSCHEMA_ROWS}}</tbody></table>
+    {{DBSCHEMA_NOTES}}
+  </div>
+
+  <div class="tab-content">
+    <h2>7. Expert Analysis</h2>
     <p class="intro">This chapter does not change any finding, tier or decision in chapters 1-5; it explains the evidence quality behind them, gives per-finding remediation guidance, flags sensitive code paths and proposes a sequence of work. <strong>It carries the same status as the rest of this report: {{REPORT_STATUS}}, not proof of production readiness.</strong></p>
-    <div class="subhead">6.1 Summary</div>
+    <div class="subhead">7.1 Summary</div>
     {{EXPERT_SUMMARY}}
-    <div class="subhead">6.2 Evidence-quality matrix</div>
+    <div class="subhead">7.2 Evidence-quality matrix</div>
     <table id="evidence-table"><thead><tr><th>Area</th><th>Method</th><th>Scope</th><th>Confidence</th><th>Limitation</th></tr></thead><tbody>{{EXPERT_EVIDENCE_ROWS}}</tbody></table>
-    <div class="subhead">6.3 Per-finding remediation</div>
+    <div class="subhead">7.3 Per-finding remediation</div>
     <div class="filters" data-table="remediation-table">{{EXPERT_REMEDIATION_FILTERS}}</div>
     <table id="remediation-table"><thead><tr><th>Ref</th><th>Finding</th><th>Where</th><th>What changed</th><th>Replacement</th><th>Action</th><th>Owner</th><th>Class</th></tr></thead><tbody>{{EXPERT_REMEDIATION_ROWS}}</tbody></table>
-    <div class="subhead">6.4 Sensitive-code gate</div>
+    <div class="subhead">7.4 Sensitive-code gate</div>
     <p class="intro">Per <code>secure-code-generation</code>, payment, authentication, authorization and encryption code needs human security review and sign-off before any change — an agent's own statement is never approval.</p>
     <table id="sensitive-table"><thead><tr><th>Item</th><th>Why it is sensitive</th><th>Gate before any change</th></tr></thead><tbody>{{EXPERT_SENSITIVE_ROWS}}</tbody></table>
-    <div class="subhead">6.5 Risk register</div>
+    <div class="subhead">7.5 Risk register</div>
     <table id="risk-table"><thead><tr><th>Risk</th><th>Level</th><th>Mitigation</th></tr></thead><tbody>{{EXPERT_RISK_ROWS}}</tbody></table>
-    <div class="subhead">6.6 Recommended order of work</div>
+    <div class="subhead">7.6 Recommended order of work</div>
     <ol>{{EXPERT_ORDER_ITEMS}}</ol>
     <p class="intro">No effort, hour, day or cost figures are given anywhere in this chapter.</p>
   </div>

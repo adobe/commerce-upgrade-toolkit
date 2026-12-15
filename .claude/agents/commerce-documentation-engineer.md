@@ -62,7 +62,7 @@ from the approved orchestrator; do not execute git commands yourself.
 Write to `.claude/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
 **Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
-assessment data and the assessment HTML template (five chapters plus the Expert Analysis tab). Write only
+assessment data and the assessment HTML template (five chapters plus the DB Schema Diff and Expert Analysis tabs). Write only
 `.claude/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
 Markdown exports.
 

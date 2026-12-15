@@ -89,8 +89,13 @@ def scan_args(rest):
         return rest, False
     if rest[:2] == ["help", "upgrade:check"] and len(rest) == 2:
         return rest, False
+    if rest[:1] == ["dbschema:diff"]:
+        # Offline comparison of two vanilla releases from UCT's bundled index; no project access, no output file.
+        if len(rest) != 3 or not all(VERSION.match(value) for value in rest[1:]) or rest[1] == rest[2]:
+            reject("dbschema:diff takes exactly two different versions (digits.digits.digits[-pN])")
+        return rest, False
     if not rest or rest[0] != "upgrade:check":
-        reject("only --version, help upgrade:check and upgrade:check are permitted")
+        reject("only --version, help upgrade:check, dbschema:diff and upgrade:check are permitted")
     result, wrote, index = ["upgrade:check", "."], False, 1
     if rest[1:2] != ["."]:
         reject("scan target must be the project root '.'")

@@ -164,6 +164,7 @@ trigger Step 3, not home searches. Set --context-dir .github/context (default .g
 
 Runner fixes network none/cap-drop ALL/read-only/no-new-privileges, project/UCT read-only,
 context writable; no credentials/env forwarding. Allows `--version`, `help upgrade:check`,
+`dbschema:diff <from> <to>` (exactly two different release versions; offline, no output file)
 and `upgrade:check .` with validated
 `--current-version`, `--coming-version`, `--min-issue-level`,
 `--ignore-current-version-compatibility-issues`, `--no-interaction` and capture-private output

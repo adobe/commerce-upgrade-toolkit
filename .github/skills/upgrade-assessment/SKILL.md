@@ -44,6 +44,7 @@ Execute Section 3 in this order, writing each result into the in-memory assessme
    help lacks the flag, the baseline and target pair) and normalize before reporting rows. Without verified UCT,
    skip scans/differential computation and retain **Not assessed**, null counts and gaps.
    Never consume an old scan to disguise a missing or failed prerequisite.
+   3b. 3.2b DB schema diff (`dbschema:diff`), directly after the scan, with the same verified UCT.
 4. 3.5 Third-party modules, including the modified-vendor diff and client input list
 5. 3.6 Custom modules, including removal candidates
 6. 3.7 Patches, with an automatic dry-run: use an operator-supplied tree if given; otherwise run
@@ -89,7 +90,7 @@ Unknown, blocked and not-assessed items must be visible in the report, inside th
 table row. For unavailable UCT, the Commerce compatibility chapter explicitly says
 **Not assessed**, with the reason and manual installation/re-run instructions; never
 show a clean scan, zero critical findings or upgrade readiness. Retain quarantine blockers
-when scans did run. The report follows the PM template in Section 6 (five client chapters plus the Expert Analysis chapter), omits the
+when scans did run. The report follows the PM template in Section 6 (five client chapters, the supplementary DB Schema Diff chapter and the Expert Analysis chapter), omits the
 internal chapters, and ends with the one-line "not proof of production readiness" statement.
 
 ---
@@ -348,9 +349,35 @@ Each section writes one object into the assessment data (Section 5). Every table
   methods, method signature mismatches, improper magic-method use, outdated jQuery, discouraged
   functions, invalid template-comment variables/JSON, incorrect class references, obsolete DB
   scripts/schema definitions, configuration attribute misuse, deprecated template helpers, direct
-  non-API usage. Include DB schema findings (`dbschema:diff`, module declarations differing on
-  core tables) as a category. Replacement guidance names Rector or `uct refactor` for mechanical
+  non-API usage. Include DB schema findings (module declarations differing on core tables) as a
+  category; the release-to-release schema difference itself is reported in 3.2b. Replacement guidance names Rector or `uct refactor` for mechanical
   deprecations. Show a legend explaining Critical/Error/Warning.
+
+### 3.2b DB schema diff (`dbschema:diff`)
+
+- UCT `dbschema:diff <current> <target>` compares **two vanilla releases** from its bundled index, offline, before the
+  target is installed. It does **not** read this project's database or custom tables; the report says so and never
+  calls it a comparison of the live schema.
+- Both versions must be in the tool's own list. Use the same UCT-listed coming version as the 3.2 scan (for example
+  2.4.9 when 2.4.9-p3 is not listed) and record the requested target as `requestedTarget`; an unlisted installed
+  version is **Not assessed** with that reason.
+- Capture (routine scope, same verified UCT, stdout only; external-runner mode runs
+  `uct_runner.py ... -- dbschema:diff <from> <to>` as the command):
+  ```bash
+  python3 .github/scripts/capture_uct.py --project-root . --agent github-copilot --mode stdout --artifact dbschema -- \
+    {containerPrefix} php -d memory_limit=-1 {uctPath}/bin/uct dbschema:diff {installedVersion} {listedTargetVersion} --no-interaction
+  ```
+- Normalize (read-only, parses text only): `node .github/scripts/assess_tools.mjs dbschema-diff context/upgrade-findings-dbschema.txt --from <installed> --to <listed target> --requested <requested target> --project .`
+  returns the `dbSchemaDiff` section and `gaps`. It checks the version header and that the parsed count equals UCT's
+  own total; a mismatch or missing header/total yields a **Not assessed** section (exit 1), never partial rows.
+  Unparsable lines become `UNKNOWN` rows plus a gap.
+- Rows record table, owner (core module from `vendor/magento` `db_schema.xml`; "Not determined" with a gap when
+  `vendor/` is unreadable), change (`ADDED|REMOVED|ALTERED`), detail, data impact and `touchedBy` (custom or
+  third-party `etc/db_schema.xml` declaring the same table). Tiers: `ADDED` Low; `ALTERED`/`REMOVED` Medium; a table
+  also declared by custom or third-party code High; an unparsed line Unknown. Sensitivity is never inferred from a
+  table name.
+- Supplementary: the tier is shown in the chapter and in `complexitySummary.supplementary` (copy the whole `rollup`
+  `summary`); it never changes the five area tiers or the overall tier.
 
 ### 3.3 Platform and cloud services
 
@@ -668,13 +695,17 @@ only):
     "thirdParty": { "rows": [], "modifiedVendorDiff": [], "clientInputs": [] },
     "customModules": { "rows": [], "removalCandidates": [] },
     "patches": { "rows": [], "summary": "..." },
+    "dbSchemaDiff": { "status": "assessed|not-assessed", "reason": "...", "command": "bin/uct dbschema:diff <from> <to>",
+                      "scope": "core-release-diff", "fromVersion": "...", "toVersion": "...",
+                      "requestedTarget": "...", "totalReported": 0, "rows": [] },
     "composer": { "changes": [], "devDependencies": [] },
     "delivery": { "phases": [], "risks": [], "clientDecisions": [], "branching": [] }
   },
   "complexity": { "small": 0, "medium": 0, "high": 0, "unknown": 0, "drivers": [] },
   "complexitySummary": {
     "areas": { "codeCompatibility": {}, "cloudServices": {}, "thirdParty": {}, "customModules": {}, "patches": {} },
-    "overall": {}
+    "overall": {},
+    "supplementary": { "dbSchemaDiff": {} }
   },
   "gaps": [],
   "complianceRationale": { "rows": [], "warnings": [] }
@@ -693,6 +724,11 @@ tier that differs from the one the rows produce. It is additive: schema version 
 Optional row fields used by the rollup: `sensitive`, `businessLogic`, `breakingChanges`,
 `customized`, `migrationRequired` (patches), `modifiedInPlace` (third-party).
 
+`dbSchemaDiff` is optional (older data files stay valid). Rows carry `table`, `object`, `name`, `change`
+(`ADDED|REMOVED|ALTERED|UNKNOWN`), `detail`, `owner`, `touchedBy`, `dataImpact`, `complexity`, `reason` and `comment`.
+`not-assessed` needs a `reason`, a null `totalReported`, no rows and non-empty `gaps`; `assessed` needs `totalReported`
+equal to the number of non-`UNKNOWN` rows. `validate` checks `complexitySummary.supplementary.dbSchemaDiff` against the rows.
+
 `gaps` lists every `NOT ASSESSED`/`UNKNOWN`/`BLOCKED` item and why; the report must show it.
 For `commerceCompatibility.status: not-assessed`, `scanMode`, both run references and `quarantineCount`
 must be `null`, differential/debt rows empty, and `reason`/UCT `gaps` non-empty. Null is
@@ -706,6 +742,8 @@ Read-only helper (routine scope, dependency-free, no network): `node .github/scr
 - `rollup <upgrade-assessment.json>` recomputes the complexity counts and patch-action totals and
   derives the per-area and overall complexity `summary` (Section 1.6) from the recorded rows.
 - `validate <upgrade-assessment.json> [--require-summary]` rejects effort/duration fields, invalid enums, missing reasons, count mismatches, `UNKNOWN` rows without `gaps` and a `complexitySummary` whose tiers differ from the rows. `complexitySummary` stays optional for older data files; `--require-summary` additionally fails when it is absent, and is mandatory before generating any new assessment report.
+- `dbschema-diff <uct-dbschema-stdout.txt> --from X --to Y [--requested X] [--project <dir>]` parses the text output
+  of `uct dbschema:diff` into the `dbSchemaDiff` section (3.2b); exit 1 when the output cannot be verified.
 - `uct-prerequisite <live-probe-results.json>` classifies live help/version exit codes and
   the human installation/incomplete-report outcome; it never runs probes or installs tools.
 
@@ -726,8 +764,8 @@ separate blocker section; branding adds no assessment procedure). `{{HEADER_META
 `node .github/scripts/assess_tools.mjs project-header .` (one `meta` line each for Project, Hosting profile and Edition).
 A value that cannot be detected is omitted: no empty line and no "unconfirmed"/"not confirmed" label. Package names
 and the Cloud-metapackage caveat belong in the evidence/gaps section, never in the header:
-full width, one tab per chapter (1-6) and filter chips on the larger tables (1.1/1.2 by severity
-and module/domain, 3 by decision, 4 by status, 5 by action) via `data-<key>` attributes on each
+full width, one tab per chapter (1-5, plus tab 6 DB Schema Diff and tab 7 Expert Analysis) and filter chips on the larger tables (1.1/1.2 by severity
+and module/domain, 3 by decision, 4 by status, 5 by action, 6 by change) via `data-<key>` attributes on each
 row. Filters are display-only: every row stays in the DOM and prints. The template's
 existing print rules apply; no separate print document or PDF is generated.
 
@@ -806,16 +844,22 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
    found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
 
-6. **Expert Analysis** — a sixth tab (`6. Expert Analysis`, `showTab(5)`) that is not a client-template
+6. **DB Schema Diff** (supplementary) — `# | Table | Owner | Change | Detail | Data impact | Complexity | Comments`,
+   filled into `{{DBSCHEMA_*}}` from `sections.dbSchemaDiff` and `complexitySummary.supplementary.dbSchemaDiff`. The
+   method note names both versions (and the requested target when it differs) and says the live database and custom
+   tables are not inspected. Chips filter by `change` (`data-change`). When the section is absent or `not-assessed`,
+   show **Not assessed** with the reason and the human-run command, never an empty table. Not in the summary table.
+
+7. **Expert Analysis** — a seventh tab (`7. Expert Analysis`, `showTab(6)`) that is not a client-template
    chapter and never changes a finding, tier or decision in chapters 1-5. It is composed only from the
    validated data file (and its evidence/limitations), never new scans, and carries the report status.
-   Sub-sections, in order: 6.1 Summary (short paragraph: version jump, hard blockers, where the real risk
-   sits); 6.2 Evidence-quality matrix (`Area | Method | Scope | Confidence | Limitation`, one row per
-   assessed area incl. tool versions and unverified services); 6.3 Per-finding remediation
+   Sub-sections, in order: 7.1 Summary (short paragraph: version jump, hard blockers, where the real risk
+   sits); 7.2 Evidence-quality matrix (`Area | Method | Scope | Confidence | Limitation`, one row per
+   assessed area incl. tool versions and unverified services); 7.3 Per-finding remediation
    (`Ref | Finding | Where | What changed | Replacement | Action | Owner | Class`, refs R1..Rn, with `Class`
-   filter chips via `data-class`); 6.4 Sensitive-code gate (payment, authentication, authorization,
+   filter chips via `data-class`); 7.4 Sensitive-code gate (payment, authentication, authorization,
    encryption items, each gated on human security review per `secure-code-generation`; encryption stays
-   an unresolved human decision); 6.5 Risk register (`Risk | Level | Mitigation`); 6.6 Recommended order of
+   an unresolved human decision); 7.5 Risk register (`Risk | Level | Mitigation`); 7.6 Recommended order of
    work (ordered list). No effort, hour, day or cost figures. If the data file has too little evidence for a
    sub-section, say so in that sub-section rather than inventing content.
 

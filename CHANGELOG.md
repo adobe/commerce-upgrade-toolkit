@@ -2,6 +2,10 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [1.0.16]
+
+- **DB Schema Diff tab in the assessment report.** The assessment runs UCT `dbschema:diff <installed> <target>` once (offline, read-only) and adds a supplementary "6. DB Schema Diff" tab (Expert Analysis is now tab 7). `assess_tools.mjs dbschema-diff` parses the text into the optional `dbSchemaDiff` section (owner, change, data impact, tier with reason) and returns **Not assessed** when the version header or UCT's own total does not match; unparsable lines become Unknown rows. UCT compares two vanilla releases, so the tab states that it does not read the project's database or custom tables, and the target must be a version in UCT's own list. The tab has its own tier in `complexitySummary.supplementary` and does not change the summary table or overall tier; older data files stay valid. `uct_runner.py` allows exactly `dbschema:diff <from> <to>`; `capture_uct.py` gains `--artifact scan|dbschema` (default unchanged).
+
 ## [1.0.15]
 
 - **Breaking: one workflow, three commands.** `/upgrade-hop`, `/upgrade-hop-execute` and the read-only `/upgrade-help` replace five. `/upgrade-assessment` and `/upgrade-deploy-prep` are removed; setup and update delete their old files.
