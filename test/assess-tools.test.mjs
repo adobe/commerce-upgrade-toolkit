@@ -1785,6 +1785,20 @@ test('custom module counts, ratings and comments must match the underlying findi
   assert.ok(validate(d).some((e) => /comment says there are no findings/.test(e)))
 })
 
+test('a custom-module comment must not name a zero finding count', () => {
+  const d = moduleDoc()
+  const row = d.sections.customModules.rows[0]
+  row.comment = '0 UCT critical finding(s), 2 PHP 8.5 finding(s)'
+  assert.ok(validate(d).some((e) => /names a zero finding count/.test(e)))
+  d.sections.customModules.rows[1].comment = '0 UCT critical finding(s), 0 PHP 8.5 finding(s); both scans completed'
+  row.comment = '2 PHP 8.5 findings (parameter.implicitlyNullable), mechanical fixes'
+  assert.ok(validate(d).some((e) => /rows\[1\]\.comment names a zero finding count/.test(e)))
+  d.sections.customModules.rows[1].comment = 'No issues found'
+  assert.ok(!validate(d).some((e) => /zero finding count/.test(e)))
+  row.comment = '10 PHP 8.5 findings, 20 UCT findings'
+  assert.ok(!validate(d).some((e) => /zero finding count/.test(e)))
+})
+
 test('a High or Medium module with no findings needs a rating basis', () => {
   const d = moduleDoc()
   Object.assign(d.sections.customModules.rows[1], { complexity: 'High', comment: 'Checkout logic' })

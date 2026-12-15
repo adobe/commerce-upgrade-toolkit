@@ -567,7 +567,11 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 - **Rating consistency.** A High or Medium module with no UCT/PHP findings is investigated: either correct the rating or
   record `ratingBasis` (for example business logic, schema or integration code that needs review, or `sensitive: true`
   after human confirmation); `validate` fails otherwise. Every row's `comment` states the rating in terms of its findings
-  (counts and what they are) and must not say "no issues" when there are findings.
+  and must not say "no issues" when there are findings. Name only counts above zero, with what they are (for example
+  "2 PHP 8.5 findings (parameter.implicitlyNullable), mechanical fixes"); never write a zero count such as
+  "0 UCT critical finding(s)" or "0 PHP 8.5 finding(s)", and never repeat "both scans completed" (chapter 6 states the
+  evidence limits once). A row with no findings gets `No issues found` for a Low rating, or the `ratingBasis` for High or
+  Medium (for example "Rated High: own schema plus logging of SAP payloads"). `validate` rejects zero-count wording.
 - **Zero rows.** Only modules rated Low with a completed UCT and PHP scan and 0 findings are rendered collapsed behind
   "Show N Low-rated modules with no findings" (`zero-row` class); `module-findings` lists exactly these in `collapse`.
   Never collapse a High or Medium module, or any module whose UCT or PHP result is "Not assessed" (an unscanned module

@@ -450,6 +450,7 @@ export function moduleCoverage(data) {
 }
 
 const NO_FINDINGS_COMMENT = /\b(no|zero|without)\s+(issues?|findings?|problems?)\b|\bnothing to (fix|change)\b/i
+const ZERO_COUNT_COMMENT = /(?<![\d.])0\s+(?:UCT|PHP)\b[^.;,]{0,40}?\bfindings?\b/i
 
 function validateCustomModules(data, errors) {
   const section = data.sections?.customModules
@@ -476,6 +477,9 @@ function validateCustomModules(data, errors) {
     }
     if (typeof row.comment === 'string' && total !== null && total > 0 && NO_FINDINGS_COMMENT.test(row.comment)) {
       errors.push(`${at}.comment says there are no findings but ${row.module} has ${total}`)
+    }
+    if (typeof row.comment === 'string' && ZERO_COUNT_COMMENT.test(row.comment)) {
+      errors.push(`${at}.comment names a zero finding count; mention only counts above zero (or the rating basis when there are none)`)
     }
     if (row.reviewState !== undefined && !['reviewed', 'dependency-not-reviewed'].includes(row.reviewState)) {
       errors.push(`${at}.reviewState must be reviewed or dependency-not-reviewed`)
