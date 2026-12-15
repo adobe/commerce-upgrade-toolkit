@@ -1692,3 +1692,186 @@ test('assess-progress works from the command line; a missing file means start fr
     assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'p.json')], { encoding: 'utf8' }).status, 0)
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
+
+// ---- DB schema diff (UCT dbschema:diff) ----
+const DB_SAMPLE = `Upgrade compatibility tool
+
+Check https://example.invalid/docs for a detailed documentation of the Upgrade Compatibility Tool.
+
+DB schema differences between versions 2.4.8-p5 and 2.4.9:
+
+Table magento_operation index MAGENTO_OPERATION_BULK_UUID_OPERATION_KEY is present only in version 2.4.9
+Table catalog_product_entity_media_gallery_value column disabled nullable value is different. 2.4.8-p5: "false", 2.4.9: "true"
+Table mview_state column version_id type value is different. 2.4.8-p5: "int", 2.4.9: "bigint"
+Table admin_ui_sdk_logs column request_id is present only in version 2.4.9
+Table admin_ui_sdk_selected_extensions is present only in version 2.4.9
+Table legacy_table is present only in version 2.4.8-p5
+
+Total detected differences between version 2.4.8-p5 and 2.4.9: 6
+`
+const dbOpts = { from: '2.4.8-p5', to: '2.4.9', requested: '2.4.9-p3' }
+
+test('dbSchemaDiff parses real UCT output into verified rows and tiers them by change', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const r = dbSchemaDiff(DB_SAMPLE, dbOpts)
+  assert.equal(r.valid, true)
+  assert.deepEqual(r.counts, { ADDED: 3, REMOVED: 1, ALTERED: 2, UNKNOWN: 0 })
+  assert.equal(r.section.totalReported, 6)
+  assert.equal(r.section.requestedTarget, '2.4.9-p3')
+  const by = (t) => r.section.rows.find((x) => x.table === t)
+  assert.deepEqual([by('mview_state').change, by('mview_state').attribute, by('mview_state').from, by('mview_state').to], ['ALTERED', 'type', 'int', 'bigint'])
+  assert.equal(by('admin_ui_sdk_selected_extensions').object, 'table')
+  assert.equal(by('admin_ui_sdk_selected_extensions').owner, 'New in the target release')
+  assert.equal(by('legacy_table').change, 'REMOVED')
+  assert.equal(by('magento_operation').complexity, 'Low')
+  assert.equal(by('mview_state').complexity, 'Medium')
+  assert.equal(by('legacy_table').complexity, 'Medium')
+  assert.ok(r.section.rows.every((x) => x.reason && x.comment))
+  assert.match(r.limitations.join(' '), /does not read this project's database/)
+  assert.equal(validate({ ...doc(), sections: { ...doc().sections, dbSchemaDiff: r.section }, gaps: r.gaps }).filter((e) => /dbSchemaDiff/.test(e)).length, 0)
+})
+
+test('dbSchemaDiff never accepts partial or unverifiable output', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const dropped = DB_SAMPLE.replace(/^Table admin_ui_sdk_logs.*\n/m, '')
+  for (const [text, pattern] of [
+    [dropped, /parsed 5 difference\(s\) but UCT reported 6/],
+    [DB_SAMPLE.replace(/^Total detected.*\n/m, ''), /Total detected differences" line was not found/],
+    [DB_SAMPLE.replace(/^DB schema differences.*\n/m, ''), /header was not found/],
+    [DB_SAMPLE.replace('between versions 2.4.8-p5 and 2.4.9:', 'between versions 2.4.7 and 2.4.9:'), /different version pair/]]) {
+    const r = dbSchemaDiff(text, dbOpts)
+    assert.equal(r.valid, false)
+    assert.equal(r.section.status, 'not-assessed')
+    assert.deepEqual(r.section.rows, [])
+    assert.equal(r.section.totalReported, null)
+    assert.match(r.section.reason, pattern)
+    assert.equal(r.gaps.length, 1)
+  }
+  assert.throws(() => dbSchemaDiff(DB_SAMPLE, { from: '2.4.9', to: '2.4.9' }), /different/)
+  assert.throws(() => dbSchemaDiff(DB_SAMPLE, { from: '2.4.8; rm', to: '2.4.9' }), /different/)
+})
+
+test('dbSchemaDiff lists unparsable lines as Unknown rows with a gap instead of dropping them', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const r = dbSchemaDiff(DB_SAMPLE.replace('Total detected', 'Something new from UCT <b>\nTotal detected'), dbOpts)
+  assert.equal(r.valid, true)
+  const unknown = r.section.rows.filter((x) => x.change === 'UNKNOWN')
+  assert.equal(unknown.length, 1)
+  assert.equal(unknown[0].complexity, 'UNKNOWN')
+  assert.match(r.gaps.join(' '), /1 UCT output line/)
+  const d = { ...doc(), gaps: r.gaps, complexity: { low: 0, medium: 0, high: 0, unknown: 0 } }
+  d.sections = { ...doc().sections, dbSchemaDiff: r.section }
+  assert.deepEqual(validate(d), [])
+})
+
+test('dbSchemaDiff finds owners in core db_schema.xml and raises tables also declared by custom code to High', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const base = mkdtempSync(join(tmpdir(), 'dbschema-'))
+  try {
+    const write = (rel, text) => { mkdirSync(join(base, rel, '..'), { recursive: true }); writeFileSync(join(base, rel), text) }
+    write('vendor/magento/module-indexer/etc/db_schema.xml', '<schema><table name="mview_state" resource="default"/></schema>')
+    write('vendor/magento/module-indexer/etc/module.xml', '<config><module name="Magento_Indexer"/></config>')
+    write('app/code/Acme/Views/etc/db_schema.xml', '<schema><table name="mview_state" resource="default"><column name="x"/></table></schema>')
+    write('app/code/Acme/Views/etc/module.xml', '<config><module name="Acme_Views"/></config>')
+    const r = dbSchemaDiff(DB_SAMPLE, { ...dbOpts, projectDir: base })
+    const row = r.section.rows.find((x) => x.table === 'mview_state')
+    assert.equal(row.owner, 'Magento_Indexer')
+    assert.deepEqual(row.touchedBy, ['Acme_Views'])
+    assert.equal(row.complexity, 'High')
+    assert.match(row.reason, /Acme_Views/)
+    assert.equal(r.section.rows.find((x) => x.table === 'magento_operation').owner, 'Not found in the installed core schema')
+    assert.equal(r.gaps.length, 0)
+    const noProject = dbSchemaDiff(DB_SAMPLE, dbOpts)
+    assert.match(noProject.gaps.join(' '), /no project directory/)
+    assert.equal(noProject.section.rows.find((x) => x.table === 'mview_state').complexity, 'Medium')
+  } finally { rmSync(base, { recursive: true, force: true }) }
+})
+
+test('dbSchemaDiff reads no symlinked or out-of-project db_schema.xml', async () => {
+  const { schemaDeclarations } = await import('../.claude/scripts/assess_tools.mjs')
+  const { symlinkSync } = await import('node:fs')
+  const base = mkdtempSync(join(tmpdir(), 'dbschema-link-'))
+  const outside = mkdtempSync(join(tmpdir(), 'dbschema-out-'))
+  try {
+    mkdirSync(join(base, 'app/code/Acme/Views/etc'), { recursive: true })
+    writeFileSync(join(outside, 'db_schema.xml'), '<schema><table name="secret_table"/></schema>')
+    symlinkSync(join(outside, 'db_schema.xml'), join(base, 'app/code/Acme/Views/etc/db_schema.xml'))
+    assert.equal(schemaDeclarations(base).tables.size, 0)
+  } finally { rmSync(base, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) }
+})
+
+test('dbSchemaDiff section has its own tier and never changes the five areas or the overall tier', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const d = assessedDoc()
+  d.complexity = { low: 0, medium: 0, high: 0, unknown: 0 }
+  const before = complexitySummary(d)
+  const r = dbSchemaDiff(DB_SAMPLE, dbOpts)
+  d.sections.dbSchemaDiff = r.section
+  const after = complexitySummary(d)
+  assert.deepEqual(after.areas, before.areas)
+  assert.deepEqual(after.overall, before.overall)
+  assert.equal(after.supplementary.dbSchemaDiff.tier, 'Medium')
+  assert.equal(after.supplementary.dbSchemaDiff.counts.medium, 3)
+  assert.deepEqual(rollup(d).counts, rollup(assessedDoc()).counts)
+  assert.equal(complexitySummary(assessedDoc()).supplementary, undefined)
+
+  d.complexitySummary = before
+  assert.match(validate(d).join('\n'), /supplementary\.dbSchemaDiff is missing/)
+  d.complexitySummary = after
+  assert.deepEqual(validate(d), [])
+  d.complexitySummary = { ...after, supplementary: { dbSchemaDiff: { ...after.supplementary.dbSchemaDiff, tier: 'Low' } } }
+  assert.match(validate(d).join('\n'), /supplementary\.dbSchemaDiff\.tier is Low but the rows give Medium/)
+
+  const na = assessedDoc()
+  na.sections.dbSchemaDiff = dbSchemaDiff(DB_SAMPLE.replace(/^Total detected.*\n/m, ''), dbOpts).section
+  assert.equal(complexitySummary(na).supplementary.dbSchemaDiff.tier, 'UNKNOWN')
+  assert.equal(complexitySummary(na).overall.tier, before.overall.tier)
+})
+
+test('validate rejects inconsistent dbSchemaDiff sections', async () => {
+  const { dbSchemaDiff } = await import('../.claude/scripts/assess_tools.mjs')
+  const make = () => { const d = doc(); d.sections.dbSchemaDiff = structuredClone(dbSchemaDiff(DB_SAMPLE, dbOpts).section); return d }
+  let d = make(); d.sections.dbSchemaDiff.totalReported = 9
+  assert.match(validate(d).join('\n'), /totalReported is 9 but 6/)
+  d = make(); d.sections.dbSchemaDiff.rows[0].change = 'CHANGED'
+  assert.match(validate(d).join('\n'), /change must be one of/)
+  d = make(); d.sections.dbSchemaDiff.rows[1].reason = ''
+  assert.match(validate(d).join('\n'), /reason is required/)
+  d = make(); d.sections.dbSchemaDiff.rows[1].complexity = 'Huge'
+  assert.match(validate(d).join('\n'), /complexity must be one of/)
+  d = make(); d.sections.dbSchemaDiff.hours = 4
+  assert.match(validate(d).join('\n'), /effort\/duration/)
+  d = make(); d.sections.dbSchemaDiff = { status: 'not-assessed', reason: '', totalReported: null, rows: [] }; d.gaps = ['x']
+  assert.match(validate(d).join('\n'), /reason is required/)
+  d = make(); d.sections.dbSchemaDiff = { status: 'not-assessed', reason: 'UCT missing', totalReported: null, rows: [] }
+  assert.match(validate(d).join('\n'), /Not assessed but gaps is empty/)
+  d.gaps = ['UCT missing']
+  assert.equal(validate(d).filter((e) => /dbSchemaDiff/.test(e)).length, 0)
+})
+
+test('dbschema-diff command exits 0 for verified output and 1 otherwise', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbschema-cli-'))
+  try {
+    const file = join(dir, 'out.txt')
+    const run = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)),
+      'dbschema-diff', file, '--from', '2.4.8-p5', '--to', '2.4.9'], { encoding: 'utf8' })
+    writeFileSync(file, DB_SAMPLE)
+    const ok = run()
+    assert.equal(ok.status, 0, ok.stderr)
+    assert.equal(JSON.parse(ok.stdout).section.status, 'assessed')
+    writeFileSync(file, DB_SAMPLE.replace(': 6', ': 7'))
+    const bad = run()
+    assert.equal(bad.status, 1)
+    assert.equal(JSON.parse(bad.stdout).section.status, 'not-assessed')
+    assert.doesNotMatch(bad.stdout, /<|>/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('assessment template carries the DB Schema Diff tab after Patches with all its placeholders', () => {
+  const html = readFileSync(fileURLToPath(new URL('../.claude/context/upgrade-assessment-template.html', import.meta.url)), 'utf8')
+  assert.ok(html.indexOf('showTab(5)">6. DB Schema Diff') > html.indexOf('showTab(4)">5. Patches'))
+  for (const k of ['AREA_COMPLEXITY', 'METHOD_NOTE', 'FILTERS', 'ROWS', 'NOTES']) assert.ok(html.includes(`{{DBSCHEMA_${k}}}`), k)
+  assert.match(html.match(/<table id="dbschema-table"[\s\S]*?<\/thead>/)[0], /<th>Change<\/th>[\s\S]*<th>Complexity<\/th>/)
+  assert.equal((html.match(/class="tab-btn/g) || []).length, (html.match(/<div class="tab-content/g) || []).length)
+  assert.equal((html.match(/<div class="area-complexity">\{\{DBSCHEMA/g) || []).length, 1)
+})

@@ -19,6 +19,10 @@ from normalize_uct import unique_object, reject_constant, escaped
 
 LIMIT = 20_000_000
 REPORT = "upgrade-findings.json"
+# artifact -> (published file name, kind). `scan` is the original JSON capture and stays the default.
+ARTIFACTS = {"scan": (REPORT, "json"), "dbschema": ("upgrade-findings-dbschema.txt", "text")}
+TEXT_LIMIT = 8_000_000
+DBSCHEMA_HEADER = re.compile(rb"^DB schema differences between versions \S+ and \S+:$", re.MULTILINE)
 PLACEHOLDER = "--json-output-path={uct-report}"
 
 
@@ -83,18 +87,33 @@ def mutagen_flush(root):
     return True
 
 
-def raw_state(directory):
+def valid_text(raw):
+    """A dbschema capture is bounded UTF-8 text that carries UCT's own header line."""
+    if len(raw) > TEXT_LIMIT or not DBSCHEMA_HEADER.search(raw):
+        return False
     try:
-        metadata = os.stat(REPORT, dir_fd=directory, follow_symlinks=False)
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
+def raw_state(directory, name=REPORT, kind="json"):
+    try:
+        metadata = os.stat(name, dir_fd=directory, follow_symlinks=False)
     except FileNotFoundError:
         return None
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or metadata.st_size > LIMIT:
         raise ValueError("unsafe raw destination")
-    descriptor = os.open(REPORT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     try:
         if identity(metadata) != identity(os.fstat(descriptor)):
             raise ValueError("raw destination changed")
         raw = read_capture(descriptor)
+        if kind == "text":
+            if not valid_text(raw):
+                raise ValueError("existing destination is not a recognized dbschema artifact")
+            return identity(metadata), hashlib.sha256(raw).hexdigest()
         value = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
         if type(value) is not dict:
             raise ValueError("existing destination is not a recognized raw UCT artifact")
@@ -114,6 +133,9 @@ def main():
     parser.add_argument("--project-root", default=".")
     parser.add_argument("--agent", choices=("claude-code", "github-copilot"), required=True)
     parser.add_argument("--mode", choices=("stdout", "file"), required=True)
+    parser.add_argument("--artifact", choices=tuple(ARTIFACTS), default="scan",
+                        help="scan (default): UCT JSON report. dbschema: stdout of `dbschema:diff`, stored as "
+                             "upgrade-findings-dbschema.txt (stdout mode only)")
     parser.add_argument("--mutagen-flush", action="store_true",
                         help="after a file-mode scan run in a container, flush the project's Mutagen sync "
                              "session and adopt the synced capture file (no-follow, regular, single link); "
@@ -130,6 +152,9 @@ def main():
         command = args.command[1:] if args.command[:1] == ["--"] else args.command
         if not command:
             raise ValueError("missing approved command argv")
+        report, kind = ARTIFACTS[args.artifact]
+        if args.artifact != "scan" and args.mode != "stdout":
+            raise ValueError("--artifact " + args.artifact + " requires stdout mode")
         outputs = [arg for arg in command if arg.startswith("--json-output-path")]
         if args.mutagen_flush and args.mode != "file":
             raise ValueError("--mutagen-flush applies to file mode only")
@@ -141,7 +166,7 @@ def main():
         context = (".claude" if args.agent == "claude-code" else ".github") + "/context"
         context_fd = open_directory(context, root_fd)
         descriptors.append(context_fd)
-        original = raw_state(context_fd)
+        original = raw_state(context_fd, report, kind)
         temporary = ".uct-capture-" + secrets.token_hex(16)
         os.mkdir(temporary, mode=0o700, dir_fd=context_fd)
         private = context + "/" + temporary
@@ -175,6 +200,8 @@ def main():
         raw = read_capture(capture_fd)
         if not raw:
             raise ValueError("empty UCT report")
+        if kind == "text" and not valid_text(raw):
+            raise ValueError("capture is not UCT dbschema:diff output")
         stage_fd = os.open("publish.json", flags, 0o600, dir_fd=temporary_fd)
         with os.fdopen(stage_fd, "wb") as stream:
             stream.write(raw)
@@ -187,9 +214,9 @@ def main():
                 raise ValueError("context directory changed")
         finally:
             os.close(current_fd)
-        if raw_state(context_fd) != original:
+        if raw_state(context_fd, report, kind) != original:
             raise ValueError("raw destination changed during scan")
-        os.replace("publish.json", REPORT, src_dir_fd=temporary_fd, dst_dir_fd=context_fd)
+        os.replace("publish.json", report, src_dir_fd=temporary_fd, dst_dir_fd=context_fd)
         published = True
         phase = "publication durability"
         os.fsync(context_fd)
@@ -197,7 +224,7 @@ def main():
         for name in ("report.json", "stderr.log"):
             os.unlink(name, dir_fd=temporary_fd)
         os.rmdir(temporary, dir_fd=context_fd)
-        print(escaped({"raw": context + "/" + REPORT, "bytes": len(raw)}))
+        print(escaped({"raw": context + "/" + report, "bytes": len(raw)}))
         return 0
     except (OSError, ValueError, RecursionError):
         print("UCT capture failed during " + phase + ". Stop; do not consume a previous report.",

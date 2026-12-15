@@ -41,6 +41,8 @@ Use the next version in your approved roadmap, not an arbitrary one. Details: [w
 
 A full assessment needs a working Upgrade Compatibility Tool (UCT), a successful capture and supported normalization. An install or version check alone is not a scan. Anything not assessed is reported as **NOT ASSESSED** with the reason and a human-run command; it is never reported as clean.
 
+The assessment also runs `bin/uct dbschema:diff <installed> <target>` once (offline, read-only) for the **DB Schema Diff** tab. It compares two vanilla releases from UCT's bundled index, so it shows core schema changes only; it does not read your database or custom tables. The target must be a version in UCT's own list (for example 2.4.9 when 2.4.9-p3 is not listed). The tab has its own complexity tier and does not change the overall tier.
+
 ## docker: Containers and Warden
 
 The agent runs PHP, Composer, `bin/magento` and UCT inside your existing container (for example through `warden shell --`). Scratch directories live under `var/commerce-upgrade/` because it is the one directory every Docker setup shares with the host. Review plans and the audit log are in `.commerce-upgrade/`.

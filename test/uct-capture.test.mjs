@@ -154,6 +154,50 @@ for (const prefix of ['.claude', '.github']) {
   }));
 }
 
+const dbschemaText = `Upgrade compatibility tool
+
+DB schema differences between versions 2.4.8-p5 and 2.4.9:
+
+Table admin_ui_sdk_logs column request_id is present only in version 2.4.9
+
+Total detected differences between version 2.4.8-p5 and 2.4.9: 1
+`;
+const textWriter = `process.stdout.write(process.argv[1]); process.stderr.write('private diagnostic text');`;
+function dbschemaCapture(dir, prefix, text, mode = 'stdout') {
+  return python(dir, `${prefix}/scripts/capture_uct.py`, ['--project-root', '.', '--agent',
+    prefix === '.claude' ? 'claude-code' : 'github-copilot', '--mode', mode, '--artifact', 'dbschema', '--',
+    process.execPath, '-e', textWriter, '--', text]);
+}
+
+for (const prefix of ['.claude', '.github']) {
+  test(`${prefix} dbschema artifact is captured as validated text beside, not over, the scan report`, () => fixture(dir => {
+    const scan = join(dir, prefix, 'context/upgrade-findings.json');
+    writeFileSync(scan, JSON.stringify(report));
+    const result = dbschemaCapture(dir, prefix, dbschemaText);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).raw, `${prefix}/context/upgrade-findings-dbschema.txt`);
+    assert.equal(readFileSync(join(dir, prefix, 'context/upgrade-findings-dbschema.txt'), 'utf8'), dbschemaText);
+    assert.equal(readFileSync(scan, 'utf8'), JSON.stringify(report), 'the JSON scan report is untouched');
+    assert.doesNotMatch(result.stdout + result.stderr, /private diagnostic text/);
+    assert.ok(!readdirSync(join(dir, prefix, 'context')).some(name => name.startsWith('.uct-capture-')));
+    const again = dbschemaCapture(dir, prefix, dbschemaText.replace('request_id', 'other_id'));
+    assert.equal(again.status, 0, again.stderr);
+  }));
+  test(`${prefix} dbschema artifact rejects other output, file mode and unsafe destinations before publishing`, () => fixture(dir => {
+    const target = join(dir, prefix, 'context/upgrade-findings-dbschema.txt');
+    const other = dbschemaCapture(dir, prefix, 'Fatal error: something else');
+    assert.equal(other.status, 1);
+    assert.equal(existsSync(target), false, 'unrecognized output is never published');
+    assert.ok(readdirSync(join(dir, prefix, 'context')).some(name => name.startsWith('.uct-capture-')), 'private capture retained');
+    assert.equal(dbschemaCapture(dir, prefix, dbschemaText, 'file').status, 1);
+    writeFileSync(target, 'not a dbschema file');
+    const clobber = dbschemaCapture(dir, prefix, dbschemaText);
+    assert.equal(clobber.status, 1);
+    assert.equal(existsSync(join(dir, 'probe.txt')), false);
+    assert.equal(readFileSync(target, 'utf8'), 'not a dbschema file');
+  }));
+}
+
 test('capture helpers mirror exactly and all workflow/report callers avoid raw-input handoffs', () => {
   assert.equal(read('.claude/scripts/capture_uct.py'), read('.github/scripts/capture_uct.py'));
   for (const prefix of ['.claude', '.github']) {

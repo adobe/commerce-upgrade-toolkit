@@ -159,6 +159,7 @@ trigger Step 3, not home searches. Set --context-dir .claude/context (default .g
 
 Runner fixes network none/cap-drop ALL/read-only/no-new-privileges, project/UCT read-only,
 context writable; no credentials/env forwarding. Allows `--version`, `help upgrade:check`,
+`dbschema:diff <from> <to>` (exactly two different release versions; offline, no output file)
 and `upgrade:check .` with validated
 `--current-version`, `--coming-version`, `--min-issue-level`,
 `--ignore-current-version-compatibility-issues`, `--no-interaction` and capture-private output
@@ -212,6 +213,12 @@ Ignore-current-version (-i) needs help support/known current: one target scan, c
 excluded, no baseline-only list. Otherwise baseline (--coming-version={installedVersion})
 + target via capture, assess_tools.mjs diff-uct, scanMode per upgrade-assessment.
 Reference: https://experienceleague.adobe.com/en/docs/commerce-operations/tools/cli-reference/uct#upgradecheck
+
+**DB schema diff (`dbschema:diff`, assessment only).** The same verified UCT runs
+`dbschema:diff {installedVersion} {listedTargetVersion}` once per assessment, through `capture_uct.py --mode stdout
+--artifact dbschema` (stored as `upgrade-findings-dbschema.txt`; the default `--artifact scan` is unchanged). It is
+offline and read-only, so it stays in routine scope; both versions must appear in the tool's own list. Procedure and
+normalization: `upgrade-assessment` 3.2b.
 
 **Mutagen sync:** in-container file-mode captures (Composer and Standalone, the `{containerPrefix}`
 modes) always pass `--mutagen-flush`. Mutagen replaces the container-written capture file on the

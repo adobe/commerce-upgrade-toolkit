@@ -70,6 +70,15 @@ test('runner defaults the image and finds UCT only under <project>/var/commerce-
   assert.ok(found.argv.includes('commerce-upgrade-uct-runner:php8.4'));
 }));
 
+test('runner allows an offline dbschema:diff of two release versions with no writable mount', () => fixture(({ project, uct, call }) => {
+  const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--',
+    'dbschema:diff', '2.4.8-p5', '2.4.9']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(argv.slice(-3), ['dbschema:diff', '2.4.8-p5', '2.4.9']);
+  assert.ok(argv.includes('none'), 'still network none');
+  assert.ok(!argv.some(arg => arg === `${project}/.github/context:${project}/.github/context`));
+}));
+
 test('runner version probe mounts no writable context', () => fixture(({ project, uct, call }) => {
   const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--', '--version']);
   assert.equal(result.status, 0, result.stderr);
@@ -92,6 +101,11 @@ test('runner rejects unsafe images, paths and UCT arguments before launching doc
     [[...base, 'upgrade:check', '.', '--html-output-path=x'], /HTML/],
     [[...base, 'upgrade:check', '.', '--output', 'x'], /unsupported/],
     [[...base, 'refactor', '.'], /only --version/],
+    [[...base, 'graphql:compare', 'http://a.test', 'http://b.test'], /only --version/],
+    [[...base, 'dbschema:diff', '2.4.8', '2.4.8'], /two different versions/],
+    [[...base, 'dbschema:diff', '2.4.8'], /two different versions/],
+    [[...base, 'dbschema:diff', '2.4.8', '2.4.9', '--output=x'], /two different versions/],
+    [[...base, 'dbschema:diff', '2.4.8; id', '2.4.9'], /two different versions/],
     [[...base, 'sh', '-c', 'id'], /only --version/],
   ];
   for (const [args, pattern] of cases) {
