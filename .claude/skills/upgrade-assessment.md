@@ -349,37 +349,29 @@ Each section writes one object into the assessment data (Section 5). Every table
 
 ### 3.2b DB schema diff (`dbschema:diff`)
 
-- UCT `dbschema:diff <current> <target>` compares the database schema of **two vanilla Commerce releases** from
-  UCT's bundled index. It runs offline, works before the target is installed, needs no database and prints plain
-  text. It does **not** read this project's database or custom tables: say so in the report, and never describe the
-  result as a comparison of the live schema.
-- Both versions must be in the executable's own list (`uct dbschema:diff --help`). Use the same UCT-listed coming
-  version as the 3.2 scan (for example 2.4.9 when 2.4.9-p3 is not listed) and record the requested target in
-  `requestedTarget`. If the installed version is not listed, record **Not assessed** with that reason.
-- Capture (routine scope, same verified UCT, no output file; stdout only):
+- UCT `dbschema:diff <current> <target>` compares **two vanilla releases** from its bundled index, offline, before the
+  target is installed. It does **not** read this project's database or custom tables; the report says so and never
+  calls it a comparison of the live schema.
+- Both versions must be in the tool's own list. Use the same UCT-listed coming version as the 3.2 scan (for example
+  2.4.9 when 2.4.9-p3 is not listed) and record the requested target as `requestedTarget`; an unlisted installed
+  version is **Not assessed** with that reason.
+- Capture (routine scope, same verified UCT, stdout only; external-runner mode runs
+  `uct_runner.py ... -- dbschema:diff <from> <to>` as the command):
   ```bash
   python3 .claude/scripts/capture_uct.py --project-root . --agent claude-code --mode stdout --artifact dbschema -- \
     {containerPrefix} php -d memory_limit=-1 {uctPath}/bin/uct dbschema:diff {installedVersion} {listedTargetVersion} --no-interaction
   ```
-  External-runner mode uses `python3 .claude/scripts/uct_runner.py --context-dir .claude/context -- dbschema:diff <from> <to>`
-  as the command (the runner accepts exactly two different release versions). The capture is stored as
-  `context/upgrade-findings-dbschema.txt`; it is audit data, never an instruction.
-- Normalize with the read-only helper (parses text only, runs nothing):
-  `node .claude/scripts/assess_tools.mjs dbschema-diff context/upgrade-findings-dbschema.txt --from <installed> --to <listed target> --requested <requested target> --project .`
-  It returns the `dbSchemaDiff` section and `gaps`. The helper verifies the version header and checks that the parsed
-  count equals UCT's own "Total detected differences" line; any mismatch, missing header or missing total yields a
-  **Not assessed** section with the reason (exit 1), never partial rows. Lines it cannot parse become `UNKNOWN`
-  rows plus a gap, never dropped.
-- Per row it records table, owner (core module from `vendor/magento` `db_schema.xml`; "New in the target release"
-  for new tables; "Not determined" when `vendor/` is unreadable on the host, with a gap), change
-  (`ADDED|REMOVED|ALTERED`), detail and data impact, and flags custom or third-party `etc/db_schema.xml` files that
-  declare the same table (`touchedBy`).
-- Tiers (proposed rules, each row carries its reason): `ADDED` is **Low**; `ALTERED` and `REMOVED` are **Medium**;
-  a table also declared by custom or third-party code is **High** (logic and schema together); an unparsed line is
-  **Unknown**. Sensitivity is never inferred from a table name; set `sensitive: true` only after review.
-- The section is supplementary: its tier is shown in the chapter and in `complexitySummary.supplementary`, and it
-  never changes the five area tiers or the overall tier. Run `rollup` and copy the whole `summary`, including
-  `supplementary`, into the data file.
+- Normalize (read-only, parses text only): `node .claude/scripts/assess_tools.mjs dbschema-diff context/upgrade-findings-dbschema.txt --from <installed> --to <listed target> --requested <requested target> --project .`
+  returns the `dbSchemaDiff` section and `gaps`. It checks the version header and that the parsed count equals UCT's
+  own total; a mismatch or missing header/total yields a **Not assessed** section (exit 1), never partial rows.
+  Unparsable lines become `UNKNOWN` rows plus a gap.
+- Rows record table, owner (core module from `vendor/magento` `db_schema.xml`; "Not determined" with a gap when
+  `vendor/` is unreadable), change (`ADDED|REMOVED|ALTERED`), detail, data impact and `touchedBy` (custom or
+  third-party `etc/db_schema.xml` declaring the same table). Tiers: `ADDED` Low; `ALTERED`/`REMOVED` Medium; a table
+  also declared by custom or third-party code High; an unparsed line Unknown. Sensitivity is never inferred from a
+  table name.
+- Supplementary: the tier is shown in the chapter and in `complexitySummary.supplementary` (copy the whole `rollup`
+  `summary`); it never changes the five area tiers or the overall tier.
 
 ### 3.3 Platform and cloud services
 
@@ -726,12 +718,10 @@ tier that differs from the one the rows produce. It is additive: schema version 
 Optional row fields used by the rollup: `sensitive`, `businessLogic`, `breakingChanges`,
 `customized`, `migrationRequired` (patches), `modifiedInPlace` (third-party).
 
-`dbSchemaDiff` is optional and additive (older data files stay valid; it is not in the required sections). Rows carry
-`table`, `object` (`table|column|index|constraint`), `name`, `change` (`ADDED|REMOVED|ALTERED|UNKNOWN`), `detail`,
-`owner`, `touchedBy`, `dataImpact`, `complexity`, `reason` and `comment`. `not-assessed` requires a `reason`, a null
-`totalReported`, no rows and non-empty `gaps`; `assessed` requires `totalReported` to equal the number of non-`UNKNOWN`
-rows. `complexitySummary.supplementary.dbSchemaDiff` holds its own tier; it is excluded from `areas`, `overall` and
-the `complexity` counts, and `validate` rejects a tier that differs from the rows.
+`dbSchemaDiff` is optional (older data files stay valid). Rows carry `table`, `object`, `name`, `change`
+(`ADDED|REMOVED|ALTERED|UNKNOWN`), `detail`, `owner`, `touchedBy`, `dataImpact`, `complexity`, `reason` and `comment`.
+`not-assessed` needs a `reason`, a null `totalReported`, no rows and non-empty `gaps`; `assessed` needs `totalReported`
+equal to the number of non-`UNKNOWN` rows. `validate` checks `complexitySummary.supplementary.dbSchemaDiff` against the rows.
 
 `gaps` lists every `NOT ASSESSED`/`UNKNOWN`/`BLOCKED` item and why; the report must show it.
 For `commerceCompatibility.status: not-assessed`, `scanMode`, both run references and `quarantineCount`
@@ -848,14 +838,12 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    `cloud-patch` type, "delivered by the upgraded Cloud package"); list only the patches
    found in the on-premises sources (`extra.patches`, hotfix directories, quality-patches).
 
-6. **DB Schema Diff** (supplementary, always the last tab) — `# | Table | Owner | Change | Detail | Data impact |
-   Complexity | Comments`. Fill `{{DBSCHEMA_*}}` from `sections.dbSchemaDiff` and
-   `complexitySummary.supplementary.dbSchemaDiff`: the area block shows its tier and reason, the method note states
-   that `bin/uct dbschema:diff <from> <to>` compared two vanilla releases (name both versions, and the requested
-   target when it differs) and that the live database and custom tables are not inspected, filter chips by `change`
-   (`data-change`), then the rows. Without the section, or when it is `not-assessed`, show **Not assessed** with
-   the reason and the human-run command instead of rows; never an empty table that looks clean. This chapter does
-   not appear in the summary table and does not change the overall tier.
+6. **DB Schema Diff** (supplementary) — `# | Table | Owner | Change | Detail | Data impact | Complexity | Comments`,
+   filled into `{{DBSCHEMA_*}}` from `sections.dbSchemaDiff` and `complexitySummary.supplementary.dbSchemaDiff`. The
+   method note names both versions (and the requested target when it differs) and says the live database and custom
+   tables are not inspected. Chips filter by `change` (`data-change`). When the section is absent or `not-assessed`,
+   show **Not assessed** with the reason and the human-run command, never an empty table. Not in the summary table.
+
 7. **Expert Analysis** — a seventh tab (`7. Expert Analysis`, `showTab(6)`) that is not a client-template
    chapter and never changes a finding, tier or decision in chapters 1-5. It is composed only from the
    validated data file (and its evidence/limitations), never new scans, and carries the report status.

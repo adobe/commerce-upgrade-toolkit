@@ -2360,7 +2360,7 @@ function phpstanModule(file) {
 const DB_VERSION = /^\d+\.\d+\.\d+(?:-(?:p|alpha|beta)\d+)?$/
 const DB_IDENT = '[A-Za-z0-9_$]{1,128}'
 const DB_OBJECTS = ['column', 'index', 'constraint']
-export const DB_CHANGES = ['ADDED', 'REMOVED', 'ALTERED', 'UNKNOWN']
+const DB_CHANGES = ['ADDED', 'REMOVED', 'ALTERED', 'UNKNOWN']
 const DB_MAX_BYTES = 8 * 1024 * 1024
 const DB_LIMITATIONS = [
   'UCT compares two vanilla releases from its bundled index. It does not read this project\'s database, so drift between the live database and the installed release is not detected.',

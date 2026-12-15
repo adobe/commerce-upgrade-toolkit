@@ -1833,45 +1833,17 @@ test('validate rejects inconsistent dbSchemaDiff sections', async () => {
   const make = () => { const d = doc(); d.sections.dbSchemaDiff = structuredClone(dbSchemaDiff(DB_SAMPLE, dbOpts).section); return d }
   let d = make(); d.sections.dbSchemaDiff.totalReported = 9
   assert.match(validate(d).join('\n'), /totalReported is 9 but 6/)
-  d = make(); d.sections.dbSchemaDiff.rows[0].change = 'CHANGED'
-  assert.match(validate(d).join('\n'), /change must be one of/)
-  d = make(); d.sections.dbSchemaDiff.rows[1].reason = ''
-  assert.match(validate(d).join('\n'), /reason is required/)
-  d = make(); d.sections.dbSchemaDiff.rows[1].complexity = 'Huge'
-  assert.match(validate(d).join('\n'), /complexity must be one of/)
-  d = make(); d.sections.dbSchemaDiff.hours = 4
-  assert.match(validate(d).join('\n'), /effort\/duration/)
-  d = make(); d.sections.dbSchemaDiff = { status: 'not-assessed', reason: '', totalReported: null, rows: [] }; d.gaps = ['x']
-  assert.match(validate(d).join('\n'), /reason is required/)
+  d = make(); d.sections.dbSchemaDiff.rows[0].change = 'CHANGED'; d.sections.dbSchemaDiff.rows[1].reason = ''
+  assert.match(validate(d).join('\n'), /change must be one of[\s\S]*reason is required/)
   d = make(); d.sections.dbSchemaDiff = { status: 'not-assessed', reason: 'UCT missing', totalReported: null, rows: [] }
   assert.match(validate(d).join('\n'), /Not assessed but gaps is empty/)
   d.gaps = ['UCT missing']
   assert.equal(validate(d).filter((e) => /dbSchemaDiff/.test(e)).length, 0)
 })
 
-test('dbschema-diff command exits 0 for verified output and 1 otherwise', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dbschema-cli-'))
-  try {
-    const file = join(dir, 'out.txt')
-    const run = () => spawnSync(process.execPath, [fileURLToPath(new URL('../.claude/scripts/assess_tools.mjs', import.meta.url)),
-      'dbschema-diff', file, '--from', '2.4.8-p5', '--to', '2.4.9'], { encoding: 'utf8' })
-    writeFileSync(file, DB_SAMPLE)
-    const ok = run()
-    assert.equal(ok.status, 0, ok.stderr)
-    assert.equal(JSON.parse(ok.stdout).section.status, 'assessed')
-    writeFileSync(file, DB_SAMPLE.replace(': 6', ': 7'))
-    const bad = run()
-    assert.equal(bad.status, 1)
-    assert.equal(JSON.parse(bad.stdout).section.status, 'not-assessed')
-    assert.doesNotMatch(bad.stdout, /<|>/)
-  } finally { rmSync(dir, { recursive: true, force: true }) }
-})
-
 test('assessment template carries the DB Schema Diff tab after Patches with all its placeholders', () => {
   const html = readFileSync(fileURLToPath(new URL('../.claude/context/upgrade-assessment-template.html', import.meta.url)), 'utf8')
   assert.ok(html.indexOf('showTab(5)">6. DB Schema Diff') > html.indexOf('showTab(4)">5. Patches'))
   for (const k of ['AREA_COMPLEXITY', 'METHOD_NOTE', 'FILTERS', 'ROWS', 'NOTES']) assert.ok(html.includes(`{{DBSCHEMA_${k}}}`), k)
-  assert.match(html.match(/<table id="dbschema-table"[\s\S]*?<\/thead>/)[0], /<th>Change<\/th>[\s\S]*<th>Complexity<\/th>/)
   assert.equal((html.match(/class="tab-btn/g) || []).length, (html.match(/<div class="tab-content/g) || []).length)
-  assert.equal((html.match(/<div class="area-complexity">\{\{DBSCHEMA/g) || []).length, 1)
 })

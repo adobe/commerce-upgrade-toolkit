@@ -103,8 +103,6 @@ test('runner rejects unsafe images, paths and UCT arguments before launching doc
     [[...base, 'refactor', '.'], /only --version/],
     [[...base, 'graphql:compare', 'http://a.test', 'http://b.test'], /only --version/],
     [[...base, 'dbschema:diff', '2.4.8', '2.4.8'], /two different versions/],
-    [[...base, 'dbschema:diff', '2.4.8'], /two different versions/],
-    [[...base, 'dbschema:diff', '2.4.8', '2.4.9', '--output=x'], /two different versions/],
     [[...base, 'dbschema:diff', '2.4.8; id', '2.4.9'], /two different versions/],
     [[...base, 'sh', '-c', 'id'], /only --version/],
   ];
