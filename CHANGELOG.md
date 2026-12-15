@@ -2,6 +2,13 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- **Version-aware, reproducible assessment reports.** Each report records `Report v{N} · Toolkit v{X.Y.Z}` and is saved as `upgrade-assessment-{date}-v{N}.html`; a rerun creates the next version, keeps earlier reports and links the previous one. `assess_tools.mjs toolkit-version` and `report-path` provide both values and refuse the toolkit repository itself, so reports come only from the consumer-style install. `update:project` clears the stale checkpoint when the version changes, and `/upgrade-hop` treats an assessment written by another Toolkit version as stale and assesses again.
+- **Third-party packages.** Every Composer-resolved package is rated Low/Medium/High (`Unknown` only when unresolved or evidence is insufficient, with the reason). Rows show a `compatibility` label separating "Resolved, not confirmed" from "Confirmed compatible", `Not required` where UCT/PHP does not apply, a reason for every `Not assessed`, and a next step for every unresolved package.
+- **Custom modules.** UCT/PHP counts are derived from the findings and link to/filter them; High/Medium rows without findings need a `ratingBasis`; comments must match counts; zero-finding rows are collapsed; dependencies and a reviewed-vs-unreviewed-dependency coverage table are shown. `validate` enforces these.
+- **Patches.** Chapter 5 shows current/target Cloud Patches and Quality Patches versions without listing package-delivered core patches, lists custom hotfixes separately, flags obsolete patches for removal/replacement and adds patch verification steps.
+
 ## [1.0.15]
 
 - **Breaking: one workflow, three commands.** `/upgrade-hop`, `/upgrade-hop-execute` and the read-only `/upgrade-help` replace five. `/upgrade-assessment` and `/upgrade-deploy-prep` are removed; setup and update delete their old files.

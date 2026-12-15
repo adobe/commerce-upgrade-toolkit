@@ -51,7 +51,7 @@ The agent runs PHP, Composer, `bin/magento` and UCT inside your existing contain
 |---|---|
 | Upgrade state and progress | `.claude/context/upgrade-state.md` or `.github/context/upgrade-state.md` |
 | Roadmap | `output/upgrade-roadmap-{date}.html` |
-| Hop, deploy and assessment reports | `.claude/reports/` or `.github/reports/` |
+| Hop, deploy and assessment reports (assessments are versioned `upgrade-assessment-<date>-v<N>.html`, never overwritten) | `.claude/reports/` or `.github/reports/` |
 | Applied-change audit log | `.commerce-upgrade/audit-log.jsonl` (paths and hashes, never source) |
 
 ## resume: Stopped part-way

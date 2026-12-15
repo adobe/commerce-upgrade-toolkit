@@ -279,6 +279,10 @@ approval is recorded as a `gap` (`Not assessed` / `UNABLE_TO_VALIDATE`, with the
 run continues. If you must stop, name the exact step and the one action that resumes it; `complete: true` and a verified
 report path are the only success. The partial file is evidence, not consent; delete it once the report is verified.
 
+Before writing, run `node .github/scripts/assess_tools.mjs toolkit-version .` (stop unless `supported`; the toolkit repository itself never produces reports) and
+`node .github/scripts/assess_tools.mjs report-path . --date {YYYY-MM-DD}` for the next versioned file `upgrade-assessment-{date}-v{N}.html`; earlier reports are kept and
+the previous one is linked. Record `toolkitVersion` and `report` in the data file.
+
 Write `context/upgrade-assessment.json` and the report as the skill specifies (written under the standing metadata scope
 without a further question, `validate`
 before the documentation agent, read-back before claiming it saved). Then record the evidence fingerprint

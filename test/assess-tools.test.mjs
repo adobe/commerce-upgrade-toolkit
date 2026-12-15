@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS } from '../.claude/scripts/assess_tools.mjs'
+import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1401,7 +1401,9 @@ test('an unresolved package explains why and what to do next, and is never a pas
       assert.ok(row.followUp)
       assert.equal(row.complexity, 'UNKNOWN', 'the rating stays UNKNOWN in the data; the report shows it as Unknown')
     }
-    assert.equal(thirdPartyEvidence(dir).rows[0].followUp, undefined, 'rows without resolution evidence are unchanged')
+    const plain = thirdPartyEvidence(dir).rows[0]
+    assert.match(plain.followUp, /Resolve this package for the target/, 'a package without resolution evidence still states its next step')
+    assert.equal(plain.compatibility, 'Unresolved')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -1691,4 +1693,131 @@ test('assess-progress works from the command line; a missing file means start fr
     writeFileSync(join(dir, 'p.json'), JSON.stringify({ steps: Object.fromEntries(ASSESS_STEPS.map((id) => [id, { status: 'done' }])) }))
     assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'p.json')], { encoding: 'utf8' }).status, 0)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+const consumerProject = (version = '1.2.3') => {
+  const root = mkdtempSync(join(tmpdir(), 'tk-'))
+  mkdirSync(join(root, '.claude/context'), { recursive: true })
+  writeFileSync(join(root, '.claude/context/.commerce-upgrade-version'), `${version}\n`)
+  return root
+}
+
+test('toolkitVersion reads the installed marker and refuses the toolkit repository itself', () => {
+  const root = consumerProject()
+  assert.deepEqual(toolkitVersion(root), { status: 'supported', version: '1.2.3', agent: 'claude-code', base: '.claude' })
+  writeFileSync(join(root, '.claude/context/.commerce-upgrade-version'), 'oops')
+  assert.equal(toolkitVersion(root).status, 'invalid-marker')
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@adobe/commerce-upgrade-toolkit' }))
+  assert.equal(toolkitVersion(root).status, 'self-install')
+  assert.equal(reportPath(root, { date: '2026-01-02' }).status, 'blocked')
+  assert.equal(toolkitVersion(mkdtempSync(join(tmpdir(), 'tk-none-'))).status, 'not-installed')
+})
+
+test('reportPath gives each run a new version for the day and keeps history, including legacy files', () => {
+  const root = consumerProject('1.2.3')
+  const first = reportPath(root, { date: '2026-01-02' })
+  assert.equal(first.path, '.claude/reports/upgrade-assessment-2026-01-02-v1.html')
+  assert.equal(first.previous, null)
+  mkdirSync(join(root, '.claude/reports'), { recursive: true })
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02.html'), '<p>Toolkit v1.0.0</p>')
+  const second = reportPath(root, { date: '2026-01-02' })
+  assert.equal(second.reportVersion, 2)
+  assert.equal(second.previous.legacy, true)
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02-v2.html'), '<p>Toolkit v1.2.3</p>')
+  const third = reportPath(root, { date: '2026-01-02' })
+  assert.equal(third.reportVersion, 3)
+  assert.equal(third.history.length, 2)
+  assert.equal(third.previous.toolkitVersion, '1.2.3')
+  assert.equal(reportPath(root, { date: '2026-01-03' }).reportVersion, 1)
+  assert.throws(() => reportPath(root, { date: '../x' }), /bad date/)
+})
+
+test('a data file written by another toolkit version is stale', () => {
+  const root = consumerProject('1.2.3')
+  const ctx = join(root, '.claude/context')
+  writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ ...JSON.parse(validAssessment('2.4.9')), toolkitVersion: '1.0.0' }))
+  assert.equal(assessmentStatus(ctx, '', root).status, 'current')
+  const status = assessmentStatus(ctx, '', root, { toolkit: toolkitVersion(root).version })
+  assert.equal(status.status, 'stale')
+  assert.match(status.reasons[0], /v1\.0\.0.*v1\.2\.3/)
+})
+
+test('validate checks toolkitVersion and report, and requires toolkitVersion for report generation', () => {
+  const d = assessedDoc()
+  assert.ok(!validate(d).some((e) => /toolkitVersion/.test(e)))
+  assert.ok(validate(d, { requireSummary: true }).some((e) => /toolkitVersion is required/.test(e)))
+  d.toolkitVersion = 'v1'
+  d.report = { version: 1, file: 'x.html' }
+  const errors = validate(d).join('\n')
+  assert.match(errors, /toolkitVersion must be/)
+  assert.match(errors, /report must be/)
+  d.toolkitVersion = '1.2.3'
+  d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html' }
+  assert.ok(!validate(d).some((e) => /toolkitVersion|report must/.test(e)))
+})
+
+const moduleDoc = () => {
+  const d = assessedDoc()
+  d.sections.phpCompatibility.rows = [{ module: 'Acme_A', severity: 'error' }, { module: 'Acme_A', severity: 'error' }]
+  d.sections.commerceCompatibility.differentialRows = [{ module: 'Acme_A', code: 'MC-1' }]
+  d.sections.customModules.rows = [
+    { module: 'Acme_A', complexity: 'Medium', reason: 'r', uctFindings: 1, phpFindings: 2, comment: '3 findings: removed API usage', dependsOn: ['Vendor_Ext'] },
+    { module: 'Acme_B', complexity: 'Low', reason: 'r', uctFindings: 0, phpFindings: 0, comment: 'No findings; no change needed' }]
+  return d
+}
+
+test('custom module counts, ratings and comments must match the underlying findings', () => {
+  const d = moduleDoc()
+  assert.deepEqual(moduleFindings(d).modules, { Acme_A: { uct: 1, php: 2 } })
+  assert.ok(!validate(d).some((e) => /customModules/.test(e)))
+  d.sections.customModules.rows[0].phpFindings = 5
+  assert.ok(validate(d).some((e) => /phpFindings is 5 but the PHP rows for Acme_A give 2/.test(e)))
+  d.sections.customModules.rows[0].phpFindings = 2
+  d.sections.customModules.rows[0].comment = 'No issues found'
+  assert.ok(validate(d).some((e) => /comment says there are no findings/.test(e)))
+})
+
+test('a High or Medium module with no findings needs a rating basis', () => {
+  const d = moduleDoc()
+  Object.assign(d.sections.customModules.rows[1], { complexity: 'High', comment: 'Checkout logic' })
+  assert.ok(validate(d).some((e) => /Acme_B|rows\[1\] is rated High but has no UCT or PHP findings/.test(e)))
+  d.sections.customModules.rows[1].ratingBasis = 'Overrides checkout totals; business logic needs review'
+  assert.ok(!validate(d).some((e) => /rated High but has no/.test(e)))
+})
+
+test('code-compatibility coverage separates reviewed modules from unreviewed dependencies', () => {
+  const d = moduleDoc()
+  const cov = moduleCoverage(d)
+  assert.deepEqual(cov.reviewedModules, ['Acme_A', 'Acme_B'])
+  assert.deepEqual(cov.unreviewedDependencies.map((x) => [x.module, x.dependedOnBy]), [['Vendor_Ext', ['Acme_A']]])
+  d.sections.phpCompatibility.coverage = { reviewedModules: ['Acme_B'], unreviewedDependencies: [{ module: 'Acme_B', reason: '' }] }
+  const errors = validate(d).join('\n')
+  assert.match(errors, /missing Acme_A/)
+  assert.match(errors, /needs a module and the reason/)
+  assert.match(errors, /Acme_A is neither reviewed nor listed/)
+  d.sections.phpCompatibility.coverage = cov
+  assert.ok(!validate(d).some((e) => /coverage/.test(e)))
+})
+
+test('patchEvidence reports package versions, custom hotfixes, obsolete flags and verification steps without listing core patches in packages', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pt-pkg-'))
+  mkdirSync(join(root, 'vendor/magento/quality-patches'), { recursive: true })
+  mkdirSync(join(root, 'm2-hotfixes'))
+  writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/magento-cloud-patches', version: '1.0.5' }, { name: 'magento/quality-patches', version: '1.1.50' }] }))
+  writeFileSync(join(root, '.magento.env.yaml'), 'stage:\n  build:\n    QUALITY_PATCHES:\n      - ACSD-1\n')
+  writeFileSync(join(root, 'vendor/magento/quality-patches/support-patches.json'), JSON.stringify({
+    'ACSD-1': { title: 'Old fix', packages: { 'magento/magento2-base': { '>=2.4.0 <2.4.6': { file: 'x' } } } },
+    'ACSD-9': { title: 'Old hotfix', packages: { 'magento/magento2-base': { '>=2.4.0 <2.4.6': { file: 'x' } } } }
+  }))
+  writeFileSync(join(root, 'm2-hotfixes/ACSD-9-fix.patch'), '--- a/vendor/magento/module-x/A.php\n+++ b/vendor/magento/module-x/A.php\n')
+  writeFileSync(join(root, 'm2-hotfixes/CUSTOM-X.patch'), '--- a/vendor/acme/mod/A.php\n+++ b/vendor/acme/mod/A.php\n')
+  const resolution = normalizeTargetEvidence({ data: { packages: [{ name: 'magento/magento-cloud-patches', status: 'resolved', version: '1.0.9' }] } })
+  const r = patchEvidence(root, { target: '2.4.9', targetEvidence: resolution })
+  assert.deepEqual(r.packages.map((p) => [p.package, p.current, p.target]), [
+    ['magento/magento-cloud-patches', '1.0.5', '1.0.9'], ['magento/quality-patches', '1.1.50', null]])
+  assert.match(r.packages[1].note, /Target version not resolved/)
+  assert.deepEqual(r.customHotfixes.map((h) => h.patch).sort(), ['ACSD-9-fix.patch', 'CUSTOM-X.patch'])
+  assert.deepEqual(r.obsolete.map((o) => [o.patch, o.flag]), [['ACSD-9-fix.patch', 'REMOVE']])
+  assert.ok(r.verification.some((v) => /magento-patches status/.test(v.command)))
+  assert.ok(r.rows.filter((x) => x.type === 'adobe-quality').every((x) => x.delivery === 'package'))
 })

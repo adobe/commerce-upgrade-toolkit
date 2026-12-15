@@ -81,7 +81,7 @@ and behave the same:
 - **Same tokens, typography and badge colors** from the token block above.
 - Start the Assessment HTML from `.github/skills/upgrade-assessment/assets/upgrade-assessment-template.html`
   (Claude: `.claude/context/upgrade-assessment-template.html`); it already carries the shell,
-  tab bar, generic filter script and print rules. Replace its placeholders; do not restyle it.
+  tab bar, generic filter script and print rules. Replace its placeholders, including report version, Toolkit version and the previous-report link; do not restyle it.
 
 ## Print and persistence checks
 

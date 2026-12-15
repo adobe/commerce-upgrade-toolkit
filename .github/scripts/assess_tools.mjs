@@ -19,6 +19,9 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs diff-uct <baseline.json> <target.json>
 //   node assess_tools.mjs rollup   <upgrade-assessment.json>
 //   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
+//   node assess_tools.mjs module-findings <upgrade-assessment.json>
+//   node assess_tools.mjs toolkit-version <projectDir> [--agent claude-code|github-copilot]
+//   node assess_tools.mjs report-path <projectDir> --date YYYY-MM-DD [--agent claude-code|github-copilot]
 //   node assess_tools.mjs assess-progress <upgrade-assessment.partial.json> [--target X.Y.Z[-pN]]   (Assess checkpoint: the next unresolved step, approvals being waited on and gaps; a missing file means start fresh; reads only; exit 0 = complete, 3 = more to do or waiting)
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
@@ -33,7 +36,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
 //   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
-//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
+//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] [--resolution <file>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
 //   node assess_tools.mjs phpstan-plan --current <X.Y> --target <X.Y>   (prints the exact PHPStan config files and commands; runs nothing)
@@ -305,8 +308,12 @@ function rowTier(kind, row) {
   } else if (kind === 'thirdParty') {
     if (row.decision === 'BLOCKED') raise('High', 'no compatible release (blocked)')
     if (row.modifiedInPlace === true) raise('High', 'extension modified in place')
-    if (row.decision === 'REVIEW') raise('UNKNOWN', 'decision is REVIEW')
-    if (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed') raise('UNKNOWN', 'target release not assessed')
+    // Unknown is reserved for packages that were not resolved. A resolved release always gets a Low/Medium/High
+    // rating; not having analysed its code lowers confidence (compatibility stays unconfirmed), not the rating.
+    if (row.composerCompat !== 'Resolved') {
+      if (row.decision === 'REVIEW') raise('UNKNOWN', 'decision is REVIEW')
+      if (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed') raise('UNKNOWN', 'target release not assessed')
+    }
   } else if (kind === 'services') {
     if (row.changeType === 'migration' && SEARCH_SERVICE.test(String(row.service || ''))) raise('High', 'search engine change is a platform-level change')
   }
@@ -400,6 +407,105 @@ export function complexitySummary(data) {
     evidenceRefs: SUMMARY_AREAS.map(([k]) => `complexitySummary.areas.${k}`) } }
 }
 
+// Finding counts per module from the recorded PHP rows and UCT differential rows. The counts are what the report's
+// "UCT / PHP findings" cells show, so ratings, comments and coverage are checked against them, not against prose.
+export function moduleFindings(data) {
+  const sections = data?.sections || {}
+  const php = sections.phpCompatibility
+  const uct = sections.commerceCompatibility
+  const assessed = { php: php?.status === 'assessed' && Array.isArray(php.rows), uct: uct?.status === 'assessed' && Array.isArray(uct.differentialRows) }
+  const modules = {}
+  const bump = (rows, key) => {
+    for (const r of rows) {
+      const name = typeof r?.module === 'string' ? r.module : null
+      if (name) (modules[name] ||= { uct: 0, php: 0 })[key]++
+    }
+  }
+  if (assessed.php) bump(php.rows, 'php')
+  if (assessed.uct) bump(uct.differentialRows, 'uct')
+  return { assessed, modules }
+}
+
+// Coverage for the code-compatibility chapter: every custom module that was scanned is reviewed code; modules a
+// custom module depends on but that live outside app/code (third-party extensions) are listed separately as
+// unreviewed dependencies, because this scan did not review their code (Magento core modules are covered by UCT).
+export function moduleCoverage(data) {
+  const rows = (Array.isArray(data?.sections?.customModules?.rows) ? data.sections.customModules.rows : []).filter((r) => typeof r?.module === 'string')
+  const own = new Set(rows.map((r) => r.module))
+  const outside = new Map()
+  for (const r of rows) {
+    for (const dep of Array.isArray(r.dependsOn) ? r.dependsOn : []) {
+      if (typeof dep !== 'string' || own.has(dep) || dep.startsWith('Magento_')) continue
+      outside.set(dep, [...(outside.get(dep) || []), r.module])
+    }
+  }
+  return { reviewedModules: [...own].sort(),
+    unreviewedDependencies: [...outside].sort(([a], [b]) => (a < b ? -1 : 1)).map(([module, dependedOnBy]) => ({ module, dependedOnBy,
+      reason: 'Outside app/code: not reviewed as custom code in this assessment; see the third-party chapter for its package.' })) }
+}
+
+const NO_FINDINGS_COMMENT = /\b(no|zero|without)\s+(issues?|findings?|problems?)\b|\bnothing to (fix|change)\b/i
+
+function validateCustomModules(data, errors) {
+  const section = data.sections?.customModules
+  const rows = Array.isArray(section?.rows) ? section.rows : []
+  const found = moduleFindings(data)
+  const counted = found.assessed.php && found.assessed.uct
+  rows.forEach((row, i) => {
+    if (!row || typeof row !== 'object' || typeof row.module !== 'string') return
+    const at = `sections.customModules.rows[${i}]`
+    const mine = found.modules[row.module] || { uct: 0, php: 0 }
+    for (const [field, key] of [['uctFindings', 'uct'], ['phpFindings', 'php']]) {
+      if (row[field] === undefined) continue
+      if (!Number.isInteger(row[field]) || row[field] < 0) errors.push(`${at}.${field} must be a non-negative integer`)
+      else if (found.assessed[key] && row[field] !== mine[key]) errors.push(`${at}.${field} is ${row[field]} but the ${key === 'uct' ? 'UCT' : 'PHP'} rows for ${row.module} give ${mine[key]}`)
+    }
+    const known = Number.isInteger(row.uctFindings) && Number.isInteger(row.phpFindings)
+    const total = known ? row.uctFindings + row.phpFindings : counted ? mine.uct + mine.php : null
+    const basis = typeof row.ratingBasis === 'string' && row.ratingBasis.trim()
+    if (total === 0 && ['High', 'Medium'].includes(row.complexity) && row.sensitive !== true && !basis) {
+      errors.push(`${at} is rated ${row.complexity} but has no UCT or PHP findings; correct the rating, or record ratingBasis (for example business logic, schema or integration) that justifies it`)
+    }
+    if (total !== null && total > 0 && row.complexity === 'Low' && row.reviewState === 'dependency-not-reviewed') {
+      errors.push(`${at} has findings, so it cannot be an unreviewed dependency`)
+    }
+    if (typeof row.comment === 'string' && total !== null && total > 0 && NO_FINDINGS_COMMENT.test(row.comment)) {
+      errors.push(`${at}.comment says there are no findings but ${row.module} has ${total}`)
+    }
+    if (row.reviewState !== undefined && !['reviewed', 'dependency-not-reviewed'].includes(row.reviewState)) {
+      errors.push(`${at}.reviewState must be reviewed or dependency-not-reviewed`)
+    }
+    if ((row.uctFindings !== undefined || row.phpFindings !== undefined) && !(typeof row.comment === 'string' && row.comment.trim())) {
+      errors.push(`${at}.comment is required: explain the rating in terms of the findings`)
+    }
+  })
+  const coverage = data.sections?.phpCompatibility?.coverage
+  if (coverage === undefined) return
+  const at = 'sections.phpCompatibility.coverage'
+  if (!coverage || typeof coverage !== 'object' || !Array.isArray(coverage.reviewedModules) || !Array.isArray(coverage.unreviewedDependencies)) {
+    errors.push(`${at} must have reviewedModules and unreviewedDependencies arrays`)
+    return
+  }
+  const reviewed = new Set(coverage.reviewedModules.filter((m) => typeof m === 'string'))
+  const unreviewed = new Map()
+  coverage.unreviewedDependencies.forEach((d, i) => {
+    if (!d || typeof d.module !== 'string' || !(typeof d.reason === 'string' && d.reason.trim())) {
+      errors.push(`${at}.unreviewedDependencies[${i}] needs a module and the reason it was not reviewed`)
+    } else unreviewed.set(d.module, d)
+  })
+  for (const name of reviewed) if (unreviewed.has(name)) errors.push(`${at}: ${name} is listed as both reviewed and an unreviewed dependency`)
+  for (const [name, n] of Object.entries(found.modules)) {
+    if (n.uct + n.php > 0 && rows.some((r) => r?.module === name) && !reviewed.has(name)) {
+      errors.push(`${at}.reviewedModules is missing ${name}, which has ${n.uct} UCT and ${n.php} PHP finding(s)`)
+    }
+  }
+  for (const row of rows) {
+    if (typeof row?.module === 'string' && !reviewed.has(row.module) && !unreviewed.has(row.module)) {
+      errors.push(`${at}: custom module ${row.module} is neither reviewed nor listed as an unreviewed dependency`)
+    }
+  }
+}
+
 export function validate(data, { requireSummary = false } = {}) {
   const errors = []
   const walk = (node, path) => {
@@ -491,17 +597,45 @@ export function validate(data, { requireSummary = false } = {}) {
   for (const [i, row] of (data.sections?.thirdParty?.rows || []).entries()) {
     const at = `sections.thirdParty.rows[${i}]`
     const enums = { composerCompat: ['Resolved', 'Unresolvable', 'Not assessed'],
-      commerceCompat: ['Compatible', 'Issues', 'Not assessed'], phpTargetCompat: ['Compatible', 'Issues', 'Same PHP', 'Not assessed'] }
+      commerceCompat: ['Compatible', 'Issues', 'Not required', 'Not assessed'],
+      phpTargetCompat: ['Compatible', 'Issues', 'Same PHP', 'Not required', 'Not assessed'],
+      compatibility: ['Confirmed compatible', 'Resolved, not confirmed', 'Findings', 'Unresolved'] }
     for (const [field, allowed] of Object.entries(enums)) {
       if (row[field] !== undefined && !allowed.includes(row[field])) errors.push(`${at}.${field} must be one of ${allowed.join('/')}`)
+    }
+    if (row.composerCompat === 'Resolved' && row.complexity === 'UNKNOWN') {
+      errors.push(`${at} is Resolved by Composer but rated Unknown; rate it Low, Medium or High (Unknown is only for unresolved packages or missing evidence, with the reason stated)`)
+    }
+    if (row.composerCompat !== undefined && row.composerCompat !== 'Resolved' && !(typeof row.followUp === 'string' && row.followUp.trim())) {
+      errors.push(`${at} is not resolved for the target, so followUp (the next step before a compatibility decision) is required`)
+    }
+    for (const field of ['commerceCompat', 'phpTargetCompat']) {
+      if (row[field] === 'Not assessed' && !(typeof row.notAssessedReason === 'string' && row.notAssessedReason.trim())) {
+        errors.push(`${at}.${field} is Not assessed, so notAssessedReason is required`)
+      }
+    }
+    if (row.compatibility === 'Confirmed compatible' && (row.composerCompat !== 'Resolved' ||
+        [row.commerceCompat, row.phpTargetCompat].some((c) => c === 'Issues' || c === 'Not assessed'))) {
+      errors.push(`${at} is shown as Confirmed compatible but resolution and the required UCT/PHP analysis do not support it`)
     }
     if (row.composerCompat === 'Unresolvable' && !['BLOCKED', 'REPLACE', 'REMOVE'].includes(row.decision)) {
       errors.push(`${at} is Unresolvable by Composer but decision is ${row.decision}`)
     }
     if (['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR'].includes(row.decision) &&
-        (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed')) {
+        (row.composerCompat === 'Not assessed' || row.commerceCompat === 'Not assessed' || row.phpTargetCompat === 'Not assessed')) {
       errors.push(`${at} decision ${row.decision} needs Composer resolution and UCT analysis of the target release, not resolution alone`)
     }
+  }
+  validateCustomModules(data, errors)
+  if (data.toolkitVersion !== undefined && !(typeof data.toolkitVersion === 'string' && TOOLKIT_VERSION.test(data.toolkitVersion))) {
+    errors.push('toolkitVersion must be a version such as 1.0.16')
+  }
+  if (data.report !== undefined && !(data.report && Number.isInteger(data.report.version) && data.report.version >= 1 &&
+      typeof data.report.file === 'string' && /^\.(claude|github)\/reports\/upgrade-assessment-\d{4}-\d{2}-\d{2}-v\d+\.html$/.test(data.report.file))) {
+    errors.push('report must be { version: <integer>, file: ".claude|.github/reports/upgrade-assessment-<date>-v<N>.html" }')
+  }
+  if (requireSummary && data.toolkitVersion === undefined) {
+    errors.push('toolkitVersion is required for report generation: record the version printed by `toolkit-version`')
   }
   const roll = rollup(data)
   for (const key of Object.keys(roll.counts)) {
@@ -661,46 +795,105 @@ const UNRESOLVED_FALLBACK = {
   detail: 'The package could not be resolved for the target (no reason reported).',
   followUp: 'Re-run the resolution and check the repository access for this package.' }
 
+// What kind of analysis a package needs. UCT scans Magento code, so it is not required for a metapackage, a
+// language pack or a plain PHP library that does not touch Magento; PHP-version analysis is required for every
+// package that ships PHP code. The report states this explicitly instead of showing "Not assessed".
+export function analysisScope(row) {
+  const type = String(row.type || '').toLowerCase()
+  const magentoAware = type.startsWith('magento2-') || (row.commerceConstraint && row.commerceConstraint !== 'not declared')
+  if (type === 'metapackage') return { uct: false, php: false, note: 'Metapackage: it ships no code, so neither UCT nor PHP analysis applies; Composer resolution of its dependencies is the check.' }
+  if (type === 'magento2-language') return { uct: false, php: false, note: 'Language pack: it ships translations only, so neither UCT nor PHP analysis applies.' }
+  if (type !== 'library' || magentoAware) return { uct: true, php: true, note: null }
+  return { uct: false, php: true, note: 'Library with no Magento dependency: UCT (Magento code analysis) does not apply; PHP analysis does.' }
+}
+
+const MANUAL_HIGH = (row) => row.modifiedInPlace === true || row.sensitive === true || /^(dev-|.*-dev$)/i.test(String(row.version || ''))
+
+// Rating for a package that Composer resolved for the target. Resolution is not compatibility, so without
+// UCT/PHP analysis the rating rests on the evidence that exists (version distance, PHP constraint, flags) and
+// never reaches "confirmed compatible". Unknown is reserved for unresolved packages.
+function ratingWithoutAnalysis(row) {
+  const same = row.targetVersion === row.version
+  const jump = major(row.targetVersion) !== null && major(row.version) !== null && major(row.targetVersion) > major(row.version)
+  if (MANUAL_HIGH(row)) return { complexity: 'High', why: 'it is pinned to a development branch, modified in place or handles sensitive data' }
+  if (jump) return { complexity: 'High', why: `the resolved release ${row.targetVersion} is a new major version over the installed ${row.version}` }
+  if (row.phpCompatible === 'No') return { complexity: 'Medium', why: `the installed release excludes the target PHP (${row.phpConstraint}), so the resolved release must be confirmed` }
+  if (same && row.phpCompatible === 'Yes' && !(row.flags || []).length) return { complexity: 'Low', why: 'the installed release is also the resolved target release and declares support for the target PHP' }
+  return { complexity: 'Medium', why: 'the code was not analysed against the target, so the rating rests on the version change and declared constraints' }
+}
+
+const NOT_ASSESSED_REASON = {
+  unresolved: 'the package was not resolved for the target, so there is no release to download and analyse',
+  'not-run': 'the resolved release was not downloaded and scanned in this run (UCT/PHP analysis of third-party releases is run per package with composer_probe.py fetch)'
+}
+
 export function applyTargetEvidence(row, evidence) {
   const composer = evidence?.composer?.[row.package] || null
   const uct = evidence?.uct?.[row.package] || null
   const phpRun = evidence?.php?.[row.package] || null
   const state = COMPOSER_STATES.includes(composer?.status) ? composer.status : null
+  const scope = analysisScope(row)
+  const phpNotNeeded = phpRun?.status === 'NOT_NEEDED'
+  const notAssessed = () => (state === 'RESOLVED' ? NOT_ASSESSED_REASON['not-run'] : NOT_ASSESSED_REASON.unresolved)
+  const commerceCompat = Number.isInteger(uct?.critical) ? (uct.critical === 0 ? 'Compatible' : 'Issues')
+    : state === 'RESOLVED' && !scope.uct ? 'Not required' : 'Not assessed'
+  const phpTargetCompat = Number.isInteger(phpRun?.findings) ? (phpRun.findings === 0 ? 'Compatible' : 'Issues')
+    : phpNotNeeded ? 'Same PHP' : state === 'RESOLVED' && !scope.php ? 'Not required' : 'Not assessed'
   Object.assign(row, {
     targetVersion: state === 'RESOLVED' ? String(composer.version || '').slice(0, 40) || null : null,
     composerCompat: state === 'RESOLVED' ? 'Resolved' : state === 'UNRESOLVABLE' ? 'Unresolvable' : 'Not assessed',
     composerDetail: state === 'UNRESOLVABLE' ? (composer.blockers || []).slice(0, 5).map((b) => String(b).slice(0, 300))
       : state === 'UNKNOWN' ? [(UNRESOLVED_CONTEXT[composer.reason] || UNRESOLVED_FALLBACK).detail] : [],
-    commerceCompat: Number.isInteger(uct?.critical) ? (uct.critical === 0 ? 'Compatible' : 'Issues') : 'Not assessed',
+    commerceCompat,
     commerceFindings: Number.isInteger(uct?.critical) ? uct.critical : null,
-    phpTargetCompat: Number.isInteger(phpRun?.findings) ? (phpRun.findings === 0 ? 'Compatible' : 'Issues')
-      : phpRun?.status === 'NOT_NEEDED' ? 'Same PHP' : 'Not assessed',
+    phpTargetCompat,
     phpTargetFindings: Number.isInteger(phpRun?.findings) ? phpRun.findings : null
   })
+  const reasons = {}
+  if (commerceCompat === 'Not assessed') reasons.commerce = `UCT: ${notAssessed()}`
+  if (phpTargetCompat === 'Not assessed') reasons.php = `PHP: ${notAssessed()}`
+  if (Object.keys(reasons).length) row.notAssessedReason = Object.values(reasons).join('; ')
+  else delete row.notAssessedReason
+  if (state === 'RESOLVED' && scope.note) row.analysisNote = scope.note
+  else delete row.analysisNote
   if (state === 'UNKNOWN') {
     const context = UNRESOLVED_CONTEXT[composer.reason] || UNRESOLVED_FALLBACK
     Object.assign(row, { followUp: context.followUp, reason: `${context.detail} ${row.reason}` })
+  } else if (state === null) {
+    Object.assign(row, { followUp: 'Resolve this package for the target (composer_probe.py resolve) and re-run the assessment; until then no compatibility decision can be made.' })
+    if (row.complexity === 'UNKNOWN') row.reason = `${row.reason} No target resolution evidence was supplied.`
   }
   if (state === 'UNRESOLVABLE') {
-    Object.assign(row, { decision: 'BLOCKED', complexity: 'High',
+    Object.assign(row, { decision: 'BLOCKED', complexity: 'High', compatibility: 'Unresolved',
+      followUp: 'Ask the vendor for a release that supports the target, or plan a replacement or removal; no compatibility decision is possible until then.',
       reason: 'Composer cannot resolve any release of this package alongside the target Commerce version and PHP; vendor release or replacement required.' })
   } else if (state === 'RESOLVED') {
     const code = [row.commerceCompat, row.phpTargetCompat]
-    const scanned = row.commerceCompat !== 'Not assessed' && ['Compatible', 'Issues', 'Same PHP'].includes(row.phpTargetCompat)
+    const analysed = code.filter((c) => !['Not assessed', 'Not required'].includes(c))
+    const complete = !code.includes('Not assessed')
+    const scanned = complete && (analysed.length > 0 || (!scope.uct && !scope.php))
     if (code.includes('Issues')) {
-      Object.assign(row, { decision: 'REVIEW', complexity: row.commerceFindings > 0 ? 'High' : 'Medium',
+      Object.assign(row, { decision: 'REVIEW', compatibility: 'Findings', complexity: row.commerceFindings > 0 ? 'High' : 'Medium',
         reason: `Composer resolves ${row.targetVersion}, but its source has target-version findings (UCT critical: ${row.commerceFindings ?? 'not assessed'}; PHP: ${row.phpTargetFindings ?? 'not assessed'}); vendor fix or patch needed.` })
     } else if (!scanned) {
-      Object.assign(row, { decision: 'REVIEW', complexity: 'UNKNOWN',
-        reason: `Composer resolves ${row.targetVersion}; code compatibility (UCT/PHP) was not analysed, so resolution alone is not a pass.` })
+      const rating = ratingWithoutAnalysis(row)
+      Object.assign(row, { decision: 'REVIEW', compatibility: 'Resolved, not confirmed', complexity: rating.complexity,
+        followUp: 'Download the resolved release and run the UCT/PHP analysis (composer_probe.py fetch), or ask the vendor to confirm support for the target Commerce and PHP versions.',
+        reason: `Composer resolves ${row.targetVersion}, but code compatibility (UCT/PHP) was not confirmed, so resolution alone is not a pass. Rated ${rating.complexity} because ${rating.why}.` })
     } else {
       const same = row.targetVersion === row.version
       const jump = major(row.targetVersion) !== null && major(row.version) !== null && major(row.targetVersion) > major(row.version)
-      Object.assign(row, same ? { decision: 'KEEP', complexity: 'Low', reason: 'Installed release resolves and passes UCT/PHP analysis for the target.' }
-        : jump ? { decision: 'UPGRADE_MAJOR', complexity: 'Medium', reason: `Resolved target ${row.targetVersion} is a new major release and passes UCT/PHP analysis; migration testing needed.` }
-          : { decision: 'UPGRADE_MINOR', complexity: 'Low', reason: `Resolved target ${row.targetVersion} passes UCT/PHP analysis.` })
+      Object.assign(row, { compatibility: 'Confirmed compatible' },
+        same ? { decision: 'KEEP', complexity: 'Low', reason: 'Installed release resolves and passes UCT/PHP analysis for the target.' }
+          : jump ? { decision: 'UPGRADE_MAJOR', complexity: 'Medium', reason: `Resolved target ${row.targetVersion} is a new major release and passes UCT/PHP analysis; migration testing needed.` }
+            : { decision: 'UPGRADE_MINOR', complexity: 'Low', reason: `Resolved target ${row.targetVersion} passes UCT/PHP analysis.` })
+      if (!analysed.length) row.reason = `${row.reason.replace(/ passes UCT\/PHP analysis/, ' resolves')} (no code analysis applies to this package type).`
+      delete row.followUp
     }
+  } else if (state === 'UNKNOWN' || state === null) {
+    row.compatibility = 'Unresolved'
   }
+  row.confirmedCompatible = row.compatibility === 'Confirmed compatible'
   return row
 }
 
@@ -744,7 +937,7 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null,
     // vendor/ often lives in a Docker volume the host cannot see; composer.lock carries the same
     // require/conflict/description/abandoned metadata for every installed package.
     const fromLock = !manifest && lp && typeof lp === 'object'
-    if (fromLock) manifest = { require: lp.require, conflict: lp.conflict, description: lp.description, abandoned: lp.abandoned }
+    if (fromLock) manifest = { require: lp.require, conflict: lp.conflict, description: lp.description, abandoned: lp.abandoned, type: lp.type }
     const req = manifest?.require || {}
     const phpConstraint = req.php || null
     const phpOk = phpConstraint ? satisfies(phpConstraint, php) : null
@@ -756,6 +949,7 @@ export function thirdPartyEvidence(projectDir, { php = '8.5.0', packages = null,
     const row = {
       package: name,
       version: lp?.version || 'UNKNOWN',
+      type: clip(lp?.type || manifest?.type || 'unknown', 40),
       domain: guessDomain(name, description),
       purpose: description || 'Not declared in composer.json',
       phpConstraint: phpConstraint || 'not declared',
@@ -1036,7 +1230,7 @@ export function recommendPatch(row) {
   return { action: 'REVIEW', basis: row.validation?.detail || 'No dry-run or lifecycle evidence available' }
 }
 
-export function patchEvidence(projectDir, { target, tree = null, treeKind = null, qptInfoPath = null } = {}) {
+export function patchEvidence(projectDir, { target, tree = null, treeKind = null, qptInfoPath = null, targetEvidence = null } = {}) {
   const rows = []
   if (tree && !TREE_KINDS[treeKind]) throw new Error('--tree-kind must be upgraded-project or vanilla')
   const treeDir = tree ? safeTree(tree) : null
@@ -1220,7 +1414,31 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
   else if (treeKind === 'vanilla') limitations.push('Validated against a vanilla target install only: a clean apply does not guarantee applicability to the customized project.')
   if (!qptCatalog.byId.size) limitations.push('QPT patches-info.json not found: lifecycle (deprecated/replaced/release listing) is UNKNOWN. vendor/ is often a Docker volume the host cannot see: copy the catalog out of the container (for example docker cp <php-container>:<project path in container>/vendor/magento/quality-patches/patches-info.json var/commerce-upgrade/assess/patches-info.json) and pass --qpt-info <that file>.')
   else limitations.push(`QPT metadata is from quality-patches ${qptCatalog.version || 'unknown version'}; IDs newer than that catalog are UNKNOWN, never a pass.`)
-  return { target, cloudPatchesVersion: cloudVersion, qptCatalogVersion: qptCatalog.version,
+  // Package-delivered patches (Cloud Patches, Quality Patches) are applied by those packages, so the report shows the
+  // package versions and does not list each core patch; the rows stay in the data for tasks and audit.
+  for (const row of rows) row.delivery = ['adobe-quality', 'cloud-patch'].includes(row.type) ? 'package' : 'custom'
+  const targetOf = (name) => {
+    const c = targetEvidence?.composer?.[name]
+    return c?.status === 'resolved' && typeof c.version === 'string' ? c.version : null
+  }
+  const packages = [
+    { package: 'magento/magento-cloud-patches', label: 'Cloud Patches', current: cloudVersion, target: targetOf('magento/magento-cloud-patches'), cloud: !!envText || !!cloudVersion },
+    { package: 'magento/quality-patches', label: 'Quality Patches', current: locked.get('magento/quality-patches') || qptCatalog.version || null, target: targetOf('magento/quality-patches'), cloud: true }
+  ].map(({ cloud, ...pkg }) => ({ ...pkg,
+    note: pkg.target ? null : 'Target version not resolved: it is fixed by the target Commerce release; run the Composer resolution (composer_probe.py resolve) or read the target release notes.' }))
+    .filter((pkg) => pkg.current || pkg.target)
+  const customHotfixes = rows.filter((r) => r.delivery === 'custom').map((r) => ({ patch: r.patch, type: r.type, targetPackage: r.targetPackage,
+    purpose: r.purpose, action: r.verdict, recommendation: r.recommendation, basis: r.recommendationBasis, validation: r.validationOutcome }))
+  const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' || r.validationOutcome === 'POSSIBLY_OBSOLETE' ||
+    ['REPLACE_WITH_VENDOR_RELEASE', 'REPLACE_WITH_NEWER_PATCH'].includes(r.verdict)))
+    .map((r) => ({ patch: r.patch, flag: r.recommendation === 'REPLACE' ? 'REPLACE' : 'REMOVE', basis: r.recommendationBasis }))
+  const verification = [
+    { step: 'Confirm the installed patch state', command: 'vendor/bin/magento-patches status', note: 'Run in the project container; lists applied, not applied and obsolete Cloud/Quality patches.' },
+    { step: 'Confirm local custom patches apply to the target', command: treeDir ? 'git apply --check <patch> inside the target tree already supplied' : 'node .claude/scripts/assess_tools.mjs tree-plan <projectDir> --target ' + target,
+      note: treeDir ? 'Dry-run outcomes are in each hotfix row.' : 'No target tree was supplied, so local patches were not dry-run; build a tree and rerun the patches helper with --tree.' },
+    { step: 'Re-verify after the upgrade', command: 'vendor/bin/magento-patches status', note: 'Check that no local patch fails to apply and that every flagged obsolete patch was removed or replaced.' }
+  ]
+  return { target, cloudPatchesVersion: cloudVersion, qptCatalogVersion: qptCatalog.version, packages, customHotfixes, obsolete, verification,
     validationEnvironment: { kind: treeDir ? treeKind : 'none', label: envLabel }, limitations,
     summary: { total: rows.length, byVerdict: tally, byValidationOutcome: byOutcome, byRecommendation }, rows }
 }
@@ -1238,6 +1456,60 @@ function stateField(text, name) {
   const match = text && new RegExp(`^${name}:[ \\t]*(.*)$`, 'm').exec(text)
   const value = match ? match[1].trim() : ''
   return value === '' || value === '~' ? null : value
+}
+
+// ---- Toolkit version and versioned report paths ----
+// Reports are produced only by the consumer-style package install (setup-project / update-project into a Commerce
+// project). The version comes from the marker those scripts write. The toolkit's own repository (installed into
+// itself for development) has no consumer marker semantics and never produces a report.
+const TOOLKIT_PACKAGE = '@adobe/commerce-upgrade-toolkit'
+const TOOLKIT_VERSION = /^\d+\.\d+\.\d+$/
+const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/
+
+export function toolkitVersion(projectDir, { agent } = {}) {
+  const root = resolve(projectDir)
+  let pkg = null
+  try { pkg = JSON.parse(safeFile(join(root, 'package.json')) ?? 'null') } catch { /* not a node project */ }
+  if (pkg && pkg.name === TOOLKIT_PACKAGE) {
+    return { status: 'self-install', version: null, agent: null,
+      reason: 'This is the toolkit repository itself. Reports are produced only from a consumer-style installation in a Commerce project (npm run setup:project -- --project <path>).' }
+  }
+  const detected = agent || Object.keys(FLAVOURS).find((name) =>
+    safeFile(join(root, FLAVOURS[name], 'context', '.commerce-upgrade-version'), 100) !== null)
+  if (!FLAVOURS[detected]) {
+    return { status: 'not-installed', version: null, agent: null, reason: 'No installed toolkit found (missing version marker). Run the setup command first.' }
+  }
+  const version = (safeFile(join(root, FLAVOURS[detected], 'context', '.commerce-upgrade-version'), 100) ?? '').trim()
+  if (!TOOLKIT_VERSION.test(version)) {
+    return { status: 'invalid-marker', version: null, agent: detected, reason: 'The toolkit version marker is missing or malformed. Run the update command to repair it.' }
+  }
+  return { status: 'supported', version, agent: detected, base: FLAVOURS[detected] }
+}
+
+const REPORT_STEM = ({ date }) => `upgrade-assessment-${date}`
+
+// Next assessment report file name. Every run gets a new -v<N> file for its date; earlier reports are never
+// overwritten. A pre-versioning file (no -v suffix) counts as version 1, so the first versioned report after it is v2.
+export function reportPath(projectDir, { date, agent } = {}) {
+  const tk = toolkitVersion(projectDir, { agent })
+  if (tk.status !== 'supported') return { status: 'blocked', toolkitVersion: null, reason: tk.reason, toolkitStatus: tk.status }
+  if (!REPORT_DATE.test(date || '')) throw new Error('bad date')
+  const stem = REPORT_STEM({ date })
+  const dirRel = `${tk.base}/reports`
+  const dirAbs = join(resolve(projectDir), dirRel)
+  let names = []
+  try { names = readdirSync(dirAbs, { withFileTypes: true }).filter((e) => e.isFile() && !e.isSymbolicLink()).map((e) => e.name) } catch { /* no reports yet */ }
+  const own = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-v(\\d+))?\\.html$`)
+  const history = names.map((name) => {
+    const m = own.exec(name)
+    if (!m) return null
+    const head = safeFile(join(dirAbs, name), 8 * 1024 * 1024)?.slice(0, 65536) ?? ''
+    return { file: `${dirRel}/${name}`, reportVersion: m[1] ? Number(m[1]) : 1, legacy: !m[1],
+      toolkitVersion: /Toolkit v(\d+\.\d+\.\d+)/.exec(head)?.[1] ?? null }
+  }).filter(Boolean).sort((a, b) => a.reportVersion - b.reportVersion)
+  const reportVersion = (history.length ? history[history.length - 1].reportVersion : 0) + 1
+  return { status: 'ok', toolkitVersion: tk.version, agent: tk.agent, reportVersion,
+    path: `${dirRel}/${stem}-v${reportVersion}.html`, previous: history.length ? history[history.length - 1] : null, history }
 }
 
 // Is the normalized UCT report on disk usable evidence for the current target? Existence alone is not
@@ -2040,7 +2312,7 @@ export function recordedInputsDrift(stateText, projectRoot) {
 
 // Is context/upgrade-assessment.json present, valid, for the current target and unchanged project files?
 // status: none | invalid | stale | current
-export function assessmentStatus(contextDir, stateText, projectRoot = null) {
+export function assessmentStatus(contextDir, stateText, projectRoot = null, { toolkit = null } = {}) {
   const text = safeFile(join(contextDir, 'upgrade-assessment.json'), MAX_BYTES)
   if (text === null) return { status: 'none', reasons: [] }
   let data
@@ -2050,6 +2322,11 @@ export function assessmentStatus(contextDir, stateText, projectRoot = null) {
   const target = stateField(stateText, 'resolvedTarget') ?? stateField(stateText, 'toVersion')
   if (target && data.versions?.to && data.versions.to !== target) {
     return { status: 'stale', reasons: [`the assessment is for ${data.versions.to}, but the target is ${target}`] }
+  }
+  // An assessment records the toolkit that produced it; after a toolkit update the evidence, skills and report
+  // layout may differ, so it is re-run (as a new report version) instead of being reused silently.
+  if (toolkit && data.toolkitVersion && data.toolkitVersion !== toolkit) {
+    return { status: 'stale', reasons: [`the assessment was produced by toolkit v${data.toolkitVersion}, but v${toolkit} is installed; run /upgrade-hop to assess again (a new report version is created and the earlier report is kept)`] }
   }
   const drift = recordedInputsDrift(stateText, projectRoot)
   if (drift.length) return { status: 'stale', reasons: [`the project changed since the assessment (${drift.join(', ')})`] }
@@ -2110,7 +2387,8 @@ export function nextSteps(projectDir, { agent } = {}) {
 
   const hasTasks = safeFile(join(contextDir, 'upgrade-tasks.json')) !== null
   const planned = (stateField(stateText, 'phase') && stateField(stateText, 'phase') !== 'new') || hasTasks
-  const assessed = assessmentStatus(contextDir, stateText, root)
+  const toolkit = toolkitVersion(root, { agent: detected })
+  const assessed = assessmentStatus(contextDir, stateText, root, { toolkit: toolkit.status === 'supported' ? toolkit.version : null })
   const assessTarget = /^\d+\.\d+\.\d+(-p\d+)?$/.test(stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion') || '')
     ? (stateField(stateText, 'resolvedTarget') || stateField(stateText, 'toVersion')) : null
   if (!stateText) add('state', 'blocked', 'Project state file is missing',
@@ -2508,11 +2786,29 @@ function main(argv) {
       const target = i > 0 ? args[i + 1] : undefined
       if (!target || !/^\d+\.\d+\.\d+(-p\d+)?$/.test(target)) throw new Error('--target X.Y.Z required')
       const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
-      console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null })))
+      console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null,
+        targetEvidence: opt('--resolution') ? normalizeTargetEvidence(readJson(opt('--resolution'))) : null })))
     } else if (cmd === 'tree-plan' && args.length >= 1) {
       const j = args.indexOf('--target')
       console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined,
         script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
+    } else if (cmd === 'module-findings' && args.length === 1) {
+      const data = readJson(args[0])
+      console.log(escaped({ ...moduleFindings(data), coverage: moduleCoverage(data) }))
+    } else if (cmd === 'toolkit-version' && args.length >= 1) {
+      const i = args.indexOf('--agent')
+      const agent = i > 0 ? args[i + 1] : undefined
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const result = toolkitVersion(args[0], { agent })
+      console.log(escaped(result))
+      return result.status === 'supported' ? 0 : 2
+    } else if (cmd === 'report-path' && args.length >= 3) {
+      const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
+      const agent = opt('--agent')
+      if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
+      const result = reportPath(args[0], { date: opt('--date'), agent })
+      console.log(escaped(result))
+      return result.status === 'ok' ? 0 : 2
     } else if (cmd === 'custom-modules' && args.length === 1) {
       console.log(escaped(customModuleEvidence(args[0])))
     } else if (cmd === 'phpstan-plan') {
@@ -2531,7 +2827,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--agent A] | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0
