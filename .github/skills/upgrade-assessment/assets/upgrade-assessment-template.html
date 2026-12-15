@@ -210,11 +210,12 @@ tr.flash { outline: 2px solid var(--brand-accent); }
     <div class="filters" data-table="custom-table">{{CUSTOM_FILTERS}}</div>
     <!-- Findings cell: <a class="count-link" onclick="goToFindings('uct-table','module','Vendor_Module')">{uct}</a> /
          <a class="count-link" onclick="goToFindings('php-table','module','Vendor_Module')">{php}</a> (a zero is plain text).
-         Rows with 0 UCT and 0 PHP findings get class="zero-row" so they do not hide rows that need attention; {{CUSTOM_ZERO_COUNT}}
+         Only Low-rated rows with a completed scan and 0 UCT / 0 PHP findings get class="zero-row" (the `collapse` list of
+         `module-findings`); never a High or Medium row and never a row whose UCT/PHP result is Not assessed. {{CUSTOM_ZERO_COUNT}}
          is how many there are. Comments explain the rating in terms of the findings and match them (ratingBasis when a High or
          Medium module has no findings). Dependencies = dependsOn (module.xml sequence) and requiredBy. -->
     <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Dependencies</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
-    <button class="zero-toggle" type="button" onclick="toggleZero('custom-table', this)">Show {{CUSTOM_ZERO_COUNT}} modules with no findings</button>
+    <button class="zero-toggle" type="button" onclick="toggleZero('custom-table', this)">Show {{CUSTOM_ZERO_COUNT}} Low-rated modules with no findings</button>
     {{CUSTOM_NOTES}}
   </div>
 

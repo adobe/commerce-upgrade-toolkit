@@ -294,15 +294,19 @@ Each section writes one object into the assessment data (Section 5). Every table
   no PHP change to assess and skip PHPStan. Otherwise:
   1. Write the two config files it lists under `var/commerce-upgrade/tools/phpstan/`; the install needs that
      directory to exist. Always use these generated configs; a project `phpstan.neon` is never used.
-  2. Run its steps in order through the verified container prefix. `install` is the exact command
+  2. Run its steps in order. `install` and `version` use the verified container prefix; `baseline`, `current`
+     and `target` (`viaRunner`) use `uct_runner.py ... -- phpstan <step>` in the same PHP 8.4+ runner image as
+     the UCT scan (same `--image`/`--from-container`), never the project container: an older project PHP
+     (for example 7.4) cannot parse target-PHP code such as enums and PHPStan crashes with an internal error.
+     `install` is the exact command
      and directory named in the single run notice and approval of `/upgrade-hop` Phase 1: no version constraint (Composer picks the
      latest stable release the container's PHP supports) and run every time so an outdated copy
      is updated. `version` records the resolved version in the report; never state a fixed one. A
      release that cannot emulate the target PHP (for example target 8.5 needs PHPStan 2.1.32 or
      newer) means `NOT ASSESSED` with that reason.
   3. `baseline` captures every issue that already exists at the current PHP. The `current` and
-     `target` steps print JSON on stdout; save it to the file named in `saveStdoutTo` (for example with
-     `sh -c '… > file'` inside the container). Exit code 1 with findings is expected; only a crash or a
+     `target` steps write their JSON to the file named in `writesTo` themselves (the runner has no network,
+     mounts the project read-only and writes only the PHPStan tool directory). Exit code 1 with findings is expected; only a crash or a
      missing/invalid JSON file is a failed run.
   4. Run its `thenRun` command, `assess_tools.mjs phpstan-diff <current.json> <target.json>`. It drops
      non-ignorable target messages that also occur at the current PHP (a baseline cannot hold those) and
@@ -446,9 +450,18 @@ Composer would actually install alongside the target Commerce version, not the i
    `var/commerce-upgrade/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
    Through the existing routine procedures, run UCT for the hop's version pair against that
    directory (critical-only differential) and PHPStan with the generated target-`phpVersion`
-   config (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
-   `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
-   cannot run stays `Not assessed` with its reason; it is never reported as clean.
+   config (see 3.1) only when the target PHP differs from the current PHP:
+   - UCT: `capture_uct.py ... --mode file -- python3 uct_runner.py ... upgrade:check
+     var/commerce-upgrade/tools/resolve/src/<vendor>/<name> --coming-version=<target> --min-issue-level=critical`
+     (the runner accepts that package directory as the scan target), then
+     `assess_tools.mjs uct-count <raw capture>` gives `uct.critical`. The capture overwrites
+     `upgrade-findings.json`, so count each package before the next scan.
+   - PHP: the `packageSteps` of `phpstan-plan` (`phpstan package-current|package-target <dir>`), then
+     `phpstan-diff <current.json> <target.json> --subtract-all` gives `php.findings`.
+   Record `uct.critical` and `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged).
+   A scan that cannot run is recorded as `{status: "NOT_RUN", reason: "<why>"}`: the row stays `Not assessed`
+   with that reason and is never reported as clean. A resolved row that is neither analysed nor given a
+   reason fails `validate --require-summary` (`analysisUnexplained`); fetch and scan it, or record the reason.
 3. **Combine.** Save the resolve output plus the per-package maps (`uct`, `php`) to
    `context/upgrade-findings-third-party.json` and run
    `node .claude/scripts/assess_tools.mjs third-party <projectDir> --php <targetPhp>
@@ -552,8 +565,10 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
   record `ratingBasis` (for example business logic, schema or integration code that needs review, or `sensitive: true`
   after human confirmation); `validate` fails otherwise. Every row's `comment` states the rating in terms of its findings
   (counts and what they are) and must not say "no issues" when there are findings.
-- **Zero rows.** Modules with 0 UCT and 0 PHP findings are rendered collapsed behind "Show N modules with no findings"
-  (`zero-row` class) so they do not hide rows that need attention; they still print and stay in the data file.
+- **Zero rows.** Only modules rated Low with a completed UCT and PHP scan and 0 findings are rendered collapsed behind
+  "Show N Low-rated modules with no findings" (`zero-row` class); `module-findings` lists exactly these in `collapse`.
+  Never collapse a High or Medium module, or any module whose UCT or PHP result is "Not assessed" (an unscanned module
+  is not a zero): those rows need attention and stay visible. Collapsed rows still print and stay in the data file.
 - **Dependencies.** The Dependencies column shows `dependsOn` and `requiredBy` from the helper (module.xml sequence).
 - **Coverage.** `sections.phpCompatibility.coverage` is `{ reviewedModules, unreviewedDependencies: [{ module,
   dependedOnBy, reason }] }`. Every custom module with findings is in `reviewedModules`; a module depended on but outside
@@ -564,8 +579,10 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 ### 3.7 Patches
 
 Collect the local inventory first with the read-only helper
-`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] [--resolution <file>]`.
-It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] --resolution context/upgrade-findings-third-party.json`.
+Always pass the chapter 3.5 resolution file: the Cloud Patches and Quality Patches target versions come from
+it (`magento/magento-cloud-patches` and `magento/quality-patches` are kept in the resolved set), so 5.1 never
+contradicts chapter 3. It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
 table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
 catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package

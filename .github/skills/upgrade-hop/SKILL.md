@@ -279,6 +279,11 @@ approval is recorded as a `gap` (`Not assessed` / `UNABLE_TO_VALIDATE`, with the
 run continues. If you must stop, name the exact step and the one action that resumes it; `complete: true` and a verified
 report path are the only success. The partial file is evidence, not consent; delete it once the report is verified.
 
+`thirdParty` is `done` only when every `RESOLVED` package was fetched and scanned (UCT, and PHP when the target PHP differs)
+or carries a recorded `{status:"NOT_RUN", reason}`; `validate --require-summary` fails an unexplained resolved row.
+Run `patches` with `--resolution context/upgrade-findings-third-party.json` so the Cloud/Quality Patches targets match chapter 3.
+`phpCompatibility` runs PHPStan through `uct_runner.py` (PHP 8.4+ image), not the project's older PHP container.
+
 Before writing, run `node .github/scripts/assess_tools.mjs toolkit-version .` (stop unless `supported`; the toolkit repository itself never produces reports) and
 `node .github/scripts/assess_tools.mjs report-path . --date {YYYY-MM-DD}` for the next versioned file `upgrade-assessment-{date}-v{N}.html`; earlier reports are kept and
 the previous one is linked. Record `toolkitVersion` and `report` in the data file.
