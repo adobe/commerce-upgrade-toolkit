@@ -90,9 +90,10 @@ Unknown required answers block execution, not the explanatory review/runbook.
 | Gate 2: DB/media | Full DB backup reference (including core_config_data/vault_payment_token); media/persistent-file coverage reference, valid n/a or acknowledged advisory gap. |
 | Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
+| Writers quiesced | Live confirmation that scheduled cron and other producers cannot start new writes, queue consumers have drained and stopped, and other application/integration writers are stopped; non-secret external `quiesceRef` evidence. |
 
 Record each gate in `upgrade-state.md` as `gateScope`, `gateFrontend`, `gateConfigBackup`, `gateDbMedia`,
-`gateGit`, `gateEncryption` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
+`gateGit`, `gateEncryption`, `gateQuiesce` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
 is recorded only after the helper reports Gates 1-3 passed:
 ```bash
 node .github/scripts/assess_tools.mjs gates . --agent github-copilot
@@ -122,6 +123,18 @@ True requires human rotation on current version before Composer, native method a
 non-secret vault/payment verification; store `{date} -- rotated via {method} -- verified:
 {checks}` as `encryptionRotationConfirmation` under approval.
 False still needs reviewed no-rotation rationale. Agents never execute rotation.
+
+**Writers quiesced:** before any remediation or Composer mutation, the human must confirm all
+writers for this instance are stopped. Removing a Magento cron entry alone does not establish that
+external schedulers or integrations are stopped; an empty queue alone does not establish that
+consumers cannot restart. Record the evidence in `quiesceRef` using the same non-secret external
+reference rules as backups. Re-confirm on every execution resume and immediately before Step 3d;
+stored state is not current-session permission. Cron, consumer, maintenance and infrastructure
+changes are outside routine scope: return a human-run, version/profile-specific runbook or obtain
+separate exact-action approval where allowed. Production actions remain human-only.
+Keep writers stopped through mutation, validation and any recovery; never automatically resume
+them after a failed or partial upgrade. Encryption's existing stricter writer/snapshot requirements
+are unchanged. See Adobe's [perform-upgrade procedure](https://experienceleague.adobe.com/en/docs/commerce-operations/upgrade-guide/implementation/perform-upgrade).
 
 Any unresolved required gate: return the consolidated review/runbook package before
 normalization/remediation. Before remediation, refresh normalization within routine scope:
@@ -226,6 +239,9 @@ success or failed-partial. Failed/interrupted/unknown blocks platform update; do
 complete. Verified no-change is a no-op, needs no backup for unchanged infrastructure.
 
 ### Step 3d: Core Platform Upgrade
+
+Re-confirm the Step 2 quiescence evidence before any Composer change. Missing, stale or blocked
+`gateQuiesce` stops this step, including `--chunk=N` resumes; never infer it from a stored pass.
 
 Mandatory after services floors, before code chunks; resolving on old PHP can select
 unsupported/prerelease dependencies. Map edition to product-community-edition,
@@ -353,6 +369,12 @@ human test confirmation. Failed/missing evidence blocks completion. Headless ski
 only; both runs both. Never read/print login credentials in tests.
 
 ### Step 6: Hop Completion
+
+After successful validation, obtain explicit human sign-off to restore the prior scheduler,
+consumer and integration-writer configuration. Restoration is a separately approved action, never
+routine consent or permission to operate production. Record its non-secret external evidence in
+`quiesceRestoreRef` and run `state-validate` before marking the hop complete. If restoration fails
+or is unverified, keep completion blocked and return the recovery/runbook package.
 
 Only after all required checks/security records and smoke/API confirmation:
 set `currentHop.phase: complete`, completedChunks [1,2,3,4,5,6] under approved metadata scope;

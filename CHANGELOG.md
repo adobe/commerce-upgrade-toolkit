@@ -4,6 +4,7 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
+- **Writer-quiescence gate.** Execution requires live writer-quiescence evidence before Composer or remediation, including resumed chunks. Hop completion needs a reviewed restoration reference. Cron/consumer/infrastructure mutations retain separate approvals; phase boundaries and encryption requirements are unchanged.
 - **Safer hotfix verdicts.** A successful reverse dry-run means `ALREADY_APPLIED_IN_TREE`, not proof of upstream inclusion. Already-applied hotfixes remain at manual review and are not listed for removal; existing report sections and phase routing are unchanged.
 - **No zero-count wording in custom-module comments.** Rating comments name only counts above zero ("2 PHP 8.5 findings (...)"); rows with no findings say `No issues found` (Low) or their rating basis (High/Medium), never "0 UCT critical finding(s), 0 PHP 8.5 finding(s); both scans completed". `validate` rejects zero-count wording.
 - **Re-assess without flags.** `/upgrade-hop <version>` always starts a new Assess and writes the next report version (`-v2`, `-v3`, ...), also several times a day; no `--phase=assess --rescan` is needed. Status prints the `Assess again` command, the task list records the assessment report it was built from and is rebuilt by Plan when a newer assessment exists, and Plan/Assess hand-offs name no version or flag.

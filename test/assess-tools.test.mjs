@@ -527,9 +527,10 @@ const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.
   quarantine: Array.from({ length: quarantined }, (_, i) => ({ id: i + 1 })),
   counts: { accepted: 0, quarantined, total: quarantined }, blocked: quarantined > 0, rawSha256: raw })
 
-const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
+const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption', 'gateQuiesce']
   .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
   + 'configKeyRef: vault:backups/config-2026\ndbBackupRef: s3://backups/db-2026.sql.gz\nmediaBackupRef: n/a\n'
+  + 'quiesceRef: ticket:quiesce-evidence\n'
 
 test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
   const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
@@ -1316,7 +1317,7 @@ test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is deriv
   assert.deepEqual(evaluateGates(state([])).overall, 'open')
   assert.equal(evaluateGates(null).overall, 'open')
   assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateConfigBackup: passed',
-    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed'])).overall, 'passed')
+    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed', 'gateQuiesce: passed'])).overall, 'passed')
 
   const early = evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateEncryption: passed']))
   assert.equal(early.overall, 'blocked')
@@ -1333,6 +1334,20 @@ test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is deriv
   assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: yes'])).gates[1].status, 'open', 'unknown values are not a pass')
   assert.equal(evaluateGates(state(['encryptionGate: passed'])).gates[5].status, 'passed', 'legacy key still read')
   assert.match(evaluateGates(state(['encryptionGate: passed'])).violations[0], /Gate 4/)
+})
+
+test('writer quiescence is required and completed hops need restoration evidence', () => {
+  const root = mkdtempSync(join(tmpdir(), 'quiesce-'))
+  try {
+    const missing = ALL_PASSED.replace('gateQuiesce: passed\n', '')
+    assert.equal(evaluateGates(missing).overall, 'blocked')
+    assert.equal(evaluateGates(missing).gates.at(-1).status, 'open')
+    assert.ok(validateState(ALL_PASSED.replace('quiesceRef: ticket:quiesce-evidence\n', ''), root).errors.some(e => /gateQuiesce.*quiesceRef/.test(e)))
+    assert.ok(validateState('gateQuiesce: yes\n', root).errors.some(e => /gateQuiesce/.test(e)))
+    const completed = ALL_PASSED + 'currentHopPhase: complete\n'
+    assert.ok(validateState(completed, root).errors.some(e => /quiesceRestoreRef/.test(e)))
+    assert.equal(validateState(completed + 'quiesceRestoreRef: ticket:restored\n', root).valid, true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('the gates command exits 0 only when every gate passed in order', () => {

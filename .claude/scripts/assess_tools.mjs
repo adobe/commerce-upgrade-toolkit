@@ -1712,7 +1712,8 @@ export const GATES = [
   { id: 'config-backup', key: 'gateConfigBackup', title: 'Gate 1: configuration/key backup' },
   { id: 'db-media', key: 'gateDbMedia', title: 'Gate 2: database and media backup' },
   { id: 'git', key: 'gateGit', title: 'Gate 3: git working tree' },
-  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' }
+  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' },
+  { id: 'quiesce', key: 'gateQuiesce', title: 'Writers quiesced' }
 ]
 
 export function evaluateGates(stateText, { projectRoot = null } = {}) {
@@ -1786,13 +1787,13 @@ export function validateState(stateText, projectRoot) {
   if (target !== null && !COMMERCE_VERSION.test(target)) errors.push(`currentHopTarget: "${target}" is not a release version`)
   const chunks = stateField(stateText, 'completedChunks')
   if (chunks !== null && !/^[1-6](?:,[1-6])*$/.test(chunks)) errors.push('completedChunks: use comma-separated chunk numbers 1-6')
-  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef']) {
+  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef', 'quiesceRef', 'quiesceRestoreRef']) {
     const v = stateField(stateText, key)
     if (v === null || (key === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v))) continue
     const r = validateBackupRef(v, projectRoot)
     if (!r.valid) errors.push(`${key}: ${r.reason}`)
   }
-  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'] }
+  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'], gateQuiesce: ['quiesceRef'] }
   for (const [gate, refs] of Object.entries(needs)) {
     if (stateField(stateText, gate) !== 'passed') continue
     for (const ref of refs) {
@@ -1800,6 +1801,10 @@ export function validateState(stateText, projectRoot) {
       const ok = v !== null && ((ref === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v)) || validateBackupRef(v, projectRoot).valid)
       if (!ok) errors.push(`${gate} is passed but ${ref} is not a valid recorded reference`)
     }
+  }
+  if (stateField(stateText, 'currentHopPhase') === 'complete' && stateField(stateText, 'gateQuiesce') === 'passed' &&
+      !validateBackupRef(stateField(stateText, 'quiesceRestoreRef'), projectRoot).valid) {
+    errors.push('currentHopPhase is complete but quiesceRestoreRef is not a valid recorded reference')
   }
   const log = /^## Mutation log\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(stateText || '')
   for (const line of (log ? log[1] : '').split('\n')) {
