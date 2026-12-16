@@ -36,8 +36,8 @@ const SKILL_COMMANDS = new Set([
   'upgrade-hop', 'upgrade-hop-execute', 'upgrade-help'
 ])
 
-// Internal skills applied by the commands; they get no slash command of their own.
-const NON_INVOCABLE_SKILLS = new Set(['upgrade-assessment', 'upgrade-hop-report', 'upgrade-uca-scan'])
+// Only the SKILL_COMMANDS above are user-invocable. Every knowledge skill is applied by those
+// commands within the phased workflow and gets no slash command of its own.
 
 // context/*.html templates that move under their owning skill's assets/ folder.
 const CONTEXT_ASSET_OWNERS = {
@@ -198,7 +198,7 @@ async function generateKnowledgeSkills () {
     const description = portClaudePaths(firstParagraph(raw) ||
       `Reference and remediation patterns for ${name.replace(/-/g, ' ')} during an Adobe Commerce upgrade.`)
     const fm = ['---', `name: ${name}`,
-      ...(NON_INVOCABLE_SKILLS.has(name) ? ['user-invocable: false'] : []),
+      'user-invocable: false',
       `description: ${yamlScalar(description)}`, '---'].join('\n')
     const destDir = path.join(destRoot, name)
     await fs.ensureDir(destDir)

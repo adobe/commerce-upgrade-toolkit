@@ -1,5 +1,6 @@
 ---
 name: di-xml-patterns
+user-invocable: false
 description: "Target-supported DI patterns; exact application diffs/compile commands retain approval."
 ---
 

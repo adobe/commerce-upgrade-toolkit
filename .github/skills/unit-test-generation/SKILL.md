@@ -1,5 +1,6 @@
 ---
 name: unit-test-generation
+user-invocable: false
 description: "Generate focused regression tests for approved upgrade behavior; match installed PHP/PHPUnit syntax. Test diffs and execution retain application approval gates."
 ---
 

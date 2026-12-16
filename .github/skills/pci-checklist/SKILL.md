@@ -1,5 +1,6 @@
 ---
 name: pci-checklist
+user-invocable: false
 description: "Review payment plugins/observers, payment-bearing order/quote models, admin views and APIs for cardholder-data exposure. Hosted/tokenized payment reduces scope only when correctly implemented and confirmed by the security reviewer; it is..."
 ---
 

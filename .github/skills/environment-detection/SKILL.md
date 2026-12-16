@@ -1,5 +1,6 @@
 ---
 name: environment-detection
+user-invocable: false
 description: "Canonical Docker/root/edition/runtime/service discovery for hop/execution/deploy-prep and commerce-installation. Verify identity before project execution."
 ---
 

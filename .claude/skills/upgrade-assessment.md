@@ -883,6 +883,12 @@ other report. The header shows `Report v{N}` plus the revision label and `Toolki
 links the previous report for another target. A pre-versioning file is never rewritten. Record `toolkitVersion` and
 `report` (`version`, `file`, `revision`) in the data file; the plan is rebuilt when the revision changes.
 
+**Updating an existing report.** For `mode: update`, the writer replaces that one file with a single complete write (never
+incremental patches or several edits). The editor tracks agent edits to a file, and a report with unresolved editor
+changes ("Could not update editor review ... changes could not be compared precisely") must not be written again: stop,
+tell the user to keep or undo the pending changes and save, and return the complete `report-proposal` so nothing is lost.
+Never switch to a different file name or version to get around it, and read the saved file back before reporting it saved.
+
 Start from `.claude/context/upgrade-assessment-template.html` and follow `report-branding`'s
 "Shared HTML layout" and branding rules (title metadata with the report status in the header meta line; no evidence-status banner and no
 separate blocker section; branding adds no assessment procedure). `{{HEADER_META_LINES}}` is the `html` field of

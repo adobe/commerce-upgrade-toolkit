@@ -1,5 +1,6 @@
 ---
 name: report-branding
+user-invocable: false
 description: "Toolkit-owned presentation for roadmap/hop/assessment/deploy-prep reports and HTML, Markdown/print/PDF twins. Presentation neither certifies Adobe branding nor changes evidence, ownership, output paths or approval/conversion permissions."
 ---
 

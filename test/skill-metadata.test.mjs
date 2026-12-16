@@ -26,6 +26,21 @@ test('generated discovery metadata identifies each security-sensitive upgrade sk
   }
 });
 
+test('only the three workflow commands are user-invocable; every other skill stays internal', () => {
+  const invocable = readdirSync(join(root, '.github/skills'))
+    .filter((name) => !/^user-invocable: false$/m.test(read(`.github/skills/${name}/SKILL.md`)))
+    .sort();
+  assert.deepEqual(invocable, ['upgrade-help', 'upgrade-hop', 'upgrade-hop-execute']);
+});
+
+test('an assessment report update is one complete write and stops on unresolved editor changes', () => {
+  assert.match(read('.claude/skills/upgrade-assessment.md'), /single complete write[\s\S]*unresolved editor\s+changes[\s\S]*report-proposal/);
+  assert.match(read('.claude/agents/commerce-documentation-engineer.md'), /single complete write, never incremental patches/);
+  for (const file of ['.claude/agents/commerce-documentation-engineer.md', '.claude/skills/upgrade-hop-report.md', 'docs/upgrade-runbook.md']) {
+    assert.doesNotMatch(read(file), /never overwrit(?:e|ing|ten) an earlier report|never overwritten\)/, file);
+  }
+});
+
 test('all generated skill descriptions port canonical paths consistently with their bodies', () => {
   for (const name of readdirSync(join(root, '.github/skills'))) {
     const text = read(`.github/skills/${name}/SKILL.md`);

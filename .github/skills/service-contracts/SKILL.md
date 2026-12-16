@@ -1,5 +1,6 @@
 ---
 name: service-contracts
+user-invocable: false
 description: "Stable `Api/` interfaces annotated `@api`: scalar/Data-interface signatures, not Models. Preserve deployed contracts; add methods rather than breaking consumers. Exact diffs and target-version validation retain approval gates."
 ---
 

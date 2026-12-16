@@ -1,5 +1,6 @@
 ---
 name: uct-install
+user-invocable: false
 description: "Verify installed Upgrade Compatibility Tool (UCT) before the Assess and Analyze phases of `/upgrade-hop` scan. The Plan phase does not require UCT."
 ---
 
