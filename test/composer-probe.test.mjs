@@ -150,8 +150,16 @@ let link = null;
 try { link = fs.readlinkSync(path.join(scratch, 'auth.json')); } catch { /* no link */ }
 fs.appendFileSync(log, JSON.stringify({ argv, env: Object.keys(process.env), manifest, link, cwd: process.cwd() }) + '\\n');
 if (argv[1] === 'update') {
+  if (mode === 'advisory' && !(manifest.config.audit?.ignore || []).includes('PKSA-abcd-efgh-ijkl')) {
+    process.stderr.write('  Problem 1\\n    - Root composer.json requires magento/product-community-edition 2.4.9 -> satisfiable by magento/product-community-edition[2.4.9].\\n    - magento/product-community-edition 2.4.9 requires predis/predis ^2.0 -> found predis/predis[2.0.0] but these were not loaded, because they are affected by security advisories ("PKSA-abcd-efgh-ijkl", "CVE-2026-12345").\\n');
+    process.exit(2);
+  }
   if (mode === 'composer-2.2' && argv.includes('--no-audit')) { process.stderr.write('The "--no-audit" option does not exist.\\n'); process.exit(1); }
   const wanted = Object.keys(manifest.require).filter(n => !n.startsWith('magento/'));
+  if (mode === 'pinned' && wanted.includes('vendor/ext') && manifest.require['vendor/ext'] === '^4.2') {
+    process.stderr.write('  Problem 1\\n    - Root composer.json requires vendor/ext ^4.2, but only vendor/ext[5.0.0] supports the target.\\n');
+    process.exit(2);
+  }
   const hosts = (manifest.repositories || []).map(r => new URL(r.url).host);
   if (hosts.includes('packages.private.example')) {
     process.stderr.write("The 'https://packages.private.example/packages.json' URL required authentication (HT\\nTP 401).\\n");
@@ -215,9 +223,57 @@ test('resolve writes only a scratch manifest with the target product and platfor
   for (const flag of ['--no-install', '--no-plugins', '--no-scripts', '--no-interaction']) assert.ok(argv.includes(flag), flag);
   assert.equal(manifest.config.platform.php, '8.5.0');
   assert.equal(manifest.require['magento/product-community-edition'], '2.4.9');
+  assert.equal(manifest.require['vendor/ext'], '^1.0');
+  assert.equal(manifest.require['vendor/other'], '^2.0');
+  assert.equal(output.data.packages[0].projectConstraint, '^1.0');
   assert.deepEqual(manifest.repositories, [{ type: 'composer', url: 'https://repo.magento.com/' }]);
   assert.equal(manifest.require['magento/framework'], undefined);
   assert.ok(!calls[0].env.includes('COMPOSER_AUTH'));
+});
+
+test('resolve does not silently widen a project constraint to a compatible newer major', () => {
+  const { result, calls } = resolveRun('pinned', RESOLVE, { require: { 'vendor/ext': '^4.2' } });
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = JSON.parse(result.stdout);
+  assert.equal(data.combined, false);
+  assert.equal(data.packages[0].status, 'UNRESOLVABLE');
+  assert.equal(data.packages[0].projectConstraint, '^4.2');
+  assert.ok(calls.every(c => !c.manifest.require['vendor/ext'] || c.manifest.require['vendor/ext'] === '^4.2'));
+});
+
+test('resolve reports an advisory-blocked product without bypassing advisories or changing the target', () => {
+  const { result, calls } = resolveRun('advisory', RESOLVE);
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = JSON.parse(result.stdout);
+  assert.equal(data.product.kind, 'advisory');
+  assert.equal(data.product.status, 'UNRESOLVABLE');
+  assert.deepEqual(data.product.advisoryIds, ['CVE-2026-12345', 'PKSA-abcd-efgh-ijkl']);
+  assert.ok(data.product.blockers.some(line => line.includes('predis/predis ^2.0')));
+  assert.ok(data.packages.every(p => p.status === 'UNKNOWN' && p.reason === 'target-product-advisory-blocked'));
+  assert.ok(calls.every(c => c.manifest.require['magento/product-community-edition'] === '2.4.9'));
+  assert.ok(calls.every(c => !c.manifest.config.audit && !c.argv.includes('--no-security-blocking')));
+});
+
+test('an approved ID-specific advisory exception stays in the scratch manifest and is marked as an exception', () => {
+  const { result, calls } = resolveRun('advisory', [...RESOLVE, '--audit-ignore', 'PKSA-abcd-efgh-ijkl,CVE-2026-12345']);
+  assert.equal(result.status, 0, result.stderr);
+  const { data } = JSON.parse(result.stdout);
+  assert.deepEqual(data.advisoryException, { ids: ['CVE-2026-12345', 'PKSA-abcd-efgh-ijkl'], scope: 'scratch-only' });
+  assert.equal(data.product.resolvedUnderException, true);
+  assert.ok(data.packages.every(p => p.status === 'RESOLVED' && p.resolvedUnderException === true));
+  assert.ok(calls.every(c => c.argv.includes('--working-dir=var/commerce-upgrade/tools/resolve') && !c.argv.includes('--no-security-blocking')));
+  assert.deepEqual(calls[0].manifest.config.audit.ignore, ['CVE-2026-12345', 'PKSA-abcd-efgh-ijkl']);
+});
+
+test('--audit-ignore rejects malformed ids and every operation except resolve', () => {
+  for (const bad of ['x;rm', 'PKSA-zz', '*', 'CVE-26-1']) {
+    const { result, calls } = resolveRun('ok', [...RESOLVE, '--audit-ignore', bad]);
+    assert.equal(result.status, 1, bad);
+    assert.equal(calls.length, 0);
+  }
+  const other = run('ok', ['--op', 'outdated', '--audit-ignore', 'CVE-2026-12345']);
+  assert.equal(other.result.status, 1);
+  assert.equal(other.seen, null);
 });
 
 test('resolve isolates packages when the combined set conflicts and returns filtered blockers only', () => {

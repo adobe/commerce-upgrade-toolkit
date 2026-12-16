@@ -1,6 +1,5 @@
 ---
 name: commerce-security-reviewer
-model: opus
 description: Invoke before any PR that touches authentication, payment,
   customer data, API endpoints, admin controllers, or SSO/identity-provider
   integration. Also invoked automatically during hop remediation when a finding is PCI/auth-flagged.

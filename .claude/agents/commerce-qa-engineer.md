@@ -4,7 +4,6 @@ description: Use for generating unit tests, integration tests, MFTF functional
   tests, coverage analysis, and regression test planning. Invoke after
   commerce-developer completes an implementation, or as part of `/upgrade-hop-execute` validation.
 tools: Read, Grep, Glob, Write, Edit, Bash
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

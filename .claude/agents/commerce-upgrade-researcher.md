@@ -2,7 +2,6 @@
 name: commerce-upgrade-researcher
 description: Read-only Adobe Commerce upgrade research. Verify release notes, normalized findings and source evidence; return proposals to commerce-upgrade-analyst.
 tools: Read, Grep, Glob, WebSearch, WebFetch
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

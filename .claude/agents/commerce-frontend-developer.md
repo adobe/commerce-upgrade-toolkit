@@ -6,7 +6,6 @@ description: Use during upgrade hops to analyse Magento 2 theme override conflic
   Does NOT auto-apply any frontend changes — output is always a review package for
   a human developer.
 tools: Read, Grep, Glob, WebSearch, WebFetch
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

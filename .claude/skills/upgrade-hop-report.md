@@ -92,7 +92,7 @@ Templates never prove PASS.
 ## ASSESSMENT REPORT (`/upgrade-hop` Assess phase)
 
 Validated `context/upgrade-assessment.json` only (`assess_tools.mjs validate`).
-Output HTML only (no Markdown or PDF twin): `.claude/reports/upgrade-assessment-{date}-v{N}.html` (`N` from `assess_tools.mjs report-path`, never overwriting an earlier report; header shows report and Toolkit version),
+Output HTML only (no Markdown or PDF twin): `.claude/reports/upgrade-assessment-{date}-v{N}.html` (`N` from `assess_tools.mjs report-path`: the same target updates its own report, a different target gets a new one and earlier reports for other targets are kept; header shows report and Toolkit version),
 one tab per chapter:
 1 Introduction; 2 Code compatibility; 3 Platform services (Cloud services only for a Cloud profile);
 4 Core upgrade; 5 Third-party modules; 6 Custom modules; 7 Patches; 8 Composer/dependencies;

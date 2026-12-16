@@ -1,5 +1,6 @@
 ---
 name: encryption-and-passwords
+user-invocable: false
 description: "Review password hashing and encryption-key rotation for each version pair, with live human decisions, protected recovery snapshots and human-only key operations."
 ---
 

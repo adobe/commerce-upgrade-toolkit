@@ -21,13 +21,15 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
 //   node assess_tools.mjs module-findings <upgrade-assessment.json>
 //   node assess_tools.mjs toolkit-version <projectDir> [--agent claude-code|github-copilot]
-//   node assess_tools.mjs report-path <projectDir> --date YYYY-MM-DD [--agent claude-code|github-copilot]
+//   node assess_tools.mjs report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent claude-code|github-copilot]   (with --target, a report for the same target is updated in place; a different target gets the next version)
 //   node assess_tools.mjs assess-progress <upgrade-assessment.partial.json> [--target X.Y.Z[-pN]]   (Assess checkpoint: the next unresolved step, approvals being waited on and gaps; a missing file means start fresh; reads only; exit 0 = complete, 3 = more to do or waiting)
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
+//   node assess_tools.mjs cloud-metapackage <X.Y.Z[-pN]> --versions <composer_probe --op versions output|array>   (resolves the Cloud metapackage by base version to the latest published -pN; reads only)
+//   node assess_tools.mjs frontend-inventory <projectDir>   (storefront implementation type and custom theme override counts; reads only; exit 0 = type detected, 2 = ambiguous or unknown)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
 //   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
 //   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
@@ -56,7 +58,7 @@ export const LEVELS = ['Low', 'Medium', 'High', 'UNKNOWN']
 const PATCH_ACTIONS = ['REVIEW', 'DROP', 'KEEP', 'KEEP_AND_REBASE', 'REWORK', 'REPLACE_WITH_VENDOR_RELEASE',
   'REPLACE_WITH_NEWER_PATCH', 'UPGRADE_PACKAGE']
 export const PATCH_RECOMMENDATIONS = ['RETAIN', 'REMOVE', 'REPLACE', 'ADAPT', 'MANUAL_REVIEW']
-export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
+export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'ALREADY_APPLIED_IN_TREE', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
 const ACTION_TO_RECOMMENDATION = { KEEP: 'RETAIN', KEEP_AND_REBASE: 'ADAPT', REWORK: 'ADAPT', DROP: 'REMOVE',
   REPLACE_WITH_VENDOR_RELEASE: 'REPLACE', REPLACE_WITH_NEWER_PATCH: 'REPLACE', UPGRADE_PACKAGE: 'RETAIN', REVIEW: 'MANUAL_REVIEW' }
 const GENERIC_PURPOSE = /^Changes \d+ file\(s\) in\b|AI summary required/i
@@ -643,8 +645,9 @@ export function validate(data, { requireSummary = false } = {}) {
     errors.push('toolkitVersion must be a version such as 1.0.16')
   }
   if (data.report !== undefined && !(data.report && Number.isInteger(data.report.version) && data.report.version >= 1 &&
-      typeof data.report.file === 'string' && /^\.(claude|github)\/reports\/upgrade-assessment-\d{4}-\d{2}-\d{2}-v\d+\.html$/.test(data.report.file))) {
-    errors.push('report must be { version: <integer>, file: ".claude|.github/reports/upgrade-assessment-<date>-v<N>.html" }')
+      typeof data.report.file === 'string' && /^\.(claude|github)\/reports\/upgrade-assessment-\d{4}-\d{2}-\d{2}-v\d+\.html$/.test(data.report.file) &&
+      (data.report.revision === undefined || (Number.isInteger(data.report.revision) && data.report.revision >= 1)))) {
+    errors.push('report must be { version: <integer>, file: ".claude|.github/reports/upgrade-assessment-<date>-v<N>.html", revision?: <integer> }')
   }
   if (requireSummary && data.toolkitVersion === undefined) {
     errors.push('toolkitVersion is required for report generation: record the version printed by `toolkit-version`')
@@ -793,6 +796,9 @@ const UNRESOLVED_CONTEXT = {
   'network-unavailable': {
     detail: 'The package repository could not be reached, so the package could not be looked up for the target.',
     followUp: 'Check network access to the repository and re-run the assessment.' },
+  'target-product-advisory-blocked': {
+    detail: 'Security advisories blocked resolution of the target Commerce product; package compatibility with that target was not assessed.',
+    followUp: 'Record the advisory IDs and continue. An ID-specific, scratch-only exception needs its own exact-action approval (composer_probe.py --audit-ignore); never use --no-security-blocking, COMPOSER_NO_SECURITY_BLOCKING or substitute an older target.' },
   'target-product-unresolved': {
     detail: 'The target Commerce product itself did not resolve, so no package could be checked against it.',
     followUp: 'Check repo.magento.com access and the target version, then re-run the assessment.' },
@@ -910,7 +916,13 @@ export function applyTargetEvidence(row, evidence) {
   } else if (state === 'UNKNOWN' || state === null) {
     row.compatibility = 'Unresolved'
   }
-  row.confirmedCompatible = row.compatibility === 'Confirmed compatible'
+  if (composer?.resolvedUnderException === true && state === 'RESOLVED') {
+    row.advisoryException = true
+    if (row.complexity === 'Low') row.complexity = 'Medium'
+    if (['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR'].includes(row.decision)) row.decision = 'REVIEW'
+    row.reason = `${row.reason} Resolved only under an approved scratch-only advisory exception; this is not a security pass.`
+  }
+  row.confirmedCompatible = row.compatibility === 'Confirmed compatible' && !row.advisoryException
   return row
 }
 
@@ -932,7 +944,8 @@ export function normalizeTargetEvidence(input) {
   const rows = Array.isArray(input?.data?.packages) ? input.data.packages : []
   for (const row of rows) {
     if (!PKG_NAME.test(row?.name || '')) continue
-    out.composer[row.name] = { status: row.status, version: row.version, blockers: row.blockers, kind: row.kind, reason: row.reason }
+    out.composer[row.name] = { status: row.status, version: row.version, blockers: row.blockers, kind: row.kind, reason: row.reason,
+      resolvedUnderException: row.resolvedUnderException === true }
   }
   for (const [name, value] of Object.entries(input?.composer || {})) if (PKG_NAME.test(name) && value && typeof value === 'object') out.composer[name] = value
   return out
@@ -1192,7 +1205,7 @@ export function dryRunPatch(tree, patchFile) {
   if (fwd.unavailable) return { outcome: 'UNABLE_TO_VALIDATE', detail: 'git is not available to run the dry-run' }
   if (fwd.ok) return { outcome: 'APPLICABLE', detail: 'git apply --check succeeded' }
   const rev = gitCheck(tree, patchFile, strip, true)
-  if (rev.ok) return { outcome: 'POSSIBLY_OBSOLETE', detail: 'patch is already present in the tree (reverse apply succeeds); likely incorporated into the target or applied earlier' }
+  if (rev.ok) return { outcome: 'ALREADY_APPLIED_IN_TREE', detail: 'patch is already present in the tree (reverse apply succeeds); upstream inclusion not established' }
   if (fwd.detail && /No such file or directory/.test(fwd.detail) && !/patch failed/.test(fwd.detail)) {
     return { outcome: 'UNABLE_TO_VALIDATE', detail: 'target file not present in the validation tree (third-party package or file outside the vanilla install); use an upgraded-project tree' }
   }
@@ -1231,12 +1244,15 @@ export function recommendPatch(row) {
   const q = row.qpt?.found ? row.qpt : null
   const env = row.validation?.environment || 'no validation tree'
   if (row.verdict === 'UPGRADE_PACKAGE') return { action: 'UPGRADE_PACKAGE', basis: 'Delivered by the upgraded Cloud patches package' }
+  if (o === 'ALREADY_APPLIED_IN_TREE' || (o === 'POSSIBLY_OBSOLETE' && row.validation.detail?.startsWith('patch is already present'))) {
+    return { action: 'REVIEW', basis: `Applied in ${env}; upstream inclusion not established` }
+  }
+  if (row.type === 'local-hotfix' && !row.upstreamId && row.verdict === 'DROP') {
+    return { action: 'REVIEW', basis: 'Project-owned hotfix without an upstream ID; upstream inclusion not established' }
+  }
   if (row.verdict === 'DROP') return { action: 'DROP', basis: row.evidence }
   if (q?.replacedWith) return { action: 'REPLACE_WITH_NEWER_PATCH', basis: `QPT metadata: replaced by ${q.replacedWith}` }
   if (q?.deprecated) return { action: 'DROP', basis: 'QPT metadata marks this patch deprecated' }
-  if (o === 'POSSIBLY_OBSOLETE' && row.validation.detail?.startsWith('patch is already present')) {
-    return { action: 'DROP', basis: `Reverse dry-run succeeds on ${env}: already in the tree` }
-  }
   if (o === 'CONFLICT') {
     if (q?.listedForTarget === false) return { action: 'DROP', basis: `Dry-run conflicts on ${env}; QPT lists it only up to ${q.latestListedRelease}, so the fix is likely upstream` }
     return { action: 'REWORK', basis: `Dry-run conflicts on ${env}${row.validation.detail ? `: ${row.validation.detail}` : ''}` }
@@ -1408,7 +1424,7 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
     if (file && treeDir) {
       if (o === 'APPLICABLE') row.appliesToTarget = `Yes - dry-run clean on ${envLabel}`
       else if (o === 'CONFLICT') row.appliesToTarget = `No - dry-run conflict on ${envLabel}`
-      else if (o === 'POSSIBLY_OBSOLETE') row.appliesToTarget = 'Possibly already included in the target (reverse dry-run applies)'
+      else if (o === 'ALREADY_APPLIED_IN_TREE') row.appliesToTarget = 'Already applied in the validation tree; upstream inclusion not established'
     }
     const rec = recommendPatch(row)
     row.verdict = rec.action
@@ -1446,7 +1462,7 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
     .filter((pkg) => pkg.current || pkg.target)
   const customHotfixes = rows.filter((r) => r.delivery === 'custom').map((r) => ({ patch: r.patch, type: r.type, targetPackage: r.targetPackage,
     purpose: r.purpose, action: r.verdict, recommendation: r.recommendation, basis: r.recommendationBasis, validation: r.validationOutcome }))
-  const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' || r.validationOutcome === 'POSSIBLY_OBSOLETE' ||
+  const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' ||
     ['REPLACE_WITH_VENDOR_RELEASE', 'REPLACE_WITH_NEWER_PATCH'].includes(r.verdict)))
     .map((r) => ({ patch: r.patch, flag: r.recommendation === 'REPLACE' ? 'REPLACE' : 'REMOVE', basis: r.recommendationBasis }))
   const verification = [
@@ -1507,26 +1523,41 @@ const REPORT_STEM = ({ date }) => `upgrade-assessment-${date}`
 
 // Next assessment report file name. Every run gets a new -v<N> file for its date; earlier reports are never
 // overwritten. A pre-versioning file (no -v suffix) counts as version 1, so the first versioned report after it is v2.
-export function reportPath(projectDir, { date, agent } = {}) {
+export function reportPath(projectDir, { date, agent, target = null } = {}) {
   const tk = toolkitVersion(projectDir, { agent })
   if (tk.status !== 'supported') return { status: 'blocked', toolkitVersion: null, reason: tk.reason, toolkitStatus: tk.status }
   if (!REPORT_DATE.test(date || '')) throw new Error('bad date')
+  if (target !== null && !COMMERCE_VERSION.test(target)) throw new Error('bad target')
   const stem = REPORT_STEM({ date })
   const dirRel = `${tk.base}/reports`
   const dirAbs = join(resolve(projectDir), dirRel)
   let names = []
   try { names = readdirSync(dirAbs, { withFileTypes: true }).filter((e) => e.isFile() && !e.isSymbolicLink()).map((e) => e.name) } catch { /* no reports yet */ }
-  const own = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-v(\\d+))?\\.html$`)
-  const history = names.map((name) => {
-    const m = own.exec(name)
+  const any = /^upgrade-assessment-(\d{4}-\d{2}-\d{2})(?:-v(\d+))?\.html$/
+  const data = jsonFile(join(resolve(projectDir), tk.base, 'context', 'upgrade-assessment.json'))
+  const all = names.map((name) => {
+    const m = any.exec(name)
     if (!m) return null
     const head = safeFile(join(dirAbs, name), 8 * 1024 * 1024)?.slice(0, 65536) ?? ''
-    return { file: `${dirRel}/${name}`, reportVersion: m[1] ? Number(m[1]) : 1, legacy: !m[1],
-      toolkitVersion: /Toolkit v(\d+\.\d+\.\d+)/.exec(head)?.[1] ?? null }
-  }).filter(Boolean).sort((a, b) => a.reportVersion - b.reportVersion)
+    const file = `${dirRel}/${name}`
+    return { file, date: m[1], reportVersion: m[2] ? Number(m[2]) : 1, legacy: !m[2],
+      toolkitVersion: /Toolkit v(\d+\.\d+\.\d+)/.exec(head)?.[1] ?? null,
+      // The report records its target; an older report without the marker is matched through the saved data file.
+      target: /<meta name="assessment-target" content="([0-9][0-9.p-]{0,30})"/.exec(head)?.[1]
+        ?? (data?.report?.file === file && typeof data?.versions?.to === 'string' ? data.versions.to : null),
+      revision: Number(/<meta name="assessment-revision" content="(\d{1,4})"/.exec(head)?.[1] ?? 1) }
+  }).filter(Boolean).sort((a, b) => (a.date === b.date ? a.reportVersion - b.reportVersion : a.date < b.date ? -1 : 1))
+  const history = all.filter((e) => e.date === date)
+  // A report for this target (a versioned file; a pre-versioning one is never rewritten) is updated in place.
+  const same = target ? all.filter((e) => e.target === target && !e.legacy).at(-1) ?? null : null
+  if (same) {
+    return { status: 'ok', mode: 'update', toolkitVersion: tk.version, agent: tk.agent, reportVersion: same.reportVersion,
+      revision: same.revision + 1, path: same.file, previous: all.filter((e) => e.file !== same.file).at(-1) ?? null, history }
+  }
   const reportVersion = (history.length ? history[history.length - 1].reportVersion : 0) + 1
-  return { status: 'ok', toolkitVersion: tk.version, agent: tk.agent, reportVersion,
-    path: `${dirRel}/${stem}-v${reportVersion}.html`, previous: history.length ? history[history.length - 1] : null, history }
+  return { status: 'ok', mode: 'new', toolkitVersion: tk.version, agent: tk.agent, reportVersion, revision: 1,
+    path: `${dirRel}/${stem}-v${reportVersion}.html`,
+    previous: history.length ? history[history.length - 1] : (target ? all.at(-1) ?? null : null), history }
 }
 
 // Is the normalized UCT report on disk usable evidence for the current target? Existence alone is not
@@ -1615,6 +1646,120 @@ function releaseCmp(a, b) {
   const x = releaseKey(a), y = releaseKey(b)
   for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
   return 0
+}
+
+// Cloud metapackage versions do not mirror Commerce versions: 2.4.9 may be unpublished while 2.4.9-p1..p3 exist.
+// Resolve by the base version (no -pN) to the highest published release of that base. Reads versions only.
+export function cloudMetapackage({ commerceVersion, published }) {
+  const requested = relKey(commerceVersion)
+  if (!requested) throw new Error('bad commerce version')
+  const base = String(commerceVersion).replace(/-p\d+$/, '')
+  const available = [...new Set((Array.isArray(published) ? published : []).filter((v) => typeof v === 'string')
+    .map((v) => v.replace(/^v/, '')).filter((v) => relKey(v) && v.replace(/-p\d+$/, '') === base))]
+    .sort((a, b) => relCmp(relKey(a), relKey(b)))
+  const resolved = available.at(-1) ?? null
+  const reasons = []
+  let status = 'resolved'
+  if (!resolved) { status = 'unresolved'; reasons.push(`no published Cloud metapackage release for ${base}`) }
+  else if (relCmp(relKey(resolved), requested) < 0) { status = 'review'; reasons.push(`latest published ${resolved} is older than the requested ${commerceVersion}`) }
+  else if (resolved !== commerceVersion) reasons.push('the Cloud metapackage resolves to the latest published patch release of the base version, not the requested patch level')
+  return { commerceVersion, baseVersion: base, metapackageVersion: resolved, status, availablePatchReleases: available.slice(-20),
+    constraint: `>=${base} <${requested[0]}.${requested[1]}.${requested[2] + 1}`, reasons }
+}
+
+// ---- Storefront implementation type and theme override inventory (read-only; nothing is executed) ----
+// `magento/theme-frontend-luma` ships with every installation, so it is never a signal on its own: the type comes
+// from Hyva and PWA Studio packages and from custom themes under app/design (parent chain from theme.xml).
+const THEME_NAME = /^[A-Za-z0-9_-]{1,64}$/
+const THEME_PARENT = /<parent>\s*([A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64})\s*<\/parent>/
+const OVERRIDE_KINDS = [
+  ['requirejs', /(?:^|\/)requirejs-config\.js$/], ['layout', /(?:^|\/)layout\/[^/]+\.xml$/],
+  ['uiComponent', /(?:^|\/)ui_component\/[^/]+\.xml$/], ['template', /\.phtml$/i], ['htmlTemplate', /\.html$/i],
+  ['styles', /\.(?:less|css|scss)$/i], ['js', /\.js$/i]]
+const MAX_THEME_FILES = 20000
+
+function countThemeFiles(dir, counts, state, depth = 0) {
+  if (depth > 12 || state.truncated) return
+  let entries = []
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+  for (const e of entries) {
+    if (state.truncated) return
+    if (e.isSymbolicLink() || e.name === 'node_modules' || e.name.startsWith('.')) continue
+    const full = join(dir, e.name)
+    if (e.isDirectory()) { countThemeFiles(full, counts, state, depth + 1); continue }
+    if (!e.isFile()) continue
+    if (++state.seen > MAX_THEME_FILES) { state.truncated = true; return }
+    const rel = relative(state.root, full).split(sep).join('/')
+    const kind = OVERRIDE_KINDS.find(([, re]) => re.test(rel))
+    if (kind) counts[kind[0]] = (counts[kind[0]] || 0) + 1
+  }
+}
+
+const themeDirs = (dir) => {
+  try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink() && THEME_NAME.test(e.name)) } catch { return [] }
+}
+
+export function frontendInventory(projectDir) {
+  const root = resolve(projectDir)
+  const themes = []
+  for (const area of ['frontend', 'adminhtml']) {
+    const areaDir = safeDir(root, 'app', 'design', area)
+    if (!areaDir) continue
+    for (const vendor of themeDirs(areaDir)) {
+      for (const theme of themeDirs(join(areaDir, vendor.name))) {
+        const dir = join(areaDir, vendor.name, theme.name)
+        const xml = safeFile(join(dir, 'theme.xml'), 64 * 1024)
+        const files = {}
+        const state = { seen: 0, truncated: false, root: dir }
+        countThemeFiles(dir, files, state)
+        themes.push({ area, name: `${vendor.name}/${theme.name}`, parent: xml ? (THEME_PARENT.exec(xml)?.[1] ?? null) : null,
+          files, total: Object.values(files).reduce((a, b) => a + b, 0), truncated: state.truncated })
+      }
+    }
+  }
+  const byName = new Map(themes.filter((t) => t.area === 'frontend').map((t) => [t.name, t]))
+  for (const t of themes) {
+    t.inheritance = []
+    for (let cur = t.parent, i = 0; cur && i < 6; i++) { t.inheritance.push(cur); cur = byName.get(cur)?.parent ?? null }
+  }
+  const names = new Set()
+  for (const file of ['composer.lock', 'composer.json']) {
+    try {
+      const json = readJson(join(root, file))
+      for (const p of [...(json.packages || []), ...(json['packages-dev'] || [])]) if (typeof p?.name === 'string') names.add(p.name)
+      for (const n of Object.keys(json.require || {})) names.add(n)
+    } catch { /* missing or unreadable */ }
+  }
+  const npm = new Set()
+  try {
+    const pkg = JSON.parse(safeFile(join(root, 'package.json')) || 'null')
+    for (const n of Object.keys({ ...(pkg?.dependencies || {}), ...(pkg?.devDependencies || {}) })) npm.add(n)
+  } catch { /* missing or unreadable */ }
+  const front = themes.filter((t) => t.area === 'frontend')
+  const lineage = (t) => [t.name, ...t.inheritance].map((n) => n.toLowerCase())
+  const hyvaTheme = (t) => lineage(t).some((n) => n.startsWith('hyva/'))
+  const lumaTheme = (t) => !hyvaTheme(t) && lineage(t).some((n) => n === 'magento/luma' || n === 'magento/blank')
+  const hyva = [...names].some((n) => /^hyva-themes\//.test(n)) || front.some(hyvaTheme)
+  const luma = front.some(lumaTheme)
+  const pwa = [...names].some((n) => /^magento\/pwa/.test(n)) || [...npm].some((n) => n === '@magento/pwa-studio' || n.startsWith('@magento/pwa-'))
+  const evidence = []
+  if (hyva) evidence.push('Hyva package or a custom theme inheriting Hyva')
+  if (luma) evidence.push(`custom theme inheriting Magento/luma or Magento/blank: ${front.filter(lumaTheme).map((t) => t.name).join(', ')}`)
+  if (pwa) evidence.push('PWA Studio packages')
+  let implementationType = null
+  let status = 'unknown'
+  if (hyva && luma) status = 'ambiguous'
+  else if (pwa && (hyva || luma)) { implementationType = 'both'; status = 'detected' }
+  else if (pwa) { implementationType = 'headless'; status = 'detected' }
+  else if (hyva || luma) { implementationType = hyva ? 'hyva' : 'luma'; status = 'detected' }
+  const totals = {}
+  for (const t of front) for (const [kind, n] of Object.entries(t.files)) totals[kind] = (totals[kind] || 0) + n
+  const overrides = Object.values(totals).reduce((a, b) => a + b, 0)
+  return { implementationType, status, evidence, themes, totals,
+    overridesToReview: implementationType === 'headless' ? 0 : overrides,
+    note: status === 'detected' ? null : 'Type not established: keep implementationType as ~ and include both storefront and API tracks; never skip frontend work.',
+    coverage: { inventory: 'assessed',
+      overrideDiff: 'NOT ASSESSED in Assess: override differences against the target release are reviewed by frontend-upgrade-analysis in Execute chunk 5; nothing is auto-fixed.' } }
 }
 
 export function upgradeMethod({ from, target, edition, composer, requireCommerce, pluginUnavailable = false, metapackageCurrent = null, metapackageUpper = null }) {
@@ -1709,7 +1854,8 @@ export const GATES = [
   { id: 'config-backup', key: 'gateConfigBackup', title: 'Gate 1: configuration/key backup' },
   { id: 'db-media', key: 'gateDbMedia', title: 'Gate 2: database and media backup' },
   { id: 'git', key: 'gateGit', title: 'Gate 3: git working tree' },
-  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' }
+  { id: 'encryption', key: 'gateEncryption', legacyKey: 'encryptionGate', title: 'Gate 4: encryption' },
+  { id: 'quiesce', key: 'gateQuiesce', title: 'Writers quiesced' }
 ]
 
 export function evaluateGates(stateText, { projectRoot = null } = {}) {
@@ -1783,13 +1929,13 @@ export function validateState(stateText, projectRoot) {
   if (target !== null && !COMMERCE_VERSION.test(target)) errors.push(`currentHopTarget: "${target}" is not a release version`)
   const chunks = stateField(stateText, 'completedChunks')
   if (chunks !== null && !/^[1-6](?:,[1-6])*$/.test(chunks)) errors.push('completedChunks: use comma-separated chunk numbers 1-6')
-  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef']) {
+  for (const key of ['configKeyRef', 'dbBackupRef', 'infraBackupRef', 'mediaBackupRef', 'quiesceRef', 'quiesceRestoreRef']) {
     const v = stateField(stateText, key)
     if (v === null || (key === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v))) continue
     const r = validateBackupRef(v, projectRoot)
     if (!r.valid) errors.push(`${key}: ${r.reason}`)
   }
-  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'] }
+  const needs = { gateConfigBackup: ['configKeyRef'], gateDbMedia: ['dbBackupRef', 'mediaBackupRef'], gateQuiesce: ['quiesceRef'] }
   for (const [gate, refs] of Object.entries(needs)) {
     if (stateField(stateText, gate) !== 'passed') continue
     for (const ref of refs) {
@@ -1797,6 +1943,10 @@ export function validateState(stateText, projectRoot) {
       const ok = v !== null && ((ref === 'mediaBackupRef' && ['n/a', 'advisory-gap-acknowledged'].includes(v)) || validateBackupRef(v, projectRoot).valid)
       if (!ok) errors.push(`${gate} is passed but ${ref} is not a valid recorded reference`)
     }
+  }
+  if (stateField(stateText, 'currentHopPhase') === 'complete' && stateField(stateText, 'gateQuiesce') === 'passed' &&
+      !validateBackupRef(stateField(stateText, 'quiesceRestoreRef'), projectRoot).valid) {
+    errors.push('currentHopPhase is complete but quiesceRestoreRef is not a valid recorded reference')
   }
   const log = /^## Mutation log\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(stateText || '')
   for (const line of (log ? log[1] : '').split('\n')) {
@@ -2101,7 +2251,13 @@ export function planTasks(assessment, { fingerprint = null } = {}) {
   tasks.sort((a, b) => stage(a) - stage(b) || a.order - b.order)
   tasks.forEach((t, i) => { t.order = i + 1; if (!t.blocking) delete t.blocking })
   return { schemaVersion: 1, fromVersion: assessment.versions?.from ?? null, toVersion: assessment.versions?.to ?? null,
-    hop: 1, assessmentFingerprint: fingerprint, assessmentReport: assessment.report?.file ?? null, tasks }
+    hop: 1, assessmentFingerprint: fingerprint, assessmentReport: reportToken(assessment.report), tasks }
+}
+
+// The report file plus its revision: a re-assessment of the same target rewrites the same file, so the revision
+// is what tells the task list its assessment changed. Revision 1 (or none) keeps the plain file name.
+function reportToken(report) {
+  return report?.file ? (report.revision > 1 ? `${report.file}#r${report.revision}` : report.file) : null
 }
 
 // The task list is derived from one specific assessment run (its report file). After the assessment is run
@@ -2114,7 +2270,7 @@ export function tasksCurrent(contextDir) {
   let assessment = null
   try { tasks = JSON.parse(raw) } catch { return { exists: true, current: false } }
   try { assessment = JSON.parse(safeFile(join(contextDir, 'upgrade-assessment.json'), 64 * 1024 * 1024) ?? 'null') } catch { /* unreadable */ }
-  const report = assessment?.report?.file ?? null
+  const report = reportToken(assessment?.report)
   if (report === null) return { exists: true, current: true }
   return { exists: true, current: tasks?.assessmentReport === report }
 }
@@ -2536,8 +2692,11 @@ function renderSteps(result) {
 
 // Non-executing plan for building the throwaway target-version tree used for patch dry-runs.
 // Returns exact argv arrays for a human/approved exact-action run; never runs anything.
-export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
+const ADVISORY_ID = /^(?:PKSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d{4,10})$/i
+export function treePlan(projectDir, { target, script = 'assess_tools.mjs', auditIgnore = [] }) {
   if (!/^\d+\.\d+\.\d+(-p\d+)?$/.test(target || '')) throw new Error('bad target')
+  if (auditIgnore.length > 20 || auditIgnore.some((id) => !ADVISORY_ID.test(id))) throw new Error('bad advisory id')
+  const ignored = [...new Set(auditIgnore)]
   const root = resolve(projectDir)
   const enterprise = existsSync(join(root, 'vendor', 'magento', 'module-staging')) ||
     existsSync(join(root, 'vendor', 'magento', 'product-enterprise-edition'))
@@ -2546,9 +2705,11 @@ export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
   return {
     target, edition: enterprise ? 'adobe-commerce' : 'open-source', treeKind: 'vanilla', dir,
     requiresExactActionApproval: true,
+    ...(ignored.length ? { advisoryException: { ids: ignored, scope: 'scratch-tree-only' } } : {}),
     note: 'Dependency installation is never automatic. Run these only after separate exact-action approval (uses Composer keys implicitly, never read). Remove the directory afterwards.',
     commands: [
       ['composer', 'create-project', '--repository-url=https://repo.magento.com/', pkg, dir, target, '--no-install', '--no-interaction', '--no-plugins', '--no-scripts'],
+      ...(ignored.length ? [['composer', 'config', '--working-dir=' + dir, '--json', 'audit.ignore', JSON.stringify(ignored)]] : []),
       ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--ignore-platform-reqs', '--no-interaction', '--no-plugins', '--no-scripts']
     ],
     thenRun: ['node', script, 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
@@ -2778,6 +2939,15 @@ function main(argv) {
         metapackageCurrent: opt('--metapackage-current') || null, metapackageUpper: opt('--metapackage-upper') || null })
       console.log(escaped(result))
       return ['blocked', 'intermediate-first'].includes(result.method) ? 2 : 0
+    } else if (cmd === 'cloud-metapackage' && args.length === 3 && args[1] === '--versions') {
+      const data = readJson(args[2])
+      const result = cloudMetapackage({ commerceVersion: args[0], published: Array.isArray(data) ? data : (data?.data?.versions ?? data?.versions) })
+      console.log(escaped(result))
+      return result.status === 'resolved' ? 0 : 2
+    } else if (cmd === 'frontend-inventory' && args.length === 1) {
+      const result = frontendInventory(args[0])
+      console.log(escaped(result))
+      return result.status === 'detected' ? 0 : 2
     } else if (cmd === 'docker-flavor' && args.length >= 1) {
       const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
@@ -2856,8 +3026,10 @@ function main(argv) {
         targetEvidence: opt('--resolution') ? normalizeTargetEvidence(readJson(opt('--resolution'))) : null })))
     } else if (cmd === 'tree-plan' && args.length >= 1) {
       const j = args.indexOf('--target')
+      const a = args.indexOf('--audit-ignore')
       console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined,
-        script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
+        script: relative(process.cwd(), fileURLToPath(import.meta.url)),
+        auditIgnore: a > 0 ? String(args[a + 1] || '').split(',').filter(Boolean) : [] })))
     } else if (cmd === 'module-findings' && args.length === 1) {
       const data = readJson(args[0])
       console.log(escaped({ ...moduleFindings(data), coverage: moduleCoverage(data) }))
@@ -2872,7 +3044,7 @@ function main(argv) {
       const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
       const agent = opt('--agent')
       if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
-      const result = reportPath(args[0], { date: opt('--date'), agent })
+      const result = reportPath(args[0], { date: opt('--date'), agent, target: opt('--target') ?? null })
       console.log(escaped(result))
       return result.status === 'ok' ? 0 : 2
     } else if (cmd === 'custom-modules' && args.length === 1) {
@@ -2895,7 +3067,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

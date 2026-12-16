@@ -1,5 +1,6 @@
 ---
 name: marketplace-extension-analysis
+user-invocable: false
 description: "Inventory third-party Commerce extensions and build a compatibility matrix for every actual hop, with alternatives/core-coverage and action-plan proposals. Apply during analyse/scope estimates or extension version conflicts; no standalon..."
 ---
 

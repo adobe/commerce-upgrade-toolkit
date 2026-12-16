@@ -18,6 +18,8 @@ PRE-HOP PLAN report (see report-branding "Shared HTML layout"). Full width, no m
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="assessment-target" content="{{TO_VERSION}}" />
+<meta name="assessment-revision" content="{{REPORT_REVISION}}" />
 <title>Adobe Commerce Upgrade Assessment — {{FROM_VERSION}} → {{TO_VERSION}}</title>
 <style>
 :root {
@@ -117,9 +119,11 @@ tr.flash { outline: 2px solid var(--brand-accent); }
 <div class="header">
   <h1>Adobe Commerce Upgrade Assessment <span class="pill">{{FROM_VERSION}} → {{TO_VERSION}}</span></h1>
 {{HEADER_META_LINES}}
-  <div class="meta">Report date: {{REPORT_DATE}} · Report v{{REPORT_VERSION}} · Toolkit v{{TOOLKIT_VERSION}}</div>
-  <!-- {{PREVIOUS_REPORT}}: "Previous report: <a href="{file name}">v{N} (Toolkit v{X.Y.Z})</a>" from report-path's `previous`,
-       or "First report for this date" when there is none. Earlier reports are never overwritten or deleted. -->
+  <div class="meta">Report date: {{REPORT_DATE}} · Report v{{REPORT_VERSION}}{{REVISION_LABEL}} · Toolkit v{{TOOLKIT_VERSION}}</div>
+  <!-- {{REVISION_LABEL}}: empty for revision 1, otherwise " (revision {R}, updated {date})".
+       {{PREVIOUS_REPORT}}: "Previous report: <a href="{file name}">v{N} (Toolkit v{X.Y.Z})</a>" from report-path's `previous`
+       (the latest report for another target), or "First report" when there is none. A report for the same target is
+       updated in place; reports for other targets are never overwritten or deleted. -->
   <div class="meta">{{PREVIOUS_REPORT}}</div>
   <div class="meta"><strong>{{REPORT_STATUS}}</strong> — Pre-upgrade compatibility assessment (customer-facing, read-only)</div>
 </div>

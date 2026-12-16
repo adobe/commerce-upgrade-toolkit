@@ -1,5 +1,4 @@
 ---
-model: haiku
 name: commerce-devops-engineer
 description: Use for Commerce Cloud PaaS configuration, ECE-Tools setup,
   .magento.env.yaml tuning, deploy hooks, CI/CD pipeline config, and
