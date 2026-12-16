@@ -4,6 +4,8 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
+- **Agents no longer pin a model.** The `model:` line is removed from every agent and the Copilot generator never emits one, so agents run on the model the user selected instead of overriding the IDE's choice.
+
 - **UCT install finishes a partial standalone install.** After a PHP-platform rejection, including host PHP newer than a locked package allows, the same approval covers `composer install --working-dir={uctPath} --ignore-platform-req=php` instead of stopping for a manual step. Other failures still stop for human repair.
 
 - **Safer hotfix verdicts.** A successful reverse dry-run means `ALREADY_APPLIED_IN_TREE`, not proof of upstream inclusion. Already-applied hotfixes remain at manual review and are not listed for removal; existing report sections and phase routing are unchanged.

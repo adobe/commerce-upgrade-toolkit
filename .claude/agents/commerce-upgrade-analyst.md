@@ -5,7 +5,6 @@ description: Optional specialist for Commerce upgrade work. Runs the six-phase u
   classifies findings, produces the remediation backlog, delegates fixes to
   commerce-developer, and coordinates validation. Works with any version range.
 tools: Read, Grep, Glob, Write, Edit, Bash, Agent
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

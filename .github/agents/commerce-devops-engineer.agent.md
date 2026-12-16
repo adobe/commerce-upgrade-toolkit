@@ -2,7 +2,6 @@
 name: commerce-devops-engineer
 description: "Use for Commerce Cloud PaaS configuration, ECE-Tools setup, .magento.env.yaml tuning, deploy hooks, CI/CD pipeline config, and environment topology questions. Also involved in the Deploy phase of `/upgrade-hop-execute`."
 tools: read, search, edit, execute
-model: claude-haiku-4.5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

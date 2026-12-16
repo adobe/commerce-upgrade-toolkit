@@ -70,24 +70,9 @@ const TOOL_ALIAS_MAP = {
   TodoWrite: 'todo'
 }
 
-// Claude Code's agent frontmatter accepts short model aliases (sonnet/opus/haiku) that its own
-// harness resolves internally. GitHub Copilot's agent runtime has no such alias table — it
-// validates `model:` against its own catalog of real model IDs, so the alias must be translated,
-// not copied verbatim. Update this map if the alias's target generation changes.
-const GITHUB_MODEL_MAP = {
-  sonnet: 'claude-sonnet-5',
-  opus: 'claude-opus-5',
-  haiku: 'claude-haiku-4.5'
-}
-
 // Descriptions may contain ': ' or '#', which break unquoted YAML and make Copilot skip the skill.
 function yamlScalar (value = '') {
   return JSON.stringify(String(value))
-}
-
-function convertModel (model) {
-  if (!model) return model
-  return GITHUB_MODEL_MAP[model.trim().toLowerCase()] || model
 }
 
 function parseFrontmatter (raw) {
@@ -192,7 +177,7 @@ async function generateAgents () {
       `description: ${yamlScalar(data.description)}`,
       `tools: ${convertToolsList(data.tools, data.name)}`
     ]
-    if (data.model) fmLines.push(`model: ${convertModel(data.model)}`)
+    // Never pin a model: agents run on the model the user selected.
     fmLines.push('---')
     const out = `${fmLines.join('\n')}\n${portClaudePaths(body)}`
     const destName = file.replace(/\.md$/, '.agent.md')

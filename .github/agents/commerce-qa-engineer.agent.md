@@ -2,7 +2,6 @@
 name: commerce-qa-engineer
 description: "Use for generating unit tests, integration tests, MFTF functional tests, coverage analysis, and regression test planning. Invoke after commerce-developer completes an implementation, or as part of `/upgrade-hop-execute` validation."
 tools: read, search, edit, execute
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

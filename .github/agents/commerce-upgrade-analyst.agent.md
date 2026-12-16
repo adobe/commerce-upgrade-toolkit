@@ -2,7 +2,6 @@
 name: commerce-upgrade-analyst
 description: "Optional specialist for Commerce upgrade work. Runs the six-phase upgrade workflow (scan, research, analyse, plan, fix, validate). Reads UCA output, classifies findings, produces the remediation backlog, delegates fixes to commerce-developer, and coordinates validation. Works with any version range."
 tools: read, search, edit, execute, agent
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

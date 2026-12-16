@@ -2,7 +2,6 @@
 name: commerce-frontend-developer
 description: "Use during upgrade hops to analyse Magento 2 theme override conflicts. Diffs custom templates, layouts, RequireJS configs, and UI components against the current vendor versions. Produces a prioritised manual-review checklist per hop. Does NOT auto-apply any frontend changes — output is always a review package for a human developer."
 tools: read, search, web
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

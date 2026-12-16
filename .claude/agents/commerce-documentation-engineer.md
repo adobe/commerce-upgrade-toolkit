@@ -8,7 +8,6 @@ description: Use to generate self-contained interactive HTML reports for upgrade
   runs bin/magento, composer, or deploy commands, never touches git history beyond
   reading it for the change-log tab.
 tools: Read, Write, Edit
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

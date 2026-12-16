@@ -1,5 +1,4 @@
 ---
-model: sonnet
 name: commerce-developer
 description: Use for implementing all upgrade-remediation fixes for UCT/UCA findings
   delegated by commerce-upgrade-analyst, one finding at a time during a hop.
