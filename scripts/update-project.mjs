@@ -297,6 +297,21 @@ async function run() {
   }
   await writeInstalledVersion(projectRoot, latestVersion, agent);
 
+  // An unfinished Assess checkpoint came from the old toolkit and is dropped. A finished assessment stays as
+  // history; the next-steps helper flags it stale, so /upgrade-hop assesses again into a new report version.
+  if (!sameVersion) {
+    const base = agent === 'github-copilot' ? '.github' : '.claude';
+    const partial = path.join(projectRoot, base, 'context', 'upgrade-assessment.partial.json');
+    if ((await fs.lstat(partial).catch(() => null))?.isFile()) {
+      await fs.remove(partial);
+      console.log(`   removed ${base}/context/upgrade-assessment.partial.json (produced by toolkit v${installedVersion})`);
+    }
+    if (await fs.pathExists(path.join(projectRoot, base, 'context', 'upgrade-assessment.json'))) {
+      console.log('   ℹ️  The existing assessment was produced by an earlier toolkit. Run /upgrade-hop to assess again;');
+      console.log('      it creates a new versioned report and keeps the earlier ones.');
+    }
+  }
+
   console.log('\n✅ Toolkit updated');
   console.log(`\n   Project:  ${projectRoot}`);
   console.log(`   Agent:    ${agent}`);

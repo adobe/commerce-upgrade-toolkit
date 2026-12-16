@@ -2,6 +2,18 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- **No zero-count wording in custom-module comments.** Rating comments name only counts above zero ("2 PHP 8.5 findings (...)"); rows with no findings say `No issues found` (Low) or their rating basis (High/Medium), never "0 UCT critical finding(s), 0 PHP 8.5 finding(s); both scans completed". `validate` rejects zero-count wording.
+- **Re-assess without flags.** `/upgrade-hop <version>` always starts a new Assess and writes the next report version (`-v2`, `-v3`, ...), also several times a day; no `--phase=assess --rescan` is needed. Status prints the `Assess again` command, the task list records the assessment report it was built from and is rebuilt by Plan when a newer assessment exists, and Plan/Assess hand-offs name no version or flag.
+- **Assessment evidence enforcement.** A resolved third-party package that was neither fetched/scanned nor given a recorded `{status:"NOT_RUN", reason}` now fails `validate --require-summary`. `uct_runner.py` can scan a fetched package directory, and `assess_tools.mjs uct-count` tallies a raw UCT capture per package.
+- **PHPStan in the runner image.** `baseline`, `current`, `target` and per-package `package-current|package-target` run through `uct_runner.py` (PHP 8.4+, read-only project, only the PHPStan tool directory writable) instead of the project's older PHP, which crashed on target-PHP syntax. `phpstan-diff --subtract-all` supports package analysis.
+- **Report fixes.** Only Low-rated modules with no findings (both scans assessed) collapse; High/Medium/Not-assessed rows always stay visible. The Cloud/Quality Patches target no longer shows "Not resolved" when chapter 3 resolved it (resolve status casing fixed; `magento/magento-cloud-patches` is now resolved).
+- **Version-aware, reproducible assessment reports.** Each report records `Report v{N} · Toolkit v{X.Y.Z}` and is saved as `upgrade-assessment-{date}-v{N}.html`; a rerun creates the next version, keeps earlier reports and links the previous one. `assess_tools.mjs toolkit-version` and `report-path` provide both values and refuse the toolkit repository itself, so reports come only from the consumer-style install. `update:project` clears the stale checkpoint when the version changes, and `/upgrade-hop` treats an assessment written by another Toolkit version as stale and assesses again.
+- **Third-party packages.** Every Composer-resolved package is rated Low/Medium/High (`Unknown` only when unresolved or evidence is insufficient, with the reason). Rows show a `compatibility` label separating "Resolved, not confirmed" from "Confirmed compatible", `Not required` where UCT/PHP does not apply, a reason for every `Not assessed`, and a next step for every unresolved package.
+- **Custom modules.** UCT/PHP counts are derived from the findings and link to/filter them; High/Medium rows without findings need a `ratingBasis`; comments must match counts; zero-finding rows are collapsed; dependencies and a reviewed-vs-unreviewed-dependency coverage table are shown. `validate` enforces these.
+- **Patches.** Chapter 5 shows current/target Cloud Patches and Quality Patches versions without listing package-delivered core patches, lists custom hotfixes separately, flags obsolete patches for removal/replacement and adds patch verification steps.
+
 ## [1.0.15]
 
 - **Breaking: one workflow, three commands.** `/upgrade-hop`, `/upgrade-hop-execute` and the read-only `/upgrade-help` replace five. `/upgrade-assessment` and `/upgrade-deploy-prep` are removed; setup and update delete their old files.

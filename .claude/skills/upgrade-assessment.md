@@ -25,6 +25,14 @@ in `context/upgrade-assessment.partial.json` and consult `assess_tools.mjs asses
 **Run to completion**). Only an exact-action approval pauses a step; continue the independent ones, record a declined or
 failed step as a gap and carry on.
 
+**Version-aware, consumer-only.** Reports are produced only from the supported consumer-style installation (the toolkit
+installed into a Commerce project with `setup:project`). Before collecting evidence run
+`node .claude/scripts/assess_tools.mjs toolkit-version .`: `supported` returns the installed Toolkit version and agent;
+`self-install` (the toolkit repository itself), `not-installed` and `invalid-marker` stop report generation with the
+printed reason and the setup/update command to run. Never produce a report from the toolkit repository. Record the
+version as `toolkitVersion` in the data file; a data file written by another Toolkit version is stale, so a rerun after
+`update:project` assesses again instead of reusing old evidence (see Section 6, "Versioned reports").
+
 Execute Section 3 in this order, writing each result into the in-memory assessment data model (Section 5):
 
 1. 3.3 Platform and services (discover the system-requirements link from verified official
@@ -70,8 +78,10 @@ within the standing metadata scope (no further approval question; the report is 
 
 `mkdir -p .claude/reports` first (the documentation agent cannot create directories), then
 dispatch `commerce-documentation-engineer` with the data file path and the Section 6 spec to
-produce one self-contained HTML report (HTML is the only output format):
-- `.claude/reports/upgrade-assessment-{date}.html`
+produce one self-contained HTML report (HTML is the only output format). Get its path first with
+`node .claude/scripts/assess_tools.mjs report-path . --date <YYYY-MM-DD>` (use the `path` it returns, for example
+`.claude/reports/upgrade-assessment-{date}-v{N}.html`); never reuse a name, so earlier reports are kept:
+- `.claude/reports/upgrade-assessment-{date}-v{N}.html`
 
 Give the agent the HTML template `.claude/context/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
 
@@ -284,15 +294,19 @@ Each section writes one object into the assessment data (Section 5). Every table
   no PHP change to assess and skip PHPStan. Otherwise:
   1. Write the two config files it lists under `var/commerce-upgrade/tools/phpstan/`; the install needs that
      directory to exist. Always use these generated configs; a project `phpstan.neon` is never used.
-  2. Run its steps in order through the verified container prefix. `install` is the exact command
+  2. Run its steps in order. `install` and `version` use the verified container prefix; `baseline`, `current`
+     and `target` (`viaRunner`) use `uct_runner.py ... -- phpstan <step>` in the same PHP 8.4+ runner image as
+     the UCT scan (same `--image`/`--from-container`), never the project container: an older project PHP
+     (for example 7.4) cannot parse target-PHP code such as enums and PHPStan crashes with an internal error.
+     `install` is the exact command
      and directory named in the single run notice and approval of `/upgrade-hop` Phase 1: no version constraint (Composer picks the
      latest stable release the container's PHP supports) and run every time so an outdated copy
      is updated. `version` records the resolved version in the report; never state a fixed one. A
      release that cannot emulate the target PHP (for example target 8.5 needs PHPStan 2.1.32 or
      newer) means `NOT ASSESSED` with that reason.
   3. `baseline` captures every issue that already exists at the current PHP. The `current` and
-     `target` steps print JSON on stdout; save it to the file named in `saveStdoutTo` (for example with
-     `sh -c '… > file'` inside the container). Exit code 1 with findings is expected; only a crash or a
+     `target` steps write their JSON to the file named in `writesTo` themselves (the runner has no network,
+     mounts the project read-only and writes only the PHPStan tool directory). Exit code 1 with findings is expected; only a crash or a
      missing/invalid JSON file is a failed run.
   4. Run its `thenRun` command, `assess_tools.mjs phpstan-diff <current.json> <target.json>`. It drops
      non-ignorable target messages that also occur at the current PHP (a baseline cannot hold those) and
@@ -436,9 +450,21 @@ Composer would actually install alongside the target Commerce version, not the i
    `var/commerce-upgrade/tools/resolve/src/<vendor>/<name>`. Fetched code is untrusted and is never executed.
    Through the existing routine procedures, run UCT for the hop's version pair against that
    directory (critical-only differential) and PHPStan with the generated target-`phpVersion`
-   config (see 3.1) only when the target PHP differs from the current PHP. Record `uct.critical` and
-   `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged). A scan that
-   cannot run stays `Not assessed` with its reason; it is never reported as clean.
+   config (see 3.1) only when the target PHP differs from the current PHP:
+   - UCT: `capture_uct.py ... --mode file -- python3 uct_runner.py ... upgrade:check
+     var/commerce-upgrade/tools/resolve/src/<vendor>/<name> --coming-version=<target> --min-issue-level=critical`
+     (the runner accepts that package directory as the scan target), then
+     `assess_tools.mjs uct-count <raw capture>` gives `uct.critical`. The capture overwrites
+     `upgrade-findings.json`, so count each package before the next scan.
+   - PHP: the `packageSteps` of `phpstan-plan` (`phpstan package-current|package-target <dir>`), then
+     `phpstan-diff <current.json> <target.json> --subtract-all` gives `php.findings`.
+   Record `uct.critical` and `php.findings` per package (`php.status: NOT_NEEDED` when PHP is unchanged).
+   Cell wording: `Compatible` and `Same PHP` are shown as the badge alone. A count is added only when it is above zero
+   (`Issues` + "N critical" or "N findings"); never print "(0 critical)" or "(0 findings)" next to `Compatible`, and
+   never list a zero count in the row's complexity reason.
+   A scan that cannot run is recorded as `{status: "NOT_RUN", reason: "<why>"}`: the row stays `Not assessed`
+   with that reason and is never reported as clean. A resolved row that is neither analysed nor given a
+   reason fails `validate --require-summary` (`analysisUnexplained`); fetch and scan it, or record the reason.
 3. **Combine.** Save the resolve output plus the per-package maps (`uct`, `php`) to
    `context/upgrade-findings-third-party.json` and run
    `node .claude/scripts/assess_tools.mjs third-party <projectDir> --php <targetPhp>
@@ -450,6 +476,23 @@ Composer would actually install alongside the target Commerce version, not the i
    findings -> `REVIEW`; resolvable but not analysed -> `REVIEW`/`UNKNOWN`; `KEEP`,
    `UPGRADE_MINOR` and `UPGRADE_MAJOR` require a clean UCT/PHP analysis of the target release.
    `validate` rejects a pass decision that rests on resolution alone.
+
+   **Rating, resolution and compatibility (rules the helper applies).**
+   - A package with a Composer-resolved target release is always rated Low, Medium or High, even before its code is
+     analysed (the `reason` says why: major version jump, installed release excludes the target PHP, dev branch,
+     modified in place or sensitive, otherwise Medium until analysis confirms it). `UNKNOWN` is only for an unresolved
+     package or insufficient evidence, and `validate` rejects `UNKNOWN` on a resolved row.
+   - Each row has a `compatibility` label that keeps resolution and compatibility apart: `Resolved, not confirmed`
+     (resolved, analysis missing), `Confirmed compatible` (resolved and every required UCT/PHP analysis is clean),
+     `Findings`, or `Unresolved`. `validate` rejects `Confirmed compatible` that the evidence does not support, and a
+     pass decision resting on resolution alone. The report shows this label next to the Target version.
+   - UCT/PHP analysis scope per package type: metapackages and language packs need neither; a plain library with no
+     Magento dependency needs PHP only; every other package (modules, themes, unknown types) needs both. A
+     not-required analysis is `Not required` with the row's `analysisNote`; `Not assessed` appears only when analysis
+     was required but impossible and always carries `notAssessedReason`.
+   - Every unresolved package carries a `followUp`: supply the vendor repository or Composer credentials (never read by
+     the agent), get vendor confirmation of a compatible release, or re-run the resolution; the report prints it as the
+     next step. `validate` rejects an unresolved row without one.
 
 Then apply `marketplace-extension-analysis` for release-level compatibility evidence (a failed
 Step 1b probe leaves the package `UNKNOWN`), and assign exactly one decision per package. Output
@@ -514,12 +557,39 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
   decide on the client's behalf. Propose removing unused modules and extensions before upgrading.
 - Keep finding counts as separate columns (Commerce API layer vs. PHP language layer);
   do not sum them, because one fix can resolve both.
+- **What the counts mean.** `uctFindings` is the number of critical UCT differential findings (target vs current)
+  recorded for the module in chapter 1.2; `phpFindings` is the number of PHP-target findings for it in chapter 1.1. They
+  are derived from those rows by the `module` field (`node .claude/scripts/assess_tools.mjs module-findings <file>`),
+  not typed by hand, and `validate` rejects a row whose counts differ. The report states this under the chapter title.
+- **Navigation.** Each non-zero count in the Findings cell links to chapter 1 and filters the matching findings table
+  to that module (`goToFindings`; needs `data-module` on every row of the 1.1 and 1.2 tables). Without script support
+  the cell text names the table ("see 1.1 PHP, filter Module").
+- **Rating consistency.** A High or Medium module with no UCT/PHP findings is investigated: either correct the rating or
+  record `ratingBasis` (for example business logic, schema or integration code that needs review, or `sensitive: true`
+  after human confirmation); `validate` fails otherwise. Every row's `comment` states the rating in terms of its findings
+  and must not say "no issues" when there are findings. Name only counts above zero, with what they are (for example
+  "2 PHP 8.5 findings (parameter.implicitlyNullable), mechanical fixes"); never write a zero count such as
+  "0 UCT critical finding(s)" or "0 PHP 8.5 finding(s)", and never repeat "both scans completed" (chapter 6 states the
+  evidence limits once). A row with no findings gets `No issues found` for a Low rating, or the `ratingBasis` for High or
+  Medium (for example "Rated High: own schema plus logging of SAP payloads"). `validate` rejects zero-count wording.
+- **Zero rows.** Only modules rated Low with a completed UCT and PHP scan and 0 findings are rendered collapsed behind
+  "Show N Low-rated modules with no findings" (`zero-row` class); `module-findings` lists exactly these in `collapse`.
+  Never collapse a High or Medium module, or any module whose UCT or PHP result is "Not assessed" (an unscanned module
+  is not a zero): those rows need attention and stay visible. Collapsed rows still print and stay in the data file.
+- **Dependencies.** The Dependencies column shows `dependsOn` and `requiredBy` from the helper (module.xml sequence).
+- **Coverage.** `sections.phpCompatibility.coverage` is `{ reviewedModules, unreviewedDependencies: [{ module,
+  dependedOnBy, reason }] }`. Every custom module with findings is in `reviewedModules`; a module depended on but outside
+  `app/code` (third-party) is an unreviewed dependency with the reason it was not reviewed as custom code. The two lists
+  are disjoint and every custom module is in one of them. Chapter 1.3 renders it so reviewed code and unreviewed
+  dependencies are visibly separate (`validate` enforces it).
 
 ### 3.7 Patches
 
 Collect the local inventory first with the read-only helper
-`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]`.
-It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] --resolution context/upgrade-findings-third-party.json`.
+Always pass the chapter 3.5 resolution file: the Cloud Patches and Quality Patches target versions come from
+it (`magento/magento-cloud-patches` and `magento/quality-patches` are kept in the resolved set), so 5.1 never
+contradicts chapter 3. It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
 table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
 catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package
@@ -587,6 +657,15 @@ Actions: `KEEP`, `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK
 as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WITH_NEWER_PATCH`,
 `UPGRADE_PACKAGE` (delivered by a package that updates with the upgrade), `REVIEW`.
 
+- **Report structure (chapter 5).** The helper also returns `packages`, `customHotfixes`, `obsolete` and `verification`:
+  - `packages`: current and target version of `magento/magento-cloud-patches` and `magento/quality-patches` (the target
+    from the Composer resolution file passed with `--resolution`; unresolved says so and why). Individual core patches
+    those packages apply are not listed in the report; their rows stay in the data file with `delivery: 'package'`.
+  - `customHotfixes`: local M2 hotfixes and `extra.patches`, listed separately with the changes required for the target.
+  - `obsolete`: custom patches fixed in core or superseded (QPT range, `replacedWith`, reverse dry-run), flagged `REMOVE`
+    or `REPLACE` with the basis.
+  - `verification`: ordered steps to confirm patch status (`vendor/bin/magento-patches status`, `git apply --check` of
+    each local patch against the target tree, re-check after the upgrade).
 - Add a one-line summary below the table (count per recommendation and per validation
   outcome; for example "Of N patches, X can be dropped, Y are delivered by the upgraded Cloud
   package, Z are replaced by a vendor release, K are kept and rebased, and W need rework") and
@@ -647,11 +726,14 @@ only):
 {
   "schemaVersion": 1,
   "generatedOn": "YYYY-MM-DD",
+  "toolkitVersion": "X.Y.Z (from toolkit-version; required with validate --require-summary)",
+  "report": { "version": 1, "file": ".claude/reports/upgrade-assessment-YYYY-MM-DD-v1.html (from report-path)" },
   "project": { "name": "...", "hostingProfile": "cloud|on-premises", "edition": "..." },
   "versions": { "from": "...", "to": "...", "hops": [] },
   "audience": [],
   "sections": {
-    "phpCompatibility": { "targetPhp": "...", "status": "assessed|not-assessed", "rows": [] },
+    "phpCompatibility": { "targetPhp": "...", "status": "assessed|not-assessed", "rows": [],
+                          "coverage": { "reviewedModules": [], "unreviewedDependencies": [] } },
     "commerceCompatibility": { "status": "assessed|not-assessed", "reason": "...",
                                "scanMode": "ignore-current-flag|baseline-target-diff",
                                "baselineRun": "... (null in ignore-current-flag mode)",
@@ -661,7 +743,7 @@ only):
     "core": { "considerations": [], "methodology": [] },
     "thirdParty": { "rows": [], "modifiedVendorDiff": [], "clientInputs": [] },
     "customModules": { "rows": [], "removalCandidates": [] },
-    "patches": { "rows": [], "summary": "..." },
+    "patches": { "rows": [], "summary": "...", "packages": [], "customHotfixes": [], "obsolete": [], "verification": [] },
     "composer": { "changes": [], "devDependencies": [] },
     "delivery": { "phases": [], "risks": [], "clientDecisions": [], "branching": [] }
   },
@@ -699,7 +781,11 @@ Read-only helper (routine scope, dependency-free, no network): `node .claude/scr
   preserved. Raw findings without validated identity fields are rejected.
 - `rollup <upgrade-assessment.json>` recomputes the complexity counts and patch-action totals and
   derives the per-area and overall complexity `summary` (Section 1.6) from the recorded rows.
-- `validate <upgrade-assessment.json> [--require-summary]` rejects effort/duration fields, invalid enums, missing reasons, count mismatches, `UNKNOWN` rows without `gaps` and a `complexitySummary` whose tiers differ from the rows. `complexitySummary` stays optional for older data files; `--require-summary` additionally fails when it is absent, and is mandatory before generating any new assessment report.
+- `validate <upgrade-assessment.json> [--require-summary]` rejects effort/duration fields, invalid enums, missing reasons, count mismatches, `UNKNOWN` rows without `gaps` and a `complexitySummary` whose tiers differ from the rows. `complexitySummary` stays optional for older data files; `--require-summary` additionally fails when it is absent or `toolkitVersion` is missing, and is mandatory before generating any new assessment report. It also checks custom-module counts, rating/comment consistency and coverage (3.6), and the third-party resolution rules (3.5).
+- `module-findings <upgrade-assessment.json>` prints per-module UCT/PHP counts derived from the rows plus the suggested
+  `coverage` (reviewed modules and unreviewed dependencies).
+- `toolkit-version <projectDir>` and `report-path <projectDir> --date YYYY-MM-DD` give the installed Toolkit version (exit 2
+  unless it is a supported consumer installation) and the next versioned report path with the history of earlier reports.
 - `uct-prerequisite <live-probe-results.json>` classifies live help/version exit codes and
   the human installation/incomplete-report outcome; it never runs probes or installs tools.
 
@@ -712,7 +798,13 @@ The `commerce-documentation-engineer` agent composes one document-only HTML file
 file (no external CDN, no cost/effort figures), using the **Document report persistence handoff**
 in `write-scope` when child writes are unavailable. The parent verifies read-back before
 reporting it as saved:
-- HTML: `.claude/reports/upgrade-assessment-{date}.html`
+- HTML: `.claude/reports/upgrade-assessment-{date}-v{N}.html`
+
+**Versioned reports.** Every run writes a new file: `report-path` returns the next `-v{N}` for the date (a pre-versioning
+`upgrade-assessment-{date}.html` counts as v1), and a report is never overwritten or deleted. The header shows
+`Report v{N} · Toolkit v{X.Y.Z}` (`{{REPORT_VERSION}}`, `{{TOOLKIT_VERSION}}`) and `{{PREVIOUS_REPORT}}` links the previous
+report from `report-path`'s `previous` (with the Toolkit version that produced it), so reports from different
+installations can be compared. Record `toolkitVersion` and `report` in the data file.
 
 Start from `.claude/context/upgrade-assessment-template.html` and follow `report-branding`'s
 "Shared HTML layout" and branding rules (title metadata with the report status in the header meta line; no evidence-status banner and no
@@ -760,7 +852,10 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    compatibility, UCT critical-only differential (`# | Severity | UCT Code | Module | Domain |
    File:Line | Issue`) with a short legend of critical codes. Precede it with a boundary
    note (version pair, scan mode, critical-only scope) and a domain summary table
-   (`Domain | Findings | Highest severity`), counted from the same rows.
+   (`Domain | Findings | Highest severity`), counted from the same rows. Add 1.3 Review coverage
+   (`Module | Coverage | Detail`): reviewed custom modules and, separately, unreviewed dependencies with the reason.
+   Every finding row carries `data-module` so chapter 4 counts can filter it; `{{COUNTS_EXPLANATION}}` states what the UCT
+   and PHP counts represent.
 2. **Cloud Services Upgrade** (Cloud profile) or **Platform Services Upgrade** (every other
    profile) — `Service | Current Version | Upgrade Version | Complexity | Comments`, a brief per-service
    list and the system-requirements and lifecycle-policy links. Only the Cloud profile adds
@@ -789,10 +884,15 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    version Composer can install alongside the target Commerce version. Method bullets state that
    target releases were resolved with the target PHP platform override and analysed (UCT,
    PHPStan), and the decision legend. Never present a resolved version as compatible unless its
-   UCT/PHP columns say so; unanalysed packages show `Not assessed` with the reason.
-4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required |
-   Target Compatible | Findings (UCT/PHP) | Complexity | Comments`, with a short legend. Purpose is the AI-generated business-capability summary from 3.6, never a component list.
-5. **Patches Compatibility** — `# | Patch | Type | Target | Purpose | Fixed in <target> |
+   UCT/PHP columns say so; show the row's `compatibility` label ("Resolved, not confirmed" or "Confirmed compatible")
+   under the Target version. `Not assessed` always carries `notAssessedReason`; an analysis the package type does not
+   need reads `Not required` with the `analysisNote`. Unresolved packages print their `followUp` as the next step.
+4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required | Dependencies |
+   Target Compatible | Findings (UCT/PHP) | Complexity | Comments`, with a short legend and the counts explanation. Purpose is the AI-generated business-capability summary from 3.6, never a component list. Non-zero counts link to and filter the chapter 1 findings; zero-finding rows are collapsed behind a toggle (3.6).
+5. **Patches Compatibility** — sub-sections 5.1 Cloud Patches and Quality Patches packages (current and target
+   version; individual core patches are not listed), 5.2 custom M2 hotfixes (the table below), 5.3 obsolete patches
+   flagged REMOVE/REPLACE, 5.4 verify patch status (steps from `verification`). The 5.2 table is
+   `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Complexity | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary
    per recommendation and validation outcome, the validation environment and limitations, and
    a short "How to assess patches" list. For a non-Cloud source, leave out Cloud-only patch rows and

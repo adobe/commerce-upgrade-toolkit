@@ -93,11 +93,19 @@ th { background: #fafafa; font-size: 12px; text-transform: uppercase; letter-spa
 .subhead { font-size: 14px; font-weight: 700; margin: 18px 0 4px 0; }
 code { background: #f1f1f1; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
 footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report-muted); }
+a.count-link { color: var(--brand-accent); font-weight: 600; text-decoration: underline; cursor: pointer; }
+.compat-label { display: block; font-size: 11.5px; color: var(--report-muted); margin-top: 2px; }
+.next-step { display: block; font-size: 12px; margin-top: 3px; color: #92400e; }
+.zero-toggle { border: 1px solid var(--report-border); background: var(--report-surface); padding: 4px 10px; border-radius: 5px; font-size: 12px; cursor: pointer; margin: 8px 0; }
+tr.zero-row { display: none; }
+table.show-zero tr.zero-row { display: table-row; }
+tr.flash { outline: 2px solid var(--brand-accent); }
 @page { size: A4; margin: 14mm; }
 @media print {
   .tabs, .filters { display: none !important; }
   .tab-content { display: block !important; border: none; padding: 12px 0; }
-  tr.row-hidden, tbody tr { display: table-row !important; }
+  tr.row-hidden, tbody tr, tr.zero-row { display: table-row !important; }
+  .zero-toggle { display: none !important; }
   body { font-size: 10pt; background: #fff; }
   thead { display: table-header-group; }
   tr { break-inside: avoid; }
@@ -109,7 +117,10 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
 <div class="header">
   <h1>Adobe Commerce Upgrade Assessment <span class="pill">{{FROM_VERSION}} → {{TO_VERSION}}</span></h1>
 {{HEADER_META_LINES}}
-  <div class="meta">Report date: {{REPORT_DATE}} · Toolkit v{{TOOLKIT_VERSION}}</div>
+  <div class="meta">Report date: {{REPORT_DATE}} · Report v{{REPORT_VERSION}} · Toolkit v{{TOOLKIT_VERSION}}</div>
+  <!-- {{PREVIOUS_REPORT}}: "Previous report: <a href="{file name}">v{N} (Toolkit v{X.Y.Z})</a>" from report-path's `previous`,
+       or "First report for this date" when there is none. Earlier reports are never overwritten or deleted. -->
+  <div class="meta">{{PREVIOUS_REPORT}}</div>
   <div class="meta"><strong>{{REPORT_STATUS}}</strong> — Pre-upgrade compatibility assessment (customer-facing, read-only)</div>
 </div>
 
@@ -150,6 +161,7 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   <div class="tab-content active">
     <h2>1. Code Compatibility Assessment</h2>
     <div class="area-complexity">{{CODE_AREA_COMPLEXITY}}</div>
+    <p class="intro" id="count-help">{{COUNTS_EXPLANATION}}</p>
     <div class="subhead">1.1 PHP target version compatibility</div>
     {{PHP_METHOD_NOTE}}
     <div class="filters" data-table="php-table">{{PHP_FILTERS}}</div>
@@ -159,6 +171,10 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <table id="uct-domain-table"><thead><tr><th>Domain</th><th>Findings</th><th>Highest severity</th></tr></thead><tbody>{{UCT_DOMAIN_ROWS}}</tbody></table>
     <div class="filters" data-table="uct-table">{{UCT_FILTERS}}</div>
     <table id="uct-table"><thead><tr><th>#</th><th>Severity</th><th>UCT Code</th><th>Module</th><th>Domain</th><th>File:Line</th><th>Issue</th></tr></thead><tbody>{{UCT_ROWS}}</tbody></table>
+    <div class="subhead">1.3 Review coverage</div>
+    <!-- From sections.phpCompatibility.coverage (node assess_tools.mjs module-findings): reviewed custom modules, then
+         dependencies this scan did not review, each with the reason and the modules that depend on it. -->
+    <table id="coverage-table"><thead><tr><th>Module</th><th>Coverage</th><th>Detail</th></tr></thead><tbody>{{COVERAGE_ROWS}}</tbody></table>
   </div>
 
   <div class="tab-content">
@@ -177,7 +193,13 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
     <table id="thirdparty-table" class="fixed"><colgroup><col style="width:3%"><col style="width:20%"><col style="width:7%"><col style="width:11%"><col style="width:9%"><col style="width:11%"><col style="width:9%"><col style="width:9%"><col style="width:21%"></colgroup><thead><tr><th class="nw">#</th><th>Package <small>(Purpose &middot; Domain)</small></th><th class="nw">Installed</th><th>Target (resolved by Composer)</th><th>Composer</th><th>Commerce (UCT)</th><th>PHP</th><th>Decision</th><th>Complexity <small>(Evidence)</small></th></tr></thead><tbody>{{THIRDPARTY_ROWS}}</tbody></table>
     <!-- Row cells: Package = name + small "Purpose · Domain" line; Target = version badge, or a short "Not resolved" badge
          with a numbered footnote in {{THIRDPARTY_NOTES}} (never the long reason in the cell); Composer/Commerce (UCT)/PHP =
-         composerCompat/commerceCompat/phpTargetCompat with UCT critical and PHP finding counts; Decision as a badge;
+         composerCompat/commerceCompat/phpTargetCompat; a UCT or PHP cell with `Issues` adds its count ("N critical" / "N findings"), while a
+         `Compatible` cell is the badge alone, never "(0 critical)" or "(0 findings)" (the badge already says there are none); Decision as a badge;
+         "Resolved" is not "compatible": show the row's `compatibility` as a .compat-label under the Target version ("Resolved, not
+         confirmed" | "Confirmed compatible" | "Findings" | "Unresolved"). A UCT or PHP cell reads "Not required" with the
+         row's analysisNote, or "Not assessed" with notAssessedReason; it never shows a bare "Not assessed". For an unresolved or
+         unconfirmed package print the row's followUp as a .next-step line in the Decision cell. Complexity is Unknown only
+         when unresolved or the evidence is insufficient, and the reason is printed.
          Evidence as a small muted line under Complexity (Low|Medium|High|Unknown badge from the row complexity). data-decision on each <tr> drives the filter chips. -->
     {{THIRDPARTY_NOTES}}
   </div>
@@ -185,16 +207,37 @@ footer { text-align: center; padding: 22px; font-size: 12px; color: var(--report
   <div class="tab-content">
     <h2>4. Custom Modules Compatibility</h2>
     <div class="area-complexity">{{CUSTOM_AREA_COMPLEXITY}}</div>
+    <p class="intro">{{COUNTS_EXPLANATION}}</p>
     <div class="filters" data-table="custom-table">{{CUSTOM_FILTERS}}</div>
-    <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
+    <!-- Findings cell: <a class="count-link" onclick="goToFindings('uct-table','module','Vendor_Module')">{uct}</a> /
+         <a class="count-link" onclick="goToFindings('php-table','module','Vendor_Module')">{php}</a> (a zero is plain text).
+         Only Low-rated rows with a completed scan and 0 UCT / 0 PHP findings get class="zero-row" (the `collapse` list of
+         `module-findings`); never a High or Medium row and never a row whose UCT/PHP result is Not assessed. {{CUSTOM_ZERO_COUNT}}
+         is how many there are. Comments explain the rating in terms of the findings and match them: name only counts above zero (never
+         "0 UCT critical finding(s)" or "0 PHP finding(s)"), "No issues found" for a Low row with none, and the ratingBasis
+         for a High or Medium module with none. Dependencies = dependsOn (module.xml sequence) and requiredBy. -->
+    <table id="custom-table"><thead><tr><th>#</th><th>Modules</th><th>Domain</th><th>Purpose</th><th>Status</th><th>Required</th><th>Dependencies</th><th>Target Compatible</th><th>Findings (UCT/PHP)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{CUSTOM_ROWS}}</tbody></table>
+    <button class="zero-toggle" type="button" onclick="toggleZero('custom-table', this)">Show {{CUSTOM_ZERO_COUNT}} Low-rated modules with no findings</button>
     {{CUSTOM_NOTES}}
   </div>
 
   <div class="tab-content">
     <h2>5. Patches Compatibility</h2>
     <div class="area-complexity">{{PATCH_AREA_COMPLEXITY}}</div>
+    <div class="subhead">5.1 Cloud Patches and Quality Patches packages</div>
+    <!-- From the patches helper `packages`: current and target version of magento/magento-cloud-patches and
+         magento/quality-patches. Individual core patches those packages apply are NOT listed. A missing target prints
+         the row's note. -->
+    <table id="patch-packages-table"><thead><tr><th>Package</th><th>Current</th><th>Target</th><th>Note</th></tr></thead><tbody>{{PATCH_PACKAGE_ROWS}}</tbody></table>
+    <div class="subhead">5.2 Custom M2 hotfixes and project patches (changes required for the target)</div>
     <div class="filters" data-table="patch-table">{{PATCH_FILTERS}}</div>
     <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
+    <div class="subhead">5.3 Obsolete patches</div>
+    <!-- From the patches helper `obsolete`: custom patches now fixed in core or superseded, flagged REMOVE or REPLACE. -->
+    <table id="patch-obsolete-table"><thead><tr><th>Patch</th><th>Flag</th><th>Basis</th></tr></thead><tbody>{{PATCH_OBSOLETE_ROWS}}</tbody></table>
+    <div class="subhead">5.4 Verify patch status</div>
+    <!-- From the patches helper `verification`: ordered steps, each with its command and what it proves. -->
+    <ol>{{PATCH_VERIFICATION_STEPS}}</ol>
     {{PATCH_NOTES}}
   </div>
 
@@ -233,6 +276,29 @@ function showTab(i) {
   document.querySelectorAll('.tab-content').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });
   document.querySelectorAll('.tab-btn').forEach(function (el, idx) { el.classList.toggle('active', idx === i); });
 }
+// A count in the custom-module table opens chapter 1 and filters its findings table to that module.
+function goToFindings(tableId, key, value) {
+  showTab(0);
+  var table = document.getElementById(tableId);
+  var bar = document.querySelector('.filters[data-table="' + tableId + '"]');
+  if (!table) return;
+  if (bar) {
+    Object.keys(bar.dataset).forEach(function (k) { if (k.indexOf('f_') === 0) bar.dataset[k] = 'ALL'; });
+    bar.querySelectorAll('.filter-btn').forEach(function (b) { b.classList.remove('active'); });
+  }
+  table.querySelectorAll('tbody tr').forEach(function (row) {
+    var match = row.getAttribute('data-' + key) === value;
+    row.style.display = match ? '' : 'none';
+    row.classList.toggle('flash', match);
+  });
+  table.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+}
+function toggleZero(tableId, btn) {
+  var table = document.getElementById(tableId);
+  var open = table.classList.toggle('show-zero');
+  btn.textContent = open ? 'Hide modules with no findings' : btn.getAttribute('data-label');
+}
+document.querySelectorAll('.zero-toggle').forEach(function (b) { b.setAttribute('data-label', b.textContent); });
 // Filter bar markup: <div class="filter-group"><span>SEVERITY:</span>
 //   <button class="filter-btn active" onclick="setFilter(this,'severity','ALL')">ALL</button> ...</div>
 function setFilter(btn, key, value) {

@@ -63,7 +63,7 @@ Write to `.claude/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
 **Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
 assessment data and the assessment HTML template (five chapters plus the Expert Analysis tab). Write only
-`.claude/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
+`.claude/reports/upgrade-assessment-{date}-v{N}.html` (the path the orchestrator passes from `report-path`; never overwrite an earlier report); do not generate PDF, DOCX or
 Markdown exports.
 
 **Deploy-prep runbook report** (dispatched from the Deploy phase of `/upgrade-hop-execute`): Build the

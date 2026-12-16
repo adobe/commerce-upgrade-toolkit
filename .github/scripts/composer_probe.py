@@ -222,8 +222,9 @@ def read_manifest(root):
 def third_party_requirements(manifest):
     require = manifest.get("require")
     require = require if isinstance(require, dict) else {}
+    # The Cloud Patches package is resolved too (not as a third-party row) so the report can show its target version.
     names = sorted(name for name in require if isinstance(name, str) and PACKAGE.match(name)
-                   and not CORE_PACKAGE.match(name))
+                   and (not CORE_PACKAGE.match(name) or name == "magento/magento-cloud-patches"))
     return names[:MAX_RESOLVE_PACKAGES]
 
 
