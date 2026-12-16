@@ -65,6 +65,16 @@ Locate DB/search/broker in captured list; approved actual versions, not image ta
 Verify DB server separately from client; search/broker through confirmed service queries.
 Plain uses approved host checks, not another Docker listing. Unverified/unreachable = unknown.
 
+**Cloud upgrade evidence is separate from the local validation runtime.** For Cloud service
+planning, use reviewed non-secret project declarations: PHP `type` and any declared Composer
+build dependency in `.magento.app.yaml`, and its `relationships` mapped to service
+types/versions in `.magento/services.yaml`. Label them project-declared, not live-verified,
+and compare them with the Adobe Commerce on Cloud infrastructure system-requirements matrix
+for the exact target release, distinguishing required from recommended versions. Keep local
+container/host measurements and image hints separate; they cannot fill missing Cloud
+declarations or justify a Cloud `upgrade` / `migration` / `none` decision. Missing/unreadable
+Cloud fields stay `UNKNOWN`; `.magento.env.yaml` tuning is not service-version evidence.
+
 ### Step 2b — Is `var/` shared with the host?
 
 Check once and record `varSharedWithHost` in state. Write a marker under the project's `var/` from the
@@ -129,7 +139,11 @@ Absent vars + Cloud edition → `cloudRuntimeDetected: false`, name
 `n/a — Cloud edition package, not running on Cloud/Cloud-parity infra`.
 Absent vars + non-Cloud edition → false/n/a, not an error.
 Present vars + non-Cloud package → mismatch requiring review, not silent precedence.
-Read `.magento.app.yaml` top-level `name:` only when present as `cloudTemplateName`.
+Read reviewed non-secret `.magento.app.yaml` fields when present: top-level `name:` as
+`cloudTemplateName`, PHP `type`, any declared Composer build dependency, and `relationships`.
+Map relationships to reviewed service types/versions in `.magento/services.yaml` for Cloud
+service planning; keep these project declarations separate from live runtime identity and
+local validation-runtime versions. Do not read or emit credential-bearing fields.
 Mismatch with live application name goes in `envMismatches`; retain live reported identity.
 Reference:
 https://experienceleague.adobe.com/en/docs/commerce-cloud-service/user-guide/configure/env/stage/variables-cloud

@@ -362,6 +362,32 @@ Each section writes one object into the assessment data (Section 5). Every table
 
 ### 3.3 Platform and cloud services
 
+- **Cloud manifest collection is a required assessment step**, not an optional limitation
+  note. Before composing Cloud service rows, read the reviewed non-secret fields of
+  `.magento.app.yaml` and `.magento/services.yaml` through the approved contained-source
+  procedure; review applicable non-secret `.magento.env.yaml` tuning separately. Record each
+  file as reviewed, absent, unreadable, or not read, with the specific reason. Missing
+  source-read permissions or a reviewed secret-free snapshot must not be bypassed.
+  If blocked, continue independent assessment and give a concrete handoff: the project
+  maintainer supplies an approved non-secret manifest extract or restores the approved read
+  path; DevOps maps application relationships to declared services and compares them with the
+  exact target Cloud requirements. Closure evidence is the reviewed manifest fields and the
+  cited target Cloud matrix. Do not report absent when no read/existence check established
+  absence, or report manifests reviewed when only local containers were inspected.
+  The Cloud Services chapter and Expert Analysis evidence matrix must agree on sources,
+  collection status, reasons and follow-up. Local PHP matching target PHP is not evidence
+  that the Cloud project's declared PHP is unchanged; use the reviewed project declaration
+  for that Cloud comparison and keep tool-runtime facts separate.
+- For a Cloud upgrade, compare project-declared Cloud versions with the **Adobe Commerce on
+  Cloud infrastructure** system-requirements matrix for the exact target release, not the
+  on-premises matrix or local Docker stack. Read PHP `type` and any declared Composer build
+  dependency from `.magento.app.yaml`; map its `relationships` to service types/versions in
+  `.magento/services.yaml`. Use only reviewed non-secret fields and label these versions
+  **project-declared**, not live-verified. Missing/unreadable declarations stay `UNKNOWN`;
+  local containers, image tags, host binaries and `.magento.env.yaml` tuning cannot substitute
+  for them. Keep local validation-runtime facts separate. Determine `upgrade` / `migration` /
+  `none` from Cloud declarations versus target Cloud requirements, distinguishing recommended
+  from required versions.
 - Retrieve the supported service versions for the target (PHP, Composer, database, search
   engine, message queue, cache/session store) from the official system-requirements and
   lifecycle pages (allowlist in `websearch-scope`; link both as sources). Record URL, retrieval
@@ -387,6 +413,19 @@ key considerations, and the methodology (pre-checks and backups, data integrity,
 customization retention, post-upgrade testing). Link to the official release notes.
 
 ### 3.5 Third-party (Composer/vendor) modules
+
+**Cloud metapackage constraint evidence.** For Cloud projects, collect the root
+`magento/magento-cloud-metapackage` constraint, locked metapackage and installed Commerce
+product versions separately, proposed target constraint, and target-resolution evidence for
+the correct edition. Verify the metapackage/product requirements and ECE-tools/patch-package
+constraints together using approved metadata/resolution evidence. A product-only resolution
+does not establish Cloud metapackage compatibility; if the available helper cannot assess the
+Cloud constraint, record the limitation and exact human verification needed, not an invented
+successful resolution. Version divergence is informational, not automatically a conflict.
+Show a compact Cloud prerequisite check in this chapter, with unresolved actions in the
+consolidated register; never infer an exact target constraint from memory. Cite reviewed
+official upgrade guidance, starting with:
+https://experienceleague.adobe.com/en/docs/commerce-operations/upgrade-guide/prepare/prerequisites
 
 First collect local evidence with the read-only helper (no network, no install):
 `node .claude/scripts/assess_tools.mjs third-party <projectDir> [--php 8.5.0] [--assessment <file>]`.
@@ -600,9 +639,10 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 
 Collect the local inventory first with the read-only helper
 `node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] --resolution context/upgrade-findings-third-party.json`.
-Always pass the chapter 3.5 resolution file: the Cloud Patches and Quality Patches target versions come from
-it (`magento/magento-cloud-patches` and `magento/quality-patches` are kept in the resolved set), so 5.1 never
-contradicts chapter 3. It reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+Always pass the chapter 3.5 resolution file. Its Cloud Patches and Quality Patches versions are
+Composer-resolved candidates, not lifecycle-confirmed targets. Determine each target from the
+package release lifecycle and target Commerce compatibility before reporting it as confirmed;
+keep chapter 3 and chapter 5.1 consistent. The helper reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
 table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
 catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package
@@ -611,6 +651,18 @@ and installed version, purpose, upstream ID, `qpt` lifecycle metadata, `validati
 verdict. Rows also carry `purposeSource` (`qpt`, `readme`, `patch-header`, `diff-analysis`,
 `composer-description`, `package`) and, for local patches, `purposeEvidence` (header comment,
 touched files and symbols, added/removed line counts, README reason).
+
+**Package target lifecycle (Cloud Patches and Quality Patches).** For each package, review
+official package release notes and target-Commerce support, required patch availability,
+deprecated/replaced IDs and prerequisites. Record the source URL, retrieval date, content hash
+and selection basis. Do not copy the installed version or assume the newest package is
+compatible. An unchanged target requires the same evidence. If lifecycle evidence or resolution
+is missing/conflicting, display `UNKNOWN` with the candidate and blocker in Note. A scratch-only
+advisory exception remains unconfirmed and never proves lifecycle support. Use the selected
+target QPT catalog for patch-ID lifecycle checks; an older installed catalog cannot confirm
+the target. Retrieve and review official references through `websearch-scope`:
+- Cloud patching: https://experienceleague.adobe.com/en/docs/commerce-cloud-service/user-guide/develop/upgrade/apply-patches
+- QPT release notes: https://experienceleague.adobe.com/en/docs/commerce-operations/tools/quality-patches-tool/release-notes
 
 **QPT metadata (`patches-info.json`)** is the data source of the official Quality Patches
 page. Use it for: description/purpose, categories and components, the `releases` the patch is
@@ -675,8 +727,11 @@ as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WIT
 `UPGRADE_PACKAGE` (delivered by a package that updates with the upgrade), `REVIEW`.
 
 - **Report structure (chapter 5).** The helper also returns `packages`, `customHotfixes`, `obsolete` and `verification`:
-  - `packages`: current and target version of `magento/magento-cloud-patches` and `magento/quality-patches` (the target
-    from the Composer resolution file passed with `--resolution`; unresolved says so and why). Individual core patches
+  - `packages`: current and lifecycle-confirmed target version of `magento/magento-cloud-patches` and
+    `magento/quality-patches`. The helper's target from `--resolution` is a candidate until the
+    lifecycle review above is complete. Chapter 5.1 retains `Package | Current | Target | Note`:
+    show the confirmed target or `UNKNOWN`, with lifecycle evidence/selection basis or the
+    candidate and blockers in Note. Individual core patches
     those packages apply are not listed in the report; their rows stay in the data file with `delivery: 'package'`.
   - `customHotfixes`: local M2 hotfixes and `extra.patches`, listed separately with the changes required for the target.
   - `obsolete`: custom patches with an evidence-backed removal or replacement recommendation, flagged `REMOVE`
@@ -904,6 +959,13 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    UCT/PHP columns say so; show the row's `compatibility` label ("Resolved, not confirmed" or "Confirmed compatible")
    under the Target version. `Not assessed` always carries `notAssessedReason`; an analysis the package type does not
    need reads `Not required` with the `analysisNote`. Unresolved packages print their `followUp` as the next step.
+   Include the constructive status legend from `report-branding` and reference the single
+   consolidated action register in Expert Analysis (6.6), rather than a separate follow-up table.
+   Put the specific reason/action next to the affected row, not solely in a numbered footnote;
+   retain the existing technical columns and footnotes. The summary distinguishes checks
+   completed, checks pending, checks not required and genuine blockers without inventing
+   findings counts. Role owners and closure evidence must make the human handoff actionable;
+   vendor confirmation never implies a tool ran or waives a required security/approval gate.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required | Dependencies |
    Target Compatible | Findings (UCT/PHP) | Complexity | Comments`, with a short legend and the counts explanation. Purpose is the AI-generated business-capability summary from 3.6, never a component list. Non-zero counts link to and filter the chapter 1 findings; zero-finding rows are collapsed behind a toggle (3.6).
 5. **Patches Compatibility** — sub-sections 5.1 Cloud Patches and Quality Patches packages (current and target
@@ -926,8 +988,14 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    (`Ref | Finding | Where | What changed | Replacement | Action | Owner | Class`, refs R1..Rn, with `Class`
    filter chips via `data-class`); 6.4 Sensitive-code gate (payment, authentication, authorization,
    encryption items, each gated on human security review per `secure-code-generation`; encryption stays
-   an unresolved human decision); 6.5 Risk register (`Risk | Level | Mitigation`); 6.6 Recommended order of
-   work (ordered list). No effort, hour, day or cost figures. If the data file has too little evidence for a
+   an unresolved human decision); 6.5 Risk register (`Risk | Level | Mitigation`);
+   6.6 Action register (`Item | Established evidence | Pending reason | Next action | Owner | Closure evidence`);
+   6.7 Recommended order of work (ordered list). The single consolidated register covers
+   incomplete checks, conflicts, sensitive decisions and human-only prerequisites; link back
+   to affected areas and order entries by prerequisites/impact. Derive entries only from
+   validated evidence and never treat them as approvals. The main summary lists only top
+   blockers/next actions; relevant tabs retain inline follow-ups.
+   No effort, hour, day or cost figures. If the data file has too little evidence for a
    sub-section, say so in that sub-section rather than inventing content.
 
 **Cloud applicability rule (whole report, both Assessment and Pre-Hop Plan):** treat the

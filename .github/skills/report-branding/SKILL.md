@@ -66,6 +66,32 @@ Text/badges ≥4.5:1 contrast and explicit status words, not color alone:
   scan results never become execution approval. Visible limitation:
   **This report is not proof of production readiness.**
 
+## Constructive status and human follow-up
+
+Include a plain-language status legend. Preserve raw evidence statuses, complexity and
+blockers; explanatory display wording must not turn an unverified result into
+Passed/Compatible/Low or hide unknown counts.
+
+| Status | Meaning and constructive wording | Human next step |
+|---|---|---|
+| Not assessed | **Not assessed - validation pending**: the relevant check did not produce a usable result. | Address the stated prerequisite and rerun that check; for standalone UCT indexing failures, scan the extension in a complete target-Commerce project. |
+| Unknown | **Unknown - confirmation pending**: available evidence cannot establish the answer or complexity; this is not a confirmed incompatibility. | Obtain the missing manifest, supported-version evidence, vendor confirmation or valid scan, then reassess. |
+| Resolved | Composer found an installable version under the assessed constraints, not proof of code compatibility, security clearance, patch applicability or production readiness. Say **Dependency resolution complete - applicable validation pending** unless applicable validation is complete. | Finish applicable UCT/PHP, lifecycle, security and regression checks. |
+| Not required | The particular check does not apply, with an evidence-backed reason, such as a metapackage shipping no code. | No action for that check; review dependencies and other applicable checks. |
+| Unresolvable / Blocked | Composer found a conflict under the assessed constraints, including an advisory block. | Review the exact conflict; select a supported unaffected release or propose an approved constraint change, replacement or removal. Never bypass security controls. |
+
+For every incomplete/blocked item explain:
+`What is established | Why confirmation is pending | Next action | Owner | Evidence needed to close`.
+Use role owners; never invent a named assignee, deadline or completion. Where automated
+findings are unavailable, offer a specific human/vendor review or human-run validation step.
+Keep the original check incomplete and identify evidence still needed. Vendor attestation is
+separately labelled evidence, not a claim UCT/PHP ran or permission to waive a gate.
+Sensitive decisions retain their approval/security gates.
+
+Lead executive summaries with verified progress, then remaining decisions and ordered
+actions. Keep advisory exceptions, genuine conflicts and production-readiness limitations
+explicit. Do not promise feasibility or success without evidence.
+
 ## Shared HTML layout (Assessment and Pre-Hop Plan)
 
 The interactive HTML of the Upgrade Assessment and the PRE-HOP PLAN uses one shell so they look

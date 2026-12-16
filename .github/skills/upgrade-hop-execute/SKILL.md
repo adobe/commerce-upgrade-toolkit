@@ -178,6 +178,22 @@ changed-file/tokenizer/installed Security-sniff checks and hash-only audit.
 After all hops run approved `security_gate.py final --plans <all-hop-plans> --project-root .`;
 no rule disabling or fabricated verification.
 
+### Guided checkpoints within the selected task
+
+Keep one selected task per invocation. Gather its missing prerequisites once and show each
+item with owner, reason, next action and closure evidence. Use structured prompts for business
+decisions and exact approvals; sensitive terminal approval remains human-operated.
+After a live approval, recheck required gates, apply only the approved role-scoped action and
+complete validation/audit before progress writes. Do not end with a manual checklist while an
+authorized step in the selected task remains. A declined, failed or unverifiable action
+remains blocked with a concrete resumption step, never done or automatically skipped.
+Continue only independent permitted work within the selected task. Preserve existing
+task-type human-run restrictions. At completion name the next task/command without starting it.
+Routine consent never permits dependency mutations, cleanup, secret operations or production
+actions. For temporary files, use the verified non-root runner; propose cleanup only for exact
+verified workflow-owned paths, with separate approval, excluding retained audit/quarantine
+evidence and user files. Never repair ownership with automatic privileged commands.
+
 ### Step 2b: Task selection (the plan drives execution)
 
 When `context/upgrade-tasks.json` exists (Plan wrote it), it decides what runs next; the six chunks below remain

@@ -37,6 +37,17 @@ Use the next version in your approved roadmap, not an arbitrary one. Details: [w
 | Typed approval for sensitive changes | Run `security_gate.py approve` in your own terminal, review the diffs, and type the full phrase it prints: `APPROVE <12 hex>` (for example `APPROVE 3fa9c0b17d2e`). Typing only `APPROVE` is rejected. |
 | Human-only items | Encryption keys, backups, infrastructure and production deployment. The agent lists them; it never performs them. |
 
+The agent coordinates checklists of any size within the current phase or selected task.
+Permitted routine work continues automatically. For a separate action it shows the evidence,
+recommendation, exact change or command, environment, effects and required reviews, then
+requests live approval. After approval it rechecks prerequisites, performs only the authorized
+action, validates the result and resumes the same step. A business decision does not approve
+code/config changes or execution; human-only steps need confirmed evidence, not just "yes".
+Failed or declined actions keep a specific reason, owner, next action and closure evidence;
+independent permitted work continues without treating the blocked action as complete.
+Phase/task boundaries remain explicit: the agent names the next command, never silently
+starts the next phase or task. Sensitive terminal approvals and human-run restrictions remain.
+
 ## uct: Compatibility scan
 
 A full assessment needs a working Upgrade Compatibility Tool (UCT), a successful capture and supported normalization. An install or version check alone is not a scan. Anything not assessed is reported as **NOT ASSESSED** with the reason and a human-run command; it is never reported as clean.
@@ -53,6 +64,14 @@ The agent runs PHP, Composer, `bin/magento` and UCT inside your existing contain
 | Roadmap | `output/upgrade-roadmap-{date}.html` |
 | Hop, deploy and assessment reports (assessments are versioned `upgrade-assessment-<date>-v<N>.html`, never overwritten) | `.claude/reports/` or `.github/reports/` |
 | Applied-change audit log | `.commerce-upgrade/audit-log.jsonl` (paths and hashes, never source) |
+
+Assessment reports place one consolidated **Action register** in **Expert Analysis, section
+6.6**, immediately before **6.7 Recommended order of work**:
+`Item | Established evidence | Pending reason | Next action | Owner | Closure evidence`.
+It covers incomplete checks, conflicts, sensitive decisions and human-only prerequisites,
+links to the affected areas, and orders actions by prerequisites and impact. The main summary
+shows top blockers/next actions; each relevant tab keeps the specific reason and next step
+beside the affected item. The register is a human handoff, never approval or proof a check ran.
 
 ## resume: Stopped part-way
 

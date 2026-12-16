@@ -270,6 +270,20 @@ stop, with its reason and follow-up. Carry the result into `sections.commerceCom
 target tree as `not provided` unless already in state or supplied in chat; they appear under open items. Never
 infer the project name from the directory.
 
+**Guided checkpoints within the current phase.** Own the coordination for every evidence
+area, regardless of checklist size. Distinguish routine work, separately approved actions,
+sensitive reviews and human-only prerequisites. Execute permitted routine work without
+repeated approval questions. For each separate action present the established evidence,
+recommendation and alternatives, exact files/diff or command/cwd/environment/effects,
+required review and closure evidence; request only the relevant live approval.
+A business decision is not write or execution consent. After approval, recheck scope and
+prerequisites, perform the authorized action, validate its outcome and resume the interrupted
+step in the current phase. Continue independent permitted work while another step is blocked;
+never retry a denied action through another tool. Use existing checkpoints and fixed state
+schemas, never cached consent. Acknowledgement alone does not complete a human-only step.
+Preserve the explicit incomplete-assessment choice for UCT failures. At the phase boundary
+stop and name the exact next command; do not silently enter Plan, Analyze or Execute.
+
 **Run to completion (Assess).** Assess is complete only when `context/upgrade-assessment.json` is written and
 validated and the HTML report is saved and read back. Never end the turn, summarize "remaining work" or ask for a rerun
 while a permitted step is left. Checkpoint after each evidence step in `context/upgrade-assessment.partial.json`
