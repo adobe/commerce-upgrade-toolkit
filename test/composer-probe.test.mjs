@@ -289,6 +289,18 @@ test('resolve isolates packages when the combined set conflicts and returns filt
   assert.equal(output.data.packages.find(p => p.name === 'vendor/ext').status, 'RESOLVED');
 });
 
+test('resolve queues the Cloud and Quality Patches packages first on a project with more requirements than the cap', () => {
+  const require = { 'magento/magento-cloud-patches': '1.0.21', 'magento/quality-patches': '^1.1' };
+  for (let i = 0; i < 200; i++) require[`aaa/pkg-${String(i).padStart(3, '0')}`] = '^1.0';
+  const { result, calls } = resolveRun('conflict', RESOLVE, { require });
+  assert.equal(result.status, 0, result.stderr);
+  const names = JSON.parse(result.stdout).data.packages.map((p) => p.name);
+  assert.deepEqual(names.slice(0, 2), ['magento/magento-cloud-patches', 'magento/quality-patches']);
+  assert.equal(names.length, 150);
+  const first = Object.keys(calls.find((c) => c.argv[1] === 'update').manifest.require);
+  assert.ok(first.includes('magento/magento-cloud-patches') && first.includes('magento/quality-patches'));
+});
+
 test('resolve drops a repository that answers 401 and still resolves packages from the others', () => {
   const { result, calls } = resolveRun('ok', RESOLVE, {
     require: { 'vendor/ext': '^1.0', 'private/mod': '^1.0' },

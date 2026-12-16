@@ -223,13 +223,19 @@ def read_manifest(root):
     return data
 
 
+PATCH_PACKAGES = ("magento/magento-cloud-patches", "magento/quality-patches")
+
+
 def third_party_requirements(manifest):
     require = manifest.get("require")
     require = require if isinstance(require, dict) else {}
     # The Cloud Patches package is resolved too (not as a third-party row) so the report can show its target version.
     names = sorted(name for name in require if isinstance(name, str) and PACKAGE.match(name)
                    and (not CORE_PACKAGE.match(name) or name == "magento/magento-cloud-patches"))
-    return names[:MAX_RESOLVE_PACKAGES]
+    # The patch packages come first so neither the package cap nor the isolation budget (which both follow
+    # this order) can drop them on a project with hundreds of requirements.
+    priority = [name for name in PATCH_PACKAGES if name in names]
+    return (priority + [name for name in names if name not in priority])[:MAX_RESOLVE_PACKAGES]
 
 
 def repository_host(url):
