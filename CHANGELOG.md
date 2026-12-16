@@ -4,6 +4,8 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
+- **UCT install finishes a partial standalone install.** After a PHP-platform rejection, including host PHP newer than a locked package allows, the same approval covers `composer install --working-dir={uctPath} --ignore-platform-req=php` instead of stopping for a manual step. Other failures still stop for human repair.
+
 - **Safer hotfix verdicts.** A successful reverse dry-run means `ALREADY_APPLIED_IN_TREE`, not proof of upstream inclusion. Already-applied hotfixes remain at manual review and are not listed for removal; existing report sections and phase routing are unchanged.
 - **Writer-quiescence gate.** Execution requires live writer-quiescence evidence before Composer or remediation, including resumed chunks. Hop completion needs a reviewed restoration reference. Cron/consumer/infrastructure mutations retain separate approvals; phase boundaries and encryption requirements are unchanged.
 - **Resolution correctness.** Scratch Composer resolution preserves each root package constraint instead of silently widening it to `*`. Advisory-blocked products expose filtered advisory IDs and leave dependent package compatibility unassessed; advisories are never suppressed and the target is never substituted.

@@ -113,13 +113,22 @@ Failure is not consent. After explicit approval, project root, fixed destination
 ```
 
 Fallback, only when Composer's PHP platform check rejects the first command (it names the package
-and the PHP it needs) and the destination is still absent or empty. It is shown in the same approval,
-never added later:
+and the PHP it needs) and the destination is still absent or empty, or holds only the partial
+install that command left (composer.json present, no vendor/autoload.php or bin/uct). The check
+can reject a PHP that is too new as well as too old: a locked package may cap PHP (for example host
+PHP 8.6 against a package that supports 8.1-8.5). Ignoring the php platform requirement is safe for
+this install because UCT runs in the container or the runner image, never in host PHP. It is shown
+in the same approval, never added later:
 ```bash
 {containerPrefix} composer create-project magento/upgrade-compatibility-tool {uctPath} --repository https://repo.magento.com --no-interaction --ignore-platform-req=php
 ```
-No other flags/mutations/destinations. Failure → installationOutcome failed, non-secret error,
-human repair, no retry. Only live verification permits approved mode/path state update.
+Finishing a partial install after that rejection is covered by the same approval, on the same side
+(host or container) that ran the first command, with no other flags and no deletion:
+```bash
+{containerPrefix} composer install --working-dir={uctPath} --no-interaction --ignore-platform-req=php
+```
+No other flags/mutations/destinations. Any other failure → installationOutcome failed, non-secret
+error, human repair, no retry. Only live verification permits approved mode/path state update.
 
 **Where UCT runs is decided from the installed files, not from a UCT version number.** After the
 install (or when a UCT already exists), read its PHP floor with the container's PHP version:
