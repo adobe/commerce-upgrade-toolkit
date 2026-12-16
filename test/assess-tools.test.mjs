@@ -6,13 +6,13 @@ SPDX-License-Identifier: Apache-2.0
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloudMetapackage, treePlan, uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
+import { frontendInventory, cloudMetapackage, treePlan, uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1663,6 +1663,71 @@ test('a package resolved only under an advisory exception is never Low, KEEP or 
     assert.equal(row.confirmedCompatible, false)
     assert.match(row.reason, /not a security pass/)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('frontend inventory detects the storefront type from themes and packages, never from the stock Luma package', () => {
+  const project = (setup) => {
+    const dir = mkdtempSync(join(tmpdir(), 'fe-inv-'))
+    setup(dir)
+    return dir
+  }
+  const theme = (dir, name, parent, files = {}) => {
+    const base = join(dir, 'app/design/frontend', name)
+    mkdirSync(base, { recursive: true })
+    writeFileSync(join(base, 'theme.xml'), `<theme><title>x</title>${parent ? `<parent>${parent}</parent>` : ''}</theme>`)
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(join(base, file, '..'), { recursive: true })
+      writeFileSync(join(base, file), content)
+    }
+  }
+  const lock = (dir, names, extra = {}) => writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: names.map((name) => ({ name })), ...extra }))
+  const dirs = []
+  try {
+    const luma = project((d) => {
+      lock(d, ['magento/theme-frontend-luma'])
+      theme(d, 'Acme/shop', 'Magento/luma', { 'Magento_Catalog/templates/a.phtml': '', 'Magento_Catalog/templates/b.phtml': '',
+        'Magento_Theme/layout/default.xml': '<page/>', 'web/css/source/_theme.less': '', 'web/js/app.js': '',
+        'requirejs-config.js': '', 'node_modules/x/ignored.js': '' })
+      symlinkSync(tmpdir(), join(d, 'app/design/frontend/Acme/shop/web/linked'))
+    })
+    dirs.push(luma)
+    const a = frontendInventory(luma)
+    assert.deepEqual([a.implementationType, a.status], ['luma', 'detected'])
+    assert.deepEqual(a.totals, { template: 2, layout: 1, styles: 1, js: 1, requirejs: 1 })
+    assert.equal(a.overridesToReview, 6)
+    assert.equal(a.themes[0].parent, 'Magento/luma')
+    assert.match(a.coverage.overrideDiff, /NOT ASSESSED/)
+
+    const inherited = project((d) => { theme(d, 'Acme/base', 'Magento/blank'); theme(d, 'Acme/child', 'Acme/base') })
+    dirs.push(inherited)
+    const chain = frontendInventory(inherited)
+    assert.equal(chain.implementationType, 'luma')
+    assert.deepEqual(chain.themes.find((t) => t.name === 'Acme/child').inheritance, ['Acme/base', 'Magento/blank'])
+
+    const hyva = project((d) => { lock(d, ['hyva-themes/magento2-default-theme']); theme(d, 'Acme/hyva', 'Hyva/default') })
+    dirs.push(hyva)
+    assert.equal(frontendInventory(hyva).implementationType, 'hyva')
+
+    const both = project((d) => { lock(d, ['magento/pwa']); theme(d, 'Acme/shop', 'Magento/luma') })
+    dirs.push(both)
+    assert.equal(frontendInventory(both).implementationType, 'both')
+
+    const headless = project((d) => { writeFileSync(join(d, 'package.json'), JSON.stringify({ dependencies: { '@magento/pwa-studio': '1' } })) })
+    dirs.push(headless)
+    const h = frontendInventory(headless)
+    assert.deepEqual([h.implementationType, h.overridesToReview], ['headless', 0])
+
+    const ambiguous = project((d) => { theme(d, 'Acme/luma', 'Magento/luma'); theme(d, 'Acme/hyva', 'Hyva/default') })
+    dirs.push(ambiguous)
+    const amb = frontendInventory(ambiguous)
+    assert.deepEqual([amb.implementationType, amb.status], [null, 'ambiguous'])
+    assert.match(amb.note, /never skip frontend work/)
+
+    const stock = project((d) => lock(d, ['magento/theme-frontend-luma', 'magento/module-catalog']))
+    dirs.push(stock)
+    const none = frontendInventory(stock)
+    assert.deepEqual([none.implementationType, none.status], [null, 'unknown'])
+  } finally { for (const d of dirs) rmSync(d, { recursive: true, force: true }) }
 })
 
 test('treePlan builds a version-agnostic, non-executing plan and rejects bad targets', async () => {

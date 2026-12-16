@@ -29,6 +29,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
 //   node assess_tools.mjs cloud-metapackage <X.Y.Z[-pN]> --versions <composer_probe --op versions output|array>   (resolves the Cloud metapackage by base version to the latest published -pN; reads only)
+//   node assess_tools.mjs frontend-inventory <projectDir>   (storefront implementation type and custom theme override counts; reads only; exit 0 = type detected, 2 = ambiguous or unknown)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
 //   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
 //   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
@@ -1650,6 +1651,101 @@ export function cloudMetapackage({ commerceVersion, published }) {
     constraint: `>=${base} <${requested[0]}.${requested[1]}.${requested[2] + 1}`, reasons }
 }
 
+// ---- Storefront implementation type and theme override inventory (read-only; nothing is executed) ----
+// `magento/theme-frontend-luma` ships with every installation, so it is never a signal on its own: the type comes
+// from Hyva and PWA Studio packages and from custom themes under app/design (parent chain from theme.xml).
+const THEME_NAME = /^[A-Za-z0-9_-]{1,64}$/
+const THEME_PARENT = /<parent>\s*([A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64})\s*<\/parent>/
+const OVERRIDE_KINDS = [
+  ['requirejs', /(?:^|\/)requirejs-config\.js$/], ['layout', /(?:^|\/)layout\/[^/]+\.xml$/],
+  ['uiComponent', /(?:^|\/)ui_component\/[^/]+\.xml$/], ['template', /\.phtml$/i], ['htmlTemplate', /\.html$/i],
+  ['styles', /\.(?:less|css|scss)$/i], ['js', /\.js$/i]]
+const MAX_THEME_FILES = 20000
+
+function countThemeFiles(dir, counts, state, depth = 0) {
+  if (depth > 12 || state.truncated) return
+  let entries = []
+  try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+  for (const e of entries) {
+    if (state.truncated) return
+    if (e.isSymbolicLink() || e.name === 'node_modules' || e.name.startsWith('.')) continue
+    const full = join(dir, e.name)
+    if (e.isDirectory()) { countThemeFiles(full, counts, state, depth + 1); continue }
+    if (!e.isFile()) continue
+    if (++state.seen > MAX_THEME_FILES) { state.truncated = true; return }
+    const rel = relative(state.root, full).split(sep).join('/')
+    const kind = OVERRIDE_KINDS.find(([, re]) => re.test(rel))
+    if (kind) counts[kind[0]] = (counts[kind[0]] || 0) + 1
+  }
+}
+
+const themeDirs = (dir) => {
+  try { return readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.isSymbolicLink() && THEME_NAME.test(e.name)) } catch { return [] }
+}
+
+export function frontendInventory(projectDir) {
+  const root = resolve(projectDir)
+  const themes = []
+  for (const area of ['frontend', 'adminhtml']) {
+    const areaDir = safeDir(root, 'app', 'design', area)
+    if (!areaDir) continue
+    for (const vendor of themeDirs(areaDir)) {
+      for (const theme of themeDirs(join(areaDir, vendor.name))) {
+        const dir = join(areaDir, vendor.name, theme.name)
+        const xml = safeFile(join(dir, 'theme.xml'), 64 * 1024)
+        const files = {}
+        const state = { seen: 0, truncated: false, root: dir }
+        countThemeFiles(dir, files, state)
+        themes.push({ area, name: `${vendor.name}/${theme.name}`, parent: xml ? (THEME_PARENT.exec(xml)?.[1] ?? null) : null,
+          files, total: Object.values(files).reduce((a, b) => a + b, 0), truncated: state.truncated })
+      }
+    }
+  }
+  const byName = new Map(themes.filter((t) => t.area === 'frontend').map((t) => [t.name, t]))
+  for (const t of themes) {
+    t.inheritance = []
+    for (let cur = t.parent, i = 0; cur && i < 6; i++) { t.inheritance.push(cur); cur = byName.get(cur)?.parent ?? null }
+  }
+  const names = new Set()
+  for (const file of ['composer.lock', 'composer.json']) {
+    try {
+      const json = readJson(join(root, file))
+      for (const p of [...(json.packages || []), ...(json['packages-dev'] || [])]) if (typeof p?.name === 'string') names.add(p.name)
+      for (const n of Object.keys(json.require || {})) names.add(n)
+    } catch { /* missing or unreadable */ }
+  }
+  const npm = new Set()
+  try {
+    const pkg = JSON.parse(safeFile(join(root, 'package.json')) || 'null')
+    for (const n of Object.keys({ ...(pkg?.dependencies || {}), ...(pkg?.devDependencies || {}) })) npm.add(n)
+  } catch { /* missing or unreadable */ }
+  const front = themes.filter((t) => t.area === 'frontend')
+  const lineage = (t) => [t.name, ...t.inheritance].map((n) => n.toLowerCase())
+  const hyvaTheme = (t) => lineage(t).some((n) => n.startsWith('hyva/'))
+  const lumaTheme = (t) => !hyvaTheme(t) && lineage(t).some((n) => n === 'magento/luma' || n === 'magento/blank')
+  const hyva = [...names].some((n) => /^hyva-themes\//.test(n)) || front.some(hyvaTheme)
+  const luma = front.some(lumaTheme)
+  const pwa = [...names].some((n) => /^magento\/pwa/.test(n)) || [...npm].some((n) => n === '@magento/pwa-studio' || n.startsWith('@magento/pwa-'))
+  const evidence = []
+  if (hyva) evidence.push('Hyva package or a custom theme inheriting Hyva')
+  if (luma) evidence.push(`custom theme inheriting Magento/luma or Magento/blank: ${front.filter(lumaTheme).map((t) => t.name).join(', ')}`)
+  if (pwa) evidence.push('PWA Studio packages')
+  let implementationType = null
+  let status = 'unknown'
+  if (hyva && luma) status = 'ambiguous'
+  else if (pwa && (hyva || luma)) { implementationType = 'both'; status = 'detected' }
+  else if (pwa) { implementationType = 'headless'; status = 'detected' }
+  else if (hyva || luma) { implementationType = hyva ? 'hyva' : 'luma'; status = 'detected' }
+  const totals = {}
+  for (const t of front) for (const [kind, n] of Object.entries(t.files)) totals[kind] = (totals[kind] || 0) + n
+  const overrides = Object.values(totals).reduce((a, b) => a + b, 0)
+  return { implementationType, status, evidence, themes, totals,
+    overridesToReview: implementationType === 'headless' ? 0 : overrides,
+    note: status === 'detected' ? null : 'Type not established: keep implementationType as ~ and include both storefront and API tracks; never skip frontend work.',
+    coverage: { inventory: 'assessed',
+      overrideDiff: 'NOT ASSESSED in Assess: override differences against the target release are reviewed by frontend-upgrade-analysis in Execute chunk 5; nothing is auto-fixed.' } }
+}
+
 export function upgradeMethod({ from, target, edition, composer, requireCommerce, pluginUnavailable = false, metapackageCurrent = null, metapackageUpper = null }) {
   if (!['cloud', 'enterprise', 'community'].includes(edition)) throw new Error('bad edition')
   const composerMajor = Number(/^(\d+)\./.exec(composer || '')?.[1])
@@ -2826,6 +2922,10 @@ function main(argv) {
       const result = cloudMetapackage({ commerceVersion: args[0], published: Array.isArray(data) ? data : (data?.data?.versions ?? data?.versions) })
       console.log(escaped(result))
       return result.status === 'resolved' ? 0 : 2
+    } else if (cmd === 'frontend-inventory' && args.length === 1) {
+      const result = frontendInventory(args[0])
+      console.log(escaped(result))
+      return result.status === 'detected' ? 0 : 2
     } else if (cmd === 'docker-flavor' && args.length >= 1) {
       const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {

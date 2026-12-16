@@ -123,10 +123,14 @@ hand from verified facts, labelled "built by hand". Do not invent items the help
 
 ### Step 0b: Project Information (detected, not asked)
 
-If `implementationType` is `~`, detect it, never ask: `hyva-themes/*` packages or
-`app/design/**/Hyva` -> `hyva`; `magento/pwa*`/`@magento/pwa-studio` without a custom theme ->
-`headless`; a `Magento/luma` or custom Luma-derived theme -> `luma`; more than one signal -> `both`.
-If detection is inconclusive keep `implementationType: ~` and include both storefront/API tracks.
+If `implementationType` is `~`, detect it, never ask, with the read-only helper:
+```bash
+node .github/scripts/assess_tools.mjs frontend-inventory .
+```
+It reads Hyva and PWA packages and the custom themes under `app/design` (their `theme.xml` parent chain;
+the stock `magento/theme-frontend-luma` package ships with every install and is never a signal alone).
+`status: detected` -> save `implementationType` (`luma`, `hyva`, `headless`, or `both` for PWA plus a storefront
+theme). `ambiguous` or `unknown` -> keep `implementationType: ~` and include both storefront/API tracks.
 Never assume headless or skip a chunk/test because type is unknown. Save a detected value under
 the standing metadata scope; execution must resolve it before frontend/test selection.
 
