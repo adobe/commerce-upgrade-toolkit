@@ -65,6 +65,7 @@ FAILURES = (
                                    r"invalid credentials|bad credentials|forbidden|unauthori[sz]ed", re.I)),
     ("network", re.compile(r"could not resolve host|timed out|connection (?:refused|reset)|"
                            r"curl error|network is unreachable|ssl", re.I)),
+    ("advisory", re.compile(r"affected by security advisories", re.I)),
     ("not-found", re.compile(r"could not find (?:package|a matching version)|could not be found|not found|"
                              r"no composer\.json|is not installed", re.I)),
 )
@@ -81,6 +82,9 @@ CORE_PACKAGE = re.compile(r"^magento/(?:product-|magento-cloud|magento2-base|fra
                           r"magento-composer-installer|composer-root-update-plugin|"
                           r"composer-dependency-version-audit-plugin|inventory-composer-installer)")
 STABILITY = ("stable", "RC", "beta", "alpha", "dev")
+ADVISORY_ID = re.compile(r"^(?:PKSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|"
+                         r"CVE-[0-9]{4}-[0-9]{4,10})$", re.I)
+MAX_AUDIT_IGNORE = 20
 COMPOSER_VERSION = re.compile(rb"Composer(?: version)? (\d+)\.(\d+)")
 NO_AUDIT_FROM = (2, 4)
 # Everything one helper invocation needs to run Composer: container prefix (empty on the host),
@@ -304,7 +308,16 @@ def scratch_dir(root, create=True):
     return path
 
 
-def write_scratch_manifest(root, manifest, requirements, edition, target_version, target_php, exclude=frozenset()):
+def parse_audit_ignore(value, op):
+    ids = sorted({item for item in (value or "").split(",") if item})
+    if ids and op != "resolve":
+        raise ValueError("--audit-ignore applies only to resolve")
+    if len(ids) > MAX_AUDIT_IGNORE or any(not ADVISORY_ID.match(item) for item in ids):
+        raise ValueError("--audit-ignore takes up to 20 advisory ids (PKSA-, GHSA- or CVE- format)")
+    return ids
+
+
+def write_scratch_manifest(root, manifest, requirements, edition, target_version, target_php, exclude=frozenset(), audit_ignore=()):
     repos, skipped = safe_repositories(manifest, exclude)
     stability = manifest.get("minimum-stability")
     document = {
@@ -318,6 +331,8 @@ def write_scratch_manifest(root, manifest, requirements, edition, target_version
     lock = os.path.join(directory, "composer.lock")
     if os.path.lexists(lock):
         os.remove(lock)
+    if audit_ignore:
+        document["config"]["audit"] = {"ignore": list(audit_ignore)}  # scratch manifest only, never the project
     with open(os.path.join(directory, "composer.json"), "w", encoding="utf-8") as handle:
         json.dump(document, handle, indent=2)
     return skipped
@@ -398,6 +413,13 @@ def resolver_blockers(stderr):
     return lines
 
 
+def advisory_ids(stderr):
+    raw = stderr.decode("utf-8", "replace")[:200_000]
+    return sorted(set(re.findall(
+        r"\b(?:PKSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|"
+        r"GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-[0-9]{4}-[0-9]{4,10})\b", raw, re.I)))[:40]
+
+
 def diagnostic_lines(stderr):
     lines = []
     for line in stderr.decode("utf-8", "replace").splitlines():
@@ -451,8 +473,13 @@ def wait_for_manifest_sync(run):
 
 
 def resolve_once(run, manifest, names, args, exclude=frozenset()):
-    skipped = write_scratch_manifest(run.root, manifest, {name: "*" for name in names},
-                                     args.edition, args.target_version, args.target_php, exclude)
+    requirements = {name: manifest["require"][name] for name in names}
+    for constraint in requirements.values():
+        if not isinstance(constraint, str) or not constraint.strip() or len(constraint) > 120 or not constraint.isprintable():
+            raise ValueError("project package constraint must be a non-empty printable string of at most 120 characters")
+        text(constraint, 120)
+    skipped = write_scratch_manifest(run.root, manifest, requirements,
+                                     args.edition, args.target_version, args.target_php, exclude, args.audit_ignore)
     if run.prefix and not wait_for_manifest_sync(run):
         raise VarNotShared("var/ is not shared with the container: use --on-host or share var/ "
                            "(set varSharedWithHost: false); never mkdir inside the container")
@@ -522,10 +549,19 @@ def main_resolve(args, run, on_host):
 
     def emit(extra):
         version = run.composer[1]
+        for row in extra.get("packages", []):
+            row["projectConstraint"] = manifest["require"][row["name"]]
+        if args.audit_ignore:
+            for row in extra.get("packages", []):
+                if row.get("status") == "RESOLVED":
+                    row["resolvedUnderException"] = True
+            if isinstance(extra.get("product"), dict) and extra["product"].get("status") != "UNRESOLVABLE":
+                extra["product"]["resolvedUnderException"] = True
         print(escaped({"op": "resolve", "status": "ok", "data": dict({
             "targetPhp": args.target_php, "targetVersion": args.target_version, "edition": args.edition,
             "composer": {"binary": run.composer[0], "version": "%d.%d" % version if version else None, "onHost": on_host},
-            "skippedRepositories": skipped, "excludedRepositories": sorted(excluded)}, **extra)}))
+            "skippedRepositories": skipped, "excludedRepositories": sorted(excluded),
+            **({"advisoryException": {"ids": args.audit_ignore, "scope": "scratch-only"}} if args.audit_ignore else {})}, **extra)}))
 
     try:
         result, skipped = attempt(names)
@@ -551,8 +587,9 @@ def main_resolve(args, run, on_host):
                 emit({"combined": False, "product": {
                           "status": "UNKNOWN" if kind in ("authentication", "network") else "UNRESOLVABLE",
                           "kind": kind, "exit": probe.returncode, "blockers": resolver_blockers(probe.stderr),
-                          "diagnostic": diagnostic_lines(probe.stderr)},
-                      "packages": [{"status": "UNKNOWN", "name": name, "reason": "target-product-unresolved"}
+                          "diagnostic": diagnostic_lines(probe.stderr), "advisoryIds": advisory_ids(probe.stderr)},
+                      "packages": [{"status": "UNKNOWN", "name": name,
+                                    "reason": "target-product-advisory-blocked" if kind == "advisory" else "target-product-unresolved"}
                                    for name in names]})
                 return 0
             # The combined set cannot be installed together; isolate each package to attribute the blocker.
@@ -567,7 +604,7 @@ def main_resolve(args, run, on_host):
                     kind = classify(raw)
                     rows[name] = {"status": "UNKNOWN" if unavailable(kind) else "UNRESOLVABLE",
                                   "name": name, "kind": kind, "blockers": resolver_blockers(single.stderr),
-                                  "diagnostic": diagnostic_lines(single.stderr)}
+                                  "diagnostic": diagnostic_lines(single.stderr), "advisoryIds": advisory_ids(single.stderr)}
                     if reason_for(kind, name):
                         rows[name]["reason"] = reason_for(kind, name)
             for name in names[MAX_ISOLATED_RUNS:]:
@@ -672,6 +709,8 @@ def main():
     parser.add_argument("--on-host", action="store_true",
                         help="run Composer on the host (no container prefix), for projects whose var/ is not "
                              "shared with the container")
+    parser.add_argument("--audit-ignore", default="",
+                        help="resolve only: comma-separated advisory ids ignored in the scratch manifest")
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_TIMEOUT)
     parser.add_argument("--sync-attempts", type=int, default=SYNC_ATTEMPTS,
                         help="seconds to wait for a lazily synced volume to show the scratch manifest")
@@ -683,6 +722,7 @@ def main():
         root = os.path.abspath(args.project_root)
         if not os.path.isdir(root):
             raise ValueError("project root is not a directory")
+        args.audit_ignore = parse_audit_ignore(args.audit_ignore, args.op)
         environment = {name: os.environ[name] for name in ENV_ALLOW if name in os.environ}
         scratch_op = args.op in ("resolve", "fetch")
         timeout = max(1, min(args.timeout_seconds, 900 if args.op == "resolve" else DEFAULT_TIMEOUT))

@@ -185,7 +185,8 @@ never edit the shipped reference skill during a customer upgrade.
 Use scoped Adobe/Experience League queries under `websearch-scope` to gather the facts for
 `recommend-target`:
 1. Published releases for the edition (for Cloud, the real metapackage versions from
-   `composer_probe.py --op versions`; a plain `2.4.9` may not exist, only `-p1`, `-p2`), including security patches.
+   `composer_probe.py --op versions`, resolved with `assess_tools.mjs cloud-metapackage` to the latest published
+   `{base}-{P}`; never match a Commerce version to a metapackage version directly), including security patches.
 2. The supported-services matrix per candidate release from the official system requirements (record URL
    and hash), and any **documented** upgrade-path restriction between the installed version and the target
    (a source and reason are required). Analysis reuses this research.

@@ -47,7 +47,8 @@ Session start protocol:
 2. Resolve edition and target version per the "Commerce Cloud meta package detection"
    section of upgrade-uca-scan.md — check composer.json for
    magento/magento-cloud-metapackage before assuming enterprise/community. If a Cloud
-   metapackage is found, use its version as resolvedTargetVersion (not
+   metapackage is found, resolve its version with `assess_tools.mjs cloud-metapackage` (base version plus latest
+   published P-release, never a direct version match) and use that as resolvedTargetVersion (not
    product-enterprise-edition's tag) and state both explicitly if they diverge — never
    proceed with an ambiguous or silently-picked version.
 3. Announce the upgrade path: list all intermediate releases between from and to,

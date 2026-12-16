@@ -248,8 +248,14 @@ unsupported/prerelease dependencies. Map edition to product-community-edition,
 product-enterprise-edition or magento-cloud-metapackage.
 
 **Resolve the real target first.** For Cloud there may be no plain `2.4.9` metapackage, only `-p1`, `-p2`:
-run `composer_probe.py --op versions` for the package and use a published version; never assume the
-target equals a metapackage version. Check PHP claims against the resolved lock's constraints:
+run `composer_probe.py --op versions` for `magento/magento-cloud-metapackage`, then
+`node .github/scripts/assess_tools.mjs cloud-metapackage {target} --versions <that output>`. Its
+`metapackageVersion` is `{base}-{latest P}` (`2.4.8-p1` resolves to `2.4.8-p3`); pass the base as
+`--metapackage-current` and its next patch as `--metapackage-upper` (the helper's `constraint`) below.
+Never assume the target equals a metapackage version; `unresolved` or `review` stops this step.
+If Composer blocks on security advisories, stop: report the IDs and never use `--no-security-blocking`,
+`COMPOSER_NO_SECURITY_BLOCKING` or edit `audit` settings in the project; a human decides.
+Check PHP claims against the resolved lock's constraints:
 "documented and tested" is not "required by Composer".
 
 **Choose the Composer method from probed facts** (`composer --version`, whether `composer list` shows

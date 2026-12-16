@@ -28,6 +28,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs next-steps <projectDir> [--agent claude-code|github-copilot] [--text]
 //   node assess_tools.mjs installed-version <projectDir> [--cli X.Y.Z[-pN]]   (Commerce version from composer.lock product entry; never the Cloud metapackage)
 //   node assess_tools.mjs upgrade-method --from X.Y.Z[-pN] --target X.Y.Z[-pN] --edition cloud|enterprise|community --composer X.Y.Z --require-commerce yes|no [--plugin-unavailable]   (picks the Composer upgrade method; prints argv, runs nothing)
+//   node assess_tools.mjs cloud-metapackage <X.Y.Z[-pN]> --versions <composer_probe --op versions output|array>   (resolves the Cloud metapackage by base version to the latest published -pN; reads only)
 //   node assess_tools.mjs docker-flavor <docker-ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no]   (classify dockerType from one `docker ps --format '{{.Names}}\t{{.Image}}'` listing)
 //   node assess_tools.mjs recommend-target <facts.json>   (validates a requested target and recommends a version from verified facts; prints options, decides nothing for the user)
 //   node assess_tools.mjs plan-tasks <upgrade-assessment.json> [--fingerprint <sha256>]   (derives the ordered upgrade task list from the assessment; prints it, writes nothing)
@@ -793,6 +794,9 @@ const UNRESOLVED_CONTEXT = {
   'network-unavailable': {
     detail: 'The package repository could not be reached, so the package could not be looked up for the target.',
     followUp: 'Check network access to the repository and re-run the assessment.' },
+  'target-product-advisory-blocked': {
+    detail: 'Security advisories blocked resolution of the target Commerce product; package compatibility with that target was not assessed.',
+    followUp: 'Record the advisory IDs and continue. An ID-specific, scratch-only exception needs its own exact-action approval (composer_probe.py --audit-ignore); never use --no-security-blocking, COMPOSER_NO_SECURITY_BLOCKING or substitute an older target.' },
   'target-product-unresolved': {
     detail: 'The target Commerce product itself did not resolve, so no package could be checked against it.',
     followUp: 'Check repo.magento.com access and the target version, then re-run the assessment.' },
@@ -910,7 +914,13 @@ export function applyTargetEvidence(row, evidence) {
   } else if (state === 'UNKNOWN' || state === null) {
     row.compatibility = 'Unresolved'
   }
-  row.confirmedCompatible = row.compatibility === 'Confirmed compatible'
+  if (composer?.resolvedUnderException === true && state === 'RESOLVED') {
+    row.advisoryException = true
+    if (row.complexity === 'Low') row.complexity = 'Medium'
+    if (['KEEP', 'UPGRADE_MINOR', 'UPGRADE_MAJOR'].includes(row.decision)) row.decision = 'REVIEW'
+    row.reason = `${row.reason} Resolved only under an approved scratch-only advisory exception; this is not a security pass.`
+  }
+  row.confirmedCompatible = row.compatibility === 'Confirmed compatible' && !row.advisoryException
   return row
 }
 
@@ -932,7 +942,8 @@ export function normalizeTargetEvidence(input) {
   const rows = Array.isArray(input?.data?.packages) ? input.data.packages : []
   for (const row of rows) {
     if (!PKG_NAME.test(row?.name || '')) continue
-    out.composer[row.name] = { status: row.status, version: row.version, blockers: row.blockers, kind: row.kind, reason: row.reason }
+    out.composer[row.name] = { status: row.status, version: row.version, blockers: row.blockers, kind: row.kind, reason: row.reason,
+      resolvedUnderException: row.resolvedUnderException === true }
   }
   for (const [name, value] of Object.entries(input?.composer || {})) if (PKG_NAME.test(name) && value && typeof value === 'object') out.composer[name] = value
   return out
@@ -1618,6 +1629,25 @@ function releaseCmp(a, b) {
   const x = releaseKey(a), y = releaseKey(b)
   for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1
   return 0
+}
+
+// Cloud metapackage versions do not mirror Commerce versions: 2.4.9 may be unpublished while 2.4.9-p1..p3 exist.
+// Resolve by the base version (no -pN) to the highest published release of that base. Reads versions only.
+export function cloudMetapackage({ commerceVersion, published }) {
+  const requested = relKey(commerceVersion)
+  if (!requested) throw new Error('bad commerce version')
+  const base = String(commerceVersion).replace(/-p\d+$/, '')
+  const available = [...new Set((Array.isArray(published) ? published : []).filter((v) => typeof v === 'string')
+    .map((v) => v.replace(/^v/, '')).filter((v) => relKey(v) && v.replace(/-p\d+$/, '') === base))]
+    .sort((a, b) => relCmp(relKey(a), relKey(b)))
+  const resolved = available.at(-1) ?? null
+  const reasons = []
+  let status = 'resolved'
+  if (!resolved) { status = 'unresolved'; reasons.push(`no published Cloud metapackage release for ${base}`) }
+  else if (relCmp(relKey(resolved), requested) < 0) { status = 'review'; reasons.push(`latest published ${resolved} is older than the requested ${commerceVersion}`) }
+  else if (resolved !== commerceVersion) reasons.push('the Cloud metapackage resolves to the latest published patch release of the base version, not the requested patch level')
+  return { commerceVersion, baseVersion: base, metapackageVersion: resolved, status, availablePatchReleases: available.slice(-20),
+    constraint: `>=${base} <${requested[0]}.${requested[1]}.${requested[2] + 1}`, reasons }
 }
 
 export function upgradeMethod({ from, target, edition, composer, requireCommerce, pluginUnavailable = false, metapackageCurrent = null, metapackageUpper = null }) {
@@ -2544,8 +2574,11 @@ function renderSteps(result) {
 
 // Non-executing plan for building the throwaway target-version tree used for patch dry-runs.
 // Returns exact argv arrays for a human/approved exact-action run; never runs anything.
-export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
+const ADVISORY_ID = /^(?:PKSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d{4,10})$/i
+export function treePlan(projectDir, { target, script = 'assess_tools.mjs', auditIgnore = [] }) {
   if (!/^\d+\.\d+\.\d+(-p\d+)?$/.test(target || '')) throw new Error('bad target')
+  if (auditIgnore.length > 20 || auditIgnore.some((id) => !ADVISORY_ID.test(id))) throw new Error('bad advisory id')
+  const ignored = [...new Set(auditIgnore)]
   const root = resolve(projectDir)
   const enterprise = existsSync(join(root, 'vendor', 'magento', 'module-staging')) ||
     existsSync(join(root, 'vendor', 'magento', 'product-enterprise-edition'))
@@ -2554,9 +2587,11 @@ export function treePlan(projectDir, { target, script = 'assess_tools.mjs' }) {
   return {
     target, edition: enterprise ? 'adobe-commerce' : 'open-source', treeKind: 'vanilla', dir,
     requiresExactActionApproval: true,
+    ...(ignored.length ? { advisoryException: { ids: ignored, scope: 'scratch-tree-only' } } : {}),
     note: 'Dependency installation is never automatic. Run these only after separate exact-action approval (uses Composer keys implicitly, never read). Remove the directory afterwards.',
     commands: [
       ['composer', 'create-project', '--repository-url=https://repo.magento.com/', pkg, dir, target, '--no-install', '--no-interaction', '--no-plugins', '--no-scripts'],
+      ...(ignored.length ? [['composer', 'config', '--working-dir=' + dir, '--json', 'audit.ignore', JSON.stringify(ignored)]] : []),
       ['composer', 'install', '--working-dir=' + dir, '--no-dev', '--ignore-platform-reqs', '--no-interaction', '--no-plugins', '--no-scripts']
     ],
     thenRun: ['node', script, 'patches', root, '--target', target, '--tree', dir, '--tree-kind', 'vanilla']
@@ -2786,6 +2821,11 @@ function main(argv) {
         metapackageCurrent: opt('--metapackage-current') || null, metapackageUpper: opt('--metapackage-upper') || null })
       console.log(escaped(result))
       return ['blocked', 'intermediate-first'].includes(result.method) ? 2 : 0
+    } else if (cmd === 'cloud-metapackage' && args.length === 3 && args[1] === '--versions') {
+      const data = readJson(args[2])
+      const result = cloudMetapackage({ commerceVersion: args[0], published: Array.isArray(data) ? data : (data?.data?.versions ?? data?.versions) })
+      console.log(escaped(result))
+      return result.status === 'resolved' ? 0 : 2
     } else if (cmd === 'docker-flavor' && args.length >= 1) {
       const opt = (flag) => { const j = args.indexOf(flag); return j >= 0 ? args[j + 1] : undefined }
       const result = classifyDocker(readSmall(args[0], 1024 * 1024), {
@@ -2864,8 +2904,10 @@ function main(argv) {
         targetEvidence: opt('--resolution') ? normalizeTargetEvidence(readJson(opt('--resolution'))) : null })))
     } else if (cmd === 'tree-plan' && args.length >= 1) {
       const j = args.indexOf('--target')
+      const a = args.indexOf('--audit-ignore')
       console.log(escaped(treePlan(args[0], { target: j > 0 ? args[j + 1] : undefined,
-        script: relative(process.cwd(), fileURLToPath(import.meta.url)) })))
+        script: relative(process.cwd(), fileURLToPath(import.meta.url)),
+        auditIgnore: a > 0 ? String(args[a + 1] || '').split(',').filter(Boolean) : [] })))
     } else if (cmd === 'module-findings' && args.length === 1) {
       const data = readJson(args[0])
       console.log(escaped({ ...moduleFindings(data), coverage: moduleCoverage(data) }))

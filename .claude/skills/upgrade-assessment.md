@@ -422,7 +422,7 @@ Composer would actually install alongside the target Commerce version, not the i
    --target-version <target> --target-php <targetPhp>` (the exact command, scratch directory
    `var/commerce-upgrade/tools/resolve`, container and effects go into one separate exact-action approval; it
    is not routine scope). It generates a throwaway composer.json (target product, the
-   project's third-party requirements as `*`, `config.platform.php` = target PHP, only
+   project's third-party requirements at their existing root constraints, `config.platform.php` = target PHP, only
    credential-free `composer` repositories) and runs a lock-only `composer update --no-install
    --no-plugins --no-scripts`; platform `ext-*`/`lib-*` are ignored so the container's own PHP
    extensions cannot cause false negatives. The project's `composer.json`/`composer.lock`/`vendor`
@@ -441,6 +441,19 @@ Composer would actually install alongside the target Commerce version, not the i
    `RESOLVED` + newest resolvable version, `UNRESOLVABLE` + filtered resolver blockers (direct and
    transitive), or `UNKNOWN` (authentication/network/budget; `reason` as above). It then re-resolves all `RESOLVED` packages together
    with the target product (`resolvableSubsetCombined`); `jointBlockers` explains a failure.
+   Each package records its `projectConstraint`; never silently widen it to `*` or a newer major.
+   **Security advisories never stall the assessment.** An advisory failure has `kind: advisory` and filtered
+   `advisoryIds`; the blockers retain the affected package and constraint. A blocked target product leaves its
+   packages `UNKNOWN` (`reason: target-product-advisory-blocked`). Record the IDs and blockers as a gap and
+   continue every independent step (checkpoint this step `awaiting-approval`); do not stop for an ad-hoc question.
+   Never use `--no-security-blocking`, `COMPOSER_NO_SECURITY_BLOCKING`, an environment workaround or an older
+   product as evidence. The one allowed exception is ID-specific and scratch-only: with a separate exact-action
+   approval that lists the exact IDs, re-run `resolve --audit-ignore <ID,...>` (and
+   `tree-plan --audit-ignore <ID,...>` for the patch reference tree). Those rows carry `resolvedUnderException`,
+   are never rated Low or KEEP, and the report says the result is not a security pass. If the installed Composer
+   does not honour `audit.ignore` (it needs 2.6+; verify first), the result stays blocked and recorded.
+   For the patch reference tree, an advisory-blocked install is `UNABLE_TO_VALIDATE` with the IDs, never an
+   unapproved retry.
    Packages from private/VCS repositories the helper skips or excludes resolve as `UNKNOWN`, show
    the reason in the Target column, and go on the client input list with the row's `followUp` (supply
    Composer credentials, never read by the agent, and re-run).

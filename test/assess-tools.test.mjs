@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
+import { cloudMetapackage, treePlan, uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -1619,6 +1619,50 @@ test('recommendPatch and validate reject unsupported or generic patch claims', (
   assert.ok(errors.some((e) => /generic file-count/.test(e)))
   assert.ok(errors.some((e) => /validationEnvironment/.test(e)))
   assert.ok(errors.some((e) => /recommendationBasis/.test(e)))
+})
+
+test('the Cloud metapackage resolves by base version to the latest published patch release', () => {
+  const published = ['2.4.10-p1', '2.4.9-p3', '2.4.9-p2', '2.4.9-p1', '2.4.8-p3', '2.4.8-p2', '2.4.8-p1', '2.4.8', '2.4.7-p3', '2.2.7']
+  const resolve = (v, list = published) => cloudMetapackage({ commerceVersion: v, published: list })
+  assert.equal(resolve('2.4.9').metapackageVersion, '2.4.9-p3', 'no plain 2.4.9 is published')
+  assert.equal(resolve('2.4.8-p1').metapackageVersion, '2.4.8-p3')
+  assert.equal(resolve('2.4.8-p1').status, 'resolved')
+  assert.equal(resolve('2.4.8-p1').constraint, '>=2.4.8 <2.4.9')
+  assert.equal(resolve('2.4.10').constraint, '>=2.4.10 <2.4.11')
+  assert.equal(resolve('2.4.9', ['2.4.9-p9', '2.4.9-p10']).metapackageVersion, '2.4.9-p10')
+  assert.equal(resolve('2.4.7', ['2.4.7']).metapackageVersion, '2.4.7')
+  const none = resolve('2.4.6')
+  assert.deepEqual([none.status, none.metapackageVersion], ['unresolved', null])
+  assert.equal(resolve('2.4.9-p5').status, 'review', 'the latest published release is older than requested')
+  assert.throws(() => resolve('2.4.9;rm'), /bad commerce version/)
+})
+
+test('tree-plan adds an ID-specific scratch-tree exception only when approved IDs are supplied', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-ai-'))
+  try {
+    assert.equal(treePlan(dir, { target: '2.4.9' }).commands.length, 2)
+    const plan = treePlan(dir, { target: '2.4.9', auditIgnore: ['PKSA-abcd-efgh-ijkl'] })
+    assert.equal(plan.commands.length, 3)
+    assert.deepEqual(plan.commands[1].slice(-3), ['--json', 'audit.ignore', '["PKSA-abcd-efgh-ijkl"]'])
+    assert.deepEqual(plan.advisoryException, { ids: ['PKSA-abcd-efgh-ijkl'], scope: 'scratch-tree-only' })
+    assert.throws(() => treePlan(dir, { target: '2.4.9', auditIgnore: ['x;rm'] }), /advisory/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a package resolved only under an advisory exception is never Low, KEEP or a confirmed pass', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-exc-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { 'a/ok': '^1.0' } }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [{ name: 'a/ok', version: '1.0.0', require: { php: '>=8.1' } }] }))
+    const evidence = normalizeTargetEvidence({ data: { packages: [{ name: 'a/ok', status: 'RESOLVED', version: '1.0.0', resolvedUnderException: true }] },
+      uct: { 'a/ok': { critical: 0 } }, php: { 'a/ok': { findings: 0 } } })
+    const row = thirdPartyEvidence(dir, { targetEvidence: evidence }).rows[0]
+    assert.equal(row.advisoryException, true)
+    assert.equal(row.decision, 'REVIEW')
+    assert.notEqual(row.complexity, 'Low')
+    assert.equal(row.confirmedCompatible, false)
+    assert.match(row.reason, /not a security pass/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
 test('treePlan builds a version-agnostic, non-executing plan and rejects bad targets', async () => {
