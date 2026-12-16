@@ -84,8 +84,8 @@ within the standing metadata scope (no further approval question; the report is 
 `mkdir -p .claude/reports` first (the documentation agent cannot create directories), then
 dispatch `commerce-documentation-engineer` with the data file path and the Section 6 spec to
 produce one self-contained HTML report (HTML is the only output format). Get its path first with
-`node .claude/scripts/assess_tools.mjs report-path . --date <YYYY-MM-DD>` (use the `path` it returns, for example
-`.claude/reports/upgrade-assessment-{date}-v{N}.html`); never reuse a name, so earlier reports are kept:
+`node .claude/scripts/assess_tools.mjs report-path . --date <YYYY-MM-DD> --target <resolvedTarget>` (use the `path` it
+returns: `mode: update` rewrites the report for the same target, `mode: new` is the next version for a different target):
 - `.claude/reports/upgrade-assessment-{date}-v{N}.html`
 
 Give the agent the HTML template `.claude/context/upgrade-assessment-template.html` (tabs per chapter, filters, full width) and have it follow `report-branding`'s "Shared HTML layout". Tell it the hosting profile: for a non-Cloud source set `SERVICES_TAB_LABEL`/`SERVICES_TITLE` to "Platform Services" and omit all Cloud-only content (Support tickets, `ece-tools`, Cloud manifests/patches); use "Cloud Services" only for a Cloud profile.
@@ -877,11 +877,11 @@ in `write-scope` when child writes are unavailable. The parent verifies read-bac
 reporting it as saved:
 - HTML: `.claude/reports/upgrade-assessment-{date}-v{N}.html`
 
-**Versioned reports.** Every run writes a new file: `report-path` returns the next `-v{N}` for the date (a pre-versioning
-`upgrade-assessment-{date}.html` counts as v1), and a report is never overwritten or deleted. The header shows
-`Report v{N} · Toolkit v{X.Y.Z}` (`{{REPORT_VERSION}}`, `{{TOOLKIT_VERSION}}`) and `{{PREVIOUS_REPORT}}` links the previous
-report from `report-path`'s `previous` (with the Toolkit version that produced it), so reports from different
-installations can be compared. Record `toolkitVersion` and `report` in the data file.
+**Versioned reports.** A re-assessment for the same target updates that target's report in place: the same `-v{N}`
+file, `revision` + 1 (`{{REPORT_REVISION}}`, `{{REVISION_LABEL}}`); a different target gets a new `-v{N}` and keeps every
+other report. The header shows `Report v{N}` plus the revision label and `Toolkit v{X.Y.Z}`; `{{PREVIOUS_REPORT}}`
+links the previous report for another target. A pre-versioning file is never rewritten. Record `toolkitVersion` and
+`report` (`version`, `file`, `revision`) in the data file; the plan is rebuilt when the revision changes.
 
 Start from `.claude/context/upgrade-assessment-template.html` and follow `report-branding`'s
 "Shared HTML layout" and branding rules (title metadata with the report status in the header meta line; no evidence-status banner and no

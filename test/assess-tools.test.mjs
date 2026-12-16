@@ -1846,6 +1846,71 @@ test('toolkitVersion reads the installed marker and refuses the toolkit reposito
   assert.equal(toolkitVersion(mkdtempSync(join(tmpdir(), 'tk-none-'))).status, 'not-installed')
 })
 
+test('reportPath updates the report for the same target in place and versions a different target', () => {
+  const root = consumerProject('1.2.3')
+  const report = (name, target, revision, extra = '') => {
+    mkdirSync(join(root, '.claude/reports'), { recursive: true })
+    writeFileSync(join(root, '.claude/reports', name), `<meta name="assessment-target" content="${target}" /><meta name="assessment-revision" content="${revision}" /><p>Toolkit v1.2.3</p>${extra}`)
+  }
+  const first = reportPath(root, { date: '2026-01-02', target: '2.4.9' })
+  assert.deepEqual([first.mode, first.revision, first.path], ['new', 1, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'])
+  assert.equal(first.previous, null)
+
+  report('upgrade-assessment-2026-01-02-v1.html', '2.4.9', 1)
+  const again = reportPath(root, { date: '2026-01-05', target: '2.4.9' })
+  assert.deepEqual([again.mode, again.reportVersion, again.revision, again.path],
+    ['update', 1, 2, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'], 'the same target rewrites its own file, even on another day')
+  assert.equal(again.previous, null)
+
+  const other = reportPath(root, { date: '2026-01-05', target: '2.4.9-p1' })
+  assert.deepEqual([other.mode, other.reportVersion, other.revision, other.path],
+    ['new', 1, 1, '.claude/reports/upgrade-assessment-2026-01-05-v1.html'])
+  assert.equal(other.previous.reportVersion, 1)
+
+  report('upgrade-assessment-2026-01-05-v1.html', '2.4.9-p1', 3)
+  const both = reportPath(root, { date: '2026-01-05', target: '2.4.9-p1' })
+  assert.deepEqual([both.mode, both.revision, both.path], ['update', 4, '.claude/reports/upgrade-assessment-2026-01-05-v1.html'])
+  assert.equal(both.previous.file, '.claude/reports/upgrade-assessment-2026-01-02-v1.html', 'previous is the report for another target')
+  assert.equal(reportPath(root, { date: '2026-01-06', target: '2.4.9' }).path, '.claude/reports/upgrade-assessment-2026-01-02-v1.html')
+
+  assert.equal(reportPath(root, { date: '2026-01-05' }).path, '.claude/reports/upgrade-assessment-2026-01-05-v2.html', 'without a target every run is a new version')
+  assert.throws(() => reportPath(root, { date: '2026-01-05', target: '2.4.9;x' }), /bad target/)
+})
+
+test('reportPath matches an older report without the target marker through the saved data file, and never rewrites a pre-versioning file', () => {
+  const root = consumerProject('1.2.3')
+  mkdirSync(join(root, '.claude/reports'), { recursive: true })
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'), '<p>Toolkit v1.0.15</p>')
+  writeFileSync(join(root, '.claude/context/upgrade-assessment.json'), JSON.stringify({ versions: { to: '2.4.9' },
+    report: { version: 1, file: '.claude/reports/upgrade-assessment-2026-01-02-v1.html' } }))
+  const legacy = reportPath(root, { date: '2026-01-03', target: '2.4.9' })
+  assert.deepEqual([legacy.mode, legacy.path, legacy.revision], ['update', '.claude/reports/upgrade-assessment-2026-01-02-v1.html', 2])
+  assert.equal(reportPath(root, { date: '2026-01-03', target: '2.4.8' }).mode, 'new')
+
+  const unversioned = consumerProject('1.2.3')
+  mkdirSync(join(unversioned, '.claude/reports'), { recursive: true })
+  writeFileSync(join(unversioned, '.claude/reports/upgrade-assessment-2026-01-02.html'),
+    '<meta name="assessment-target" content="2.4.9" /><p>Toolkit v1.0.0</p>')
+  const fresh = reportPath(unversioned, { date: '2026-01-02', target: '2.4.9' })
+  assert.deepEqual([fresh.mode, fresh.path], ['new', '.claude/reports/upgrade-assessment-2026-01-02-v2.html'])
+})
+
+test('a re-assessment of the same target makes the task list stale through the report revision', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tasks-revision-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    const file = '.github/reports/upgrade-assessment-2026-12-15-v1.html'
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: file, tasks: [] }))
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file, revision: 1 } }))
+    assert.equal(tasksCurrent(ctx).current, true, 'revision 1 keeps the plain file name, so earlier task lists still match')
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file, revision: 2 } }))
+    assert.equal(tasksCurrent(ctx).current, false, 'the same file rewritten as revision 2 is a newer assessment')
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: `${file}#r2`, tasks: [] }))
+    assert.equal(tasksCurrent(ctx).current, true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test('reportPath gives each run a new version for the day and keeps history, including legacy files', () => {
   const root = consumerProject('1.2.3')
   const first = reportPath(root, { date: '2026-01-02' })
@@ -1887,6 +1952,12 @@ test('validate checks toolkitVersion and report, and requires toolkitVersion for
   d.toolkitVersion = '1.2.3'
   d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html' }
   assert.ok(!validate(d).some((e) => /toolkitVersion|report must/.test(e)))
+  d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html', revision: 3 }
+  assert.ok(!validate(d).some((e) => /report must/.test(e)))
+  for (const revision of [0, 1.5, '2']) {
+    d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html', revision }
+    assert.match(validate(d).join('\n'), /report must be/, `revision ${JSON.stringify(revision)} is rejected`)
+  }
 })
 
 const moduleDoc = () => {

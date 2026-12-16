@@ -21,7 +21,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs validate <upgrade-assessment.json> [--require-summary]
 //   node assess_tools.mjs module-findings <upgrade-assessment.json>
 //   node assess_tools.mjs toolkit-version <projectDir> [--agent claude-code|github-copilot]
-//   node assess_tools.mjs report-path <projectDir> --date YYYY-MM-DD [--agent claude-code|github-copilot]
+//   node assess_tools.mjs report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent claude-code|github-copilot]   (with --target, a report for the same target is updated in place; a different target gets the next version)
 //   node assess_tools.mjs assess-progress <upgrade-assessment.partial.json> [--target X.Y.Z[-pN]]   (Assess checkpoint: the next unresolved step, approvals being waited on and gaps; a missing file means start fresh; reads only; exit 0 = complete, 3 = more to do or waiting)
 //   node assess_tools.mjs uct-prerequisite <live-probe-results.json>
 //   node assess_tools.mjs uct-platform <uctDir> [--php X.Y.Z]   (PHP floor an installed UCT needs, from its composer.json and composer.lock; with --php says container or external-runner; reads only)
@@ -645,8 +645,9 @@ export function validate(data, { requireSummary = false } = {}) {
     errors.push('toolkitVersion must be a version such as 1.0.16')
   }
   if (data.report !== undefined && !(data.report && Number.isInteger(data.report.version) && data.report.version >= 1 &&
-      typeof data.report.file === 'string' && /^\.(claude|github)\/reports\/upgrade-assessment-\d{4}-\d{2}-\d{2}-v\d+\.html$/.test(data.report.file))) {
-    errors.push('report must be { version: <integer>, file: ".claude|.github/reports/upgrade-assessment-<date>-v<N>.html" }')
+      typeof data.report.file === 'string' && /^\.(claude|github)\/reports\/upgrade-assessment-\d{4}-\d{2}-\d{2}-v\d+\.html$/.test(data.report.file) &&
+      (data.report.revision === undefined || (Number.isInteger(data.report.revision) && data.report.revision >= 1)))) {
+    errors.push('report must be { version: <integer>, file: ".claude|.github/reports/upgrade-assessment-<date>-v<N>.html", revision?: <integer> }')
   }
   if (requireSummary && data.toolkitVersion === undefined) {
     errors.push('toolkitVersion is required for report generation: record the version printed by `toolkit-version`')
@@ -1522,26 +1523,41 @@ const REPORT_STEM = ({ date }) => `upgrade-assessment-${date}`
 
 // Next assessment report file name. Every run gets a new -v<N> file for its date; earlier reports are never
 // overwritten. A pre-versioning file (no -v suffix) counts as version 1, so the first versioned report after it is v2.
-export function reportPath(projectDir, { date, agent } = {}) {
+export function reportPath(projectDir, { date, agent, target = null } = {}) {
   const tk = toolkitVersion(projectDir, { agent })
   if (tk.status !== 'supported') return { status: 'blocked', toolkitVersion: null, reason: tk.reason, toolkitStatus: tk.status }
   if (!REPORT_DATE.test(date || '')) throw new Error('bad date')
+  if (target !== null && !COMMERCE_VERSION.test(target)) throw new Error('bad target')
   const stem = REPORT_STEM({ date })
   const dirRel = `${tk.base}/reports`
   const dirAbs = join(resolve(projectDir), dirRel)
   let names = []
   try { names = readdirSync(dirAbs, { withFileTypes: true }).filter((e) => e.isFile() && !e.isSymbolicLink()).map((e) => e.name) } catch { /* no reports yet */ }
-  const own = new RegExp(`^${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:-v(\\d+))?\\.html$`)
-  const history = names.map((name) => {
-    const m = own.exec(name)
+  const any = /^upgrade-assessment-(\d{4}-\d{2}-\d{2})(?:-v(\d+))?\.html$/
+  const data = jsonFile(join(resolve(projectDir), tk.base, 'context', 'upgrade-assessment.json'))
+  const all = names.map((name) => {
+    const m = any.exec(name)
     if (!m) return null
     const head = safeFile(join(dirAbs, name), 8 * 1024 * 1024)?.slice(0, 65536) ?? ''
-    return { file: `${dirRel}/${name}`, reportVersion: m[1] ? Number(m[1]) : 1, legacy: !m[1],
-      toolkitVersion: /Toolkit v(\d+\.\d+\.\d+)/.exec(head)?.[1] ?? null }
-  }).filter(Boolean).sort((a, b) => a.reportVersion - b.reportVersion)
+    const file = `${dirRel}/${name}`
+    return { file, date: m[1], reportVersion: m[2] ? Number(m[2]) : 1, legacy: !m[2],
+      toolkitVersion: /Toolkit v(\d+\.\d+\.\d+)/.exec(head)?.[1] ?? null,
+      // The report records its target; an older report without the marker is matched through the saved data file.
+      target: /<meta name="assessment-target" content="([0-9][0-9.p-]{0,30})"/.exec(head)?.[1]
+        ?? (data?.report?.file === file && typeof data?.versions?.to === 'string' ? data.versions.to : null),
+      revision: Number(/<meta name="assessment-revision" content="(\d{1,4})"/.exec(head)?.[1] ?? 1) }
+  }).filter(Boolean).sort((a, b) => (a.date === b.date ? a.reportVersion - b.reportVersion : a.date < b.date ? -1 : 1))
+  const history = all.filter((e) => e.date === date)
+  // A report for this target (a versioned file; a pre-versioning one is never rewritten) is updated in place.
+  const same = target ? all.filter((e) => e.target === target && !e.legacy).at(-1) ?? null : null
+  if (same) {
+    return { status: 'ok', mode: 'update', toolkitVersion: tk.version, agent: tk.agent, reportVersion: same.reportVersion,
+      revision: same.revision + 1, path: same.file, previous: all.filter((e) => e.file !== same.file).at(-1) ?? null, history }
+  }
   const reportVersion = (history.length ? history[history.length - 1].reportVersion : 0) + 1
-  return { status: 'ok', toolkitVersion: tk.version, agent: tk.agent, reportVersion,
-    path: `${dirRel}/${stem}-v${reportVersion}.html`, previous: history.length ? history[history.length - 1] : null, history }
+  return { status: 'ok', mode: 'new', toolkitVersion: tk.version, agent: tk.agent, reportVersion, revision: 1,
+    path: `${dirRel}/${stem}-v${reportVersion}.html`,
+    previous: history.length ? history[history.length - 1] : (target ? all.at(-1) ?? null : null), history }
 }
 
 // Is the normalized UCT report on disk usable evidence for the current target? Existence alone is not
@@ -2235,7 +2251,13 @@ export function planTasks(assessment, { fingerprint = null } = {}) {
   tasks.sort((a, b) => stage(a) - stage(b) || a.order - b.order)
   tasks.forEach((t, i) => { t.order = i + 1; if (!t.blocking) delete t.blocking })
   return { schemaVersion: 1, fromVersion: assessment.versions?.from ?? null, toVersion: assessment.versions?.to ?? null,
-    hop: 1, assessmentFingerprint: fingerprint, assessmentReport: assessment.report?.file ?? null, tasks }
+    hop: 1, assessmentFingerprint: fingerprint, assessmentReport: reportToken(assessment.report), tasks }
+}
+
+// The report file plus its revision: a re-assessment of the same target rewrites the same file, so the revision
+// is what tells the task list its assessment changed. Revision 1 (or none) keeps the plain file name.
+function reportToken(report) {
+  return report?.file ? (report.revision > 1 ? `${report.file}#r${report.revision}` : report.file) : null
 }
 
 // The task list is derived from one specific assessment run (its report file). After the assessment is run
@@ -2248,7 +2270,7 @@ export function tasksCurrent(contextDir) {
   let assessment = null
   try { tasks = JSON.parse(raw) } catch { return { exists: true, current: false } }
   try { assessment = JSON.parse(safeFile(join(contextDir, 'upgrade-assessment.json'), 64 * 1024 * 1024) ?? 'null') } catch { /* unreadable */ }
-  const report = assessment?.report?.file ?? null
+  const report = reportToken(assessment?.report)
   if (report === null) return { exists: true, current: true }
   return { exists: true, current: tasks?.assessmentReport === report }
 }
@@ -3022,7 +3044,7 @@ function main(argv) {
       const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
       const agent = opt('--agent')
       if (agent !== undefined && !FLAVOURS[agent]) throw new Error('bad agent')
-      const result = reportPath(args[0], { date: opt('--date'), agent })
+      const result = reportPath(args[0], { date: opt('--date'), agent, target: opt('--target') ?? null })
       console.log(escaped(result))
       return result.status === 'ok' ? 0 : 2
     } else if (cmd === 'custom-modules' && args.length === 1) {
@@ -3045,7 +3067,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

@@ -48,7 +48,8 @@ Three read-only phases run in order; **Assess is always first**. Execution and d
 | 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), internal effort tier (state only, never shown in reports), pre-hop report | PHASE 3 |
 
 **Routing.** A valid target version as the argument (`/upgrade-hop 2.4.9-p1`) without `--phase` always starts a
-**new Assess** and writes the next versioned report (`upgrade-assessment-{date}-v{N}.html`, earlier reports kept),
+**new Assess**: it updates the report for that target in place (same `-v{N}`, next revision) or, for a different target,
+writes the next versioned report (`upgrade-assessment-{date}-v{N}.html`, other targets' reports kept),
 however often it is run in a day and whatever the current state. No `--phase` or `--rescan` is needed. Exceptions:
 if `currentHopPhase` is `executing`, run nothing and print "Next: `/upgrade-hop-execute`" (finish or close the hop first);
 if `context/upgrade-assessment.partial.json` exists for the same target, resume it instead of starting over. The new
@@ -306,8 +307,8 @@ Run `patches` with `--resolution context/upgrade-findings-third-party.json` so t
 `phpCompatibility` runs PHPStan through `uct_runner.py` (PHP 8.4+ image), not the project's older PHP container.
 
 Before writing, run `node .claude/scripts/assess_tools.mjs toolkit-version .` (stop unless `supported`; the toolkit repository itself never produces reports) and
-`node .claude/scripts/assess_tools.mjs report-path . --date {YYYY-MM-DD}` for the next versioned file `upgrade-assessment-{date}-v{N}.html`; earlier reports are kept and
-the previous one is linked. Record `toolkitVersion` and `report` in the data file.
+`node .claude/scripts/assess_tools.mjs report-path . --date {YYYY-MM-DD} --target {resolvedTarget}`: the same target updates its report in place (next revision),
+a different target gets the next `-v{N}` and the previous report is linked. Record `toolkitVersion` and `report` in the data file.
 
 Write `context/upgrade-assessment.json` and the report as the skill specifies (written under the standing metadata scope
 without a further question, `validate`
