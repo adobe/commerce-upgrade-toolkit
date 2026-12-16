@@ -56,7 +56,7 @@ export const LEVELS = ['Low', 'Medium', 'High', 'UNKNOWN']
 const PATCH_ACTIONS = ['REVIEW', 'DROP', 'KEEP', 'KEEP_AND_REBASE', 'REWORK', 'REPLACE_WITH_VENDOR_RELEASE',
   'REPLACE_WITH_NEWER_PATCH', 'UPGRADE_PACKAGE']
 export const PATCH_RECOMMENDATIONS = ['RETAIN', 'REMOVE', 'REPLACE', 'ADAPT', 'MANUAL_REVIEW']
-export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
+export const VALIDATION_OUTCOMES = ['APPLICABLE', 'CONFLICT', 'ALREADY_APPLIED_IN_TREE', 'POSSIBLY_OBSOLETE', 'UNABLE_TO_VALIDATE']
 const ACTION_TO_RECOMMENDATION = { KEEP: 'RETAIN', KEEP_AND_REBASE: 'ADAPT', REWORK: 'ADAPT', DROP: 'REMOVE',
   REPLACE_WITH_VENDOR_RELEASE: 'REPLACE', REPLACE_WITH_NEWER_PATCH: 'REPLACE', UPGRADE_PACKAGE: 'RETAIN', REVIEW: 'MANUAL_REVIEW' }
 const GENERIC_PURPOSE = /^Changes \d+ file\(s\) in\b|AI summary required/i
@@ -1192,7 +1192,7 @@ export function dryRunPatch(tree, patchFile) {
   if (fwd.unavailable) return { outcome: 'UNABLE_TO_VALIDATE', detail: 'git is not available to run the dry-run' }
   if (fwd.ok) return { outcome: 'APPLICABLE', detail: 'git apply --check succeeded' }
   const rev = gitCheck(tree, patchFile, strip, true)
-  if (rev.ok) return { outcome: 'POSSIBLY_OBSOLETE', detail: 'patch is already present in the tree (reverse apply succeeds); likely incorporated into the target or applied earlier' }
+  if (rev.ok) return { outcome: 'ALREADY_APPLIED_IN_TREE', detail: 'patch is already present in the tree (reverse apply succeeds); upstream inclusion not established' }
   if (fwd.detail && /No such file or directory/.test(fwd.detail) && !/patch failed/.test(fwd.detail)) {
     return { outcome: 'UNABLE_TO_VALIDATE', detail: 'target file not present in the validation tree (third-party package or file outside the vanilla install); use an upgraded-project tree' }
   }
@@ -1231,12 +1231,15 @@ export function recommendPatch(row) {
   const q = row.qpt?.found ? row.qpt : null
   const env = row.validation?.environment || 'no validation tree'
   if (row.verdict === 'UPGRADE_PACKAGE') return { action: 'UPGRADE_PACKAGE', basis: 'Delivered by the upgraded Cloud patches package' }
+  if (o === 'ALREADY_APPLIED_IN_TREE' || (o === 'POSSIBLY_OBSOLETE' && row.validation.detail?.startsWith('patch is already present'))) {
+    return { action: 'REVIEW', basis: `Applied in ${env}; upstream inclusion not established` }
+  }
+  if (row.type === 'local-hotfix' && !row.upstreamId && row.verdict === 'DROP') {
+    return { action: 'REVIEW', basis: 'Project-owned hotfix without an upstream ID; upstream inclusion not established' }
+  }
   if (row.verdict === 'DROP') return { action: 'DROP', basis: row.evidence }
   if (q?.replacedWith) return { action: 'REPLACE_WITH_NEWER_PATCH', basis: `QPT metadata: replaced by ${q.replacedWith}` }
   if (q?.deprecated) return { action: 'DROP', basis: 'QPT metadata marks this patch deprecated' }
-  if (o === 'POSSIBLY_OBSOLETE' && row.validation.detail?.startsWith('patch is already present')) {
-    return { action: 'DROP', basis: `Reverse dry-run succeeds on ${env}: already in the tree` }
-  }
   if (o === 'CONFLICT') {
     if (q?.listedForTarget === false) return { action: 'DROP', basis: `Dry-run conflicts on ${env}; QPT lists it only up to ${q.latestListedRelease}, so the fix is likely upstream` }
     return { action: 'REWORK', basis: `Dry-run conflicts on ${env}${row.validation.detail ? `: ${row.validation.detail}` : ''}` }
@@ -1408,7 +1411,7 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
     if (file && treeDir) {
       if (o === 'APPLICABLE') row.appliesToTarget = `Yes - dry-run clean on ${envLabel}`
       else if (o === 'CONFLICT') row.appliesToTarget = `No - dry-run conflict on ${envLabel}`
-      else if (o === 'POSSIBLY_OBSOLETE') row.appliesToTarget = 'Possibly already included in the target (reverse dry-run applies)'
+      else if (o === 'ALREADY_APPLIED_IN_TREE') row.appliesToTarget = 'Already applied in the validation tree; upstream inclusion not established'
     }
     const rec = recommendPatch(row)
     row.verdict = rec.action
@@ -1446,7 +1449,7 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
     .filter((pkg) => pkg.current || pkg.target)
   const customHotfixes = rows.filter((r) => r.delivery === 'custom').map((r) => ({ patch: r.patch, type: r.type, targetPackage: r.targetPackage,
     purpose: r.purpose, action: r.verdict, recommendation: r.recommendation, basis: r.recommendationBasis, validation: r.validationOutcome }))
-  const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' || r.validationOutcome === 'POSSIBLY_OBSOLETE' ||
+  const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' ||
     ['REPLACE_WITH_VENDOR_RELEASE', 'REPLACE_WITH_NEWER_PATCH'].includes(r.verdict)))
     .map((r) => ({ patch: r.patch, flag: r.recommendation === 'REPLACE' ? 'REPLACE' : 'REMOVE', basis: r.recommendationBasis }))
   const verification = [

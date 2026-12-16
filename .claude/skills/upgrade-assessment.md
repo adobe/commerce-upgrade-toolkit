@@ -628,9 +628,9 @@ isolated, upgraded copy of the project (`upgraded-project`), (2) a vanilla insta
 exact-action approval is collected once, inside the single run notice and approval of `/upgrade-hop` Phase 1, with no second prompt),
 then run `patches` with the returned `thenRun` arguments and remove the tree afterwards. A declined
 or failed build leaves `UNABLE_TO_VALIDATE`. Outcomes per patch:
-`APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `POSSIBLY_OBSOLETE`
-(already present in the tree per reverse dry-run, or QPT lists it only for older
-releases / deprecated / replaced) and `UNABLE_TO_VALIDATE` (no tree, no local patch file,
+`APPLICABLE` (applies without conflicts), `CONFLICT` (not applicable), `ALREADY_APPLIED_IN_TREE`
+(reverse dry-run succeeds; upstream inclusion is not established), `POSSIBLY_OBSOLETE`
+(QPT lists it only for older releases / deprecated / replaced) and `UNABLE_TO_VALIDATE` (no tree, no local patch file,
 or tool unavailable). Always state the environment used: a clean apply on a vanilla install
 does not guarantee applicability to the customized project. Without `--tree`, record
 `UNABLE_TO_VALIDATE` and put the exact human-run dry-run command in the runbook. QPT-delivered
@@ -649,9 +649,13 @@ rehearsal environment.
 
 **Recommendation** (one per patch, always with its supporting evidence; missing evidence is
 `MANUAL_REVIEW`, never a guess): `RETAIN` (clean dry-run or QPT lists it for the target;
-Cloud patches package), `REMOVE` (QPT range excludes the target, deprecated, or already in
-the tree), `REPLACE` (QPT `replacedWith`, or the target vendor release contains the fix),
+Cloud patches package), `REMOVE` (verified upstream inclusion or applicable QPT lifecycle evidence,
+never reverse dry-run alone), `REPLACE` (QPT `replacedWith`, or the target vendor release contains the fix),
 `ADAPT` (still needed but conflicts or needs rebase/rework), `MANUAL_REVIEW`.
+
+An already-applied patch remains `MANUAL_REVIEW`, even in a vanilla validation tree:
+reverse apply proves presence, not upstream provenance. Never recommend removing a local
+hotfix without an upstream ID merely because it is already applied.
 
 Actions: `KEEP`, `DROP` (fixed upstream or obsolete), `KEEP_AND_REBASE`, `REWORK` (reimplement
 as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WITH_NEWER_PATCH`,
@@ -662,7 +666,7 @@ as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WIT
     from the Composer resolution file passed with `--resolution`; unresolved says so and why). Individual core patches
     those packages apply are not listed in the report; their rows stay in the data file with `delivery: 'package'`.
   - `customHotfixes`: local M2 hotfixes and `extra.patches`, listed separately with the changes required for the target.
-  - `obsolete`: custom patches fixed in core or superseded (QPT range, `replacedWith`, reverse dry-run), flagged `REMOVE`
+  - `obsolete`: custom patches with an evidence-backed removal or replacement recommendation, flagged `REMOVE`
     or `REPLACE` with the basis.
   - `verification`: ordered steps to confirm patch status (`vendor/bin/magento-patches status`, `git apply --check` of
     each local patch against the target tree, re-check after the upgrade).

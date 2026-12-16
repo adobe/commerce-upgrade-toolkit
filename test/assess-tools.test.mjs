@@ -1548,7 +1548,7 @@ test('dryRunPatch distinguishes clean apply, conflict and already-applied patche
   const { project, tree } = patchFixture()
   assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/OK.patch')).outcome, 'APPLICABLE')
   assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/CONFLICT.patch')).outcome, 'CONFLICT')
-  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/DONE.patch')).outcome, 'POSSIBLY_OBSOLETE')
+  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/DONE.patch')).outcome, 'ALREADY_APPLIED_IN_TREE')
 })
 
 test('patchEvidence with a tree reports outcome, environment, recommendation and never writes to the tree', () => {
@@ -1560,7 +1560,12 @@ test('patchEvidence with a tree reports outcome, environment, recommendation and
   assert.equal(row('OK.patch').recommendation, 'RETAIN')
   assert.match(row('OK.patch').validationEnvironment, /vanilla/)
   assert.equal(row('CONFLICT.patch').recommendation, 'ADAPT')
-  assert.equal(row('DONE.patch').recommendation, 'REMOVE')
+  assert.equal(row('DONE.patch').recommendation, 'MANUAL_REVIEW')
+  assert.equal(row('DONE.patch').validationOutcome, 'ALREADY_APPLIED_IN_TREE')
+  assert.match(row('DONE.patch').recommendationBasis, /upstream inclusion not established/)
+  assert.ok(!out.obsolete.some((r) => r.patch === 'DONE.patch'))
+  const upgraded = patchEvidence(project, { target: '2.4.9', tree, treeKind: 'upgraded-project' })
+  assert.equal(upgraded.rows.find((r) => r.patch === 'DONE.patch').recommendation, 'MANUAL_REVIEW')
   assert.doesNotMatch(row('OK.patch').purpose, /^Changes \d+ file/)
   assert.match(row('OK.patch').purpose, /A|run/)
   assert.ok(out.limitations.some((l) => /vanilla/.test(l)))
@@ -1588,6 +1593,9 @@ test('QPT metadata drives purpose, lifecycle and recommendation for quality patc
 
 test('recommendPatch and validate reject unsupported or generic patch claims', () => {
   assert.equal(recommendPatch({ verdict: 'REVIEW' }).action, 'REVIEW')
+  assert.equal(recommendPatch({ type: 'local-hotfix', verdict: 'DROP' }).action, 'REVIEW')
+  assert.equal(recommendPatch({ verdict: 'REVIEW', validation: { outcome: 'POSSIBLY_OBSOLETE',
+    detail: 'patch is already present in the tree (reverse apply succeeds)' } }).action, 'REVIEW')
   const d = { sections: Object.fromEntries(['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
     'customModules', 'patches', 'composer', 'delivery'].map((k) => [k, {}])), gaps: [] }
   d.sections.patches.rows = [{ complexity: 'Low', reason: 'x', action: 'KEEP', purpose: 'Changes 5 file(s) in magento/module-x',
