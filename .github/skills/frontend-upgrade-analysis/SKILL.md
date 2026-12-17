@@ -1,5 +1,6 @@
 ---
 name: frontend-upgrade-analysis
+user-invocable: false
 description: "Review theme/layout/JS conflicts, return checklist, no auto-fixes. Accepted normalized or independently reviewed evidence only; unsupported frontend UCT stays quarantine."
 ---
 

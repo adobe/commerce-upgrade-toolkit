@@ -241,6 +241,6 @@ Read back and verify the saved file before reporting success. The agent:
 **Report flows (upgrade-specific, always through `commerce-documentation-engineer`):**
 these commands don't ask — they always produce their report, dispatched to the same agent,
 per the paths and structure defined in the `upgrade-hop-report` skill:
-- `/upgrade-hop` — assessment report (`.github/reports/upgrade-assessment-{date}.html`), roadmap report
+- `/upgrade-hop` — assessment report (`.github/reports/upgrade-assessment-{date}-v{N}.html`), roadmap report
   (`output/upgrade-roadmap-{date}.html`) and pre-hop report (`.github/reports/hop-{n}-{from}-{to}-plan.html`)
 - `/upgrade-hop-execute` — post-hop report (`.github/reports/hop-{n}-{from}-{to}-result.html`) and, in its Deploy phase, the deploy-prep runbook report (`.github/reports/upgrade-deploy-plan-{date}.html`)

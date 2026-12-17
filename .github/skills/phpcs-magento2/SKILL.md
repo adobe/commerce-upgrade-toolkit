@@ -1,5 +1,6 @@
 ---
 name: phpcs-magento2
+user-invocable: false
 description: "Magento2 PHPCS coding standards and PHPStan type review, not a separate PHP compatibility scanner. Run installed tooling only in approved environment; auto-fix/baseline changes need exact diff approval and must not suppress new upgrade f..."
 ---
 

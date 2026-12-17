@@ -6,13 +6,13 @@ SPDX-License-Identifier: Apache-2.0
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS } from '../.claude/scripts/assess_tools.mjs'
+import { frontendInventory, cloudMetapackage, treePlan, uctPlatform, phpConstraintFloor, nextTask, workflowPhase, assessmentStatus, recommendTarget, planTasks, validateTasks, evidenceFingerprint, checkFingerprint, normalizeUctFlags, validateBackupRef, validateState, classifyDocker, upgradeMethod, scanEvidence, installedCommerceVersion, evaluateGates, diffUct, classifyPatch, suggestComplexity, rollup, complexitySummary, validate, isSensitivePath, satisfies, customModuleEvidence, patchEvidence, qptLookup, loadQptInfo, recommendPatch, dryRunPatch, uctPrerequisite, nextSteps, thirdPartyEvidence, normalizeTargetEvidence, phpstanId, phpstanPlan, phpstanDiff, projectHeader, assessProgress, ASSESS_STEPS, toolkitVersion, reportPath, moduleFindings, moduleCoverage, uctCount, tasksCurrent } from '../.claude/scripts/assess_tools.mjs'
 
 const f = (over = {}) => ({ code: 'MC-1', type: 'critical', file: 'a.php', line: 1,
   symbol: 'Magento\\Example\\Model::removedMethod', message: 'removed', ...over })
@@ -527,9 +527,10 @@ const validNormalized = (target, quarantined = 0, raw = '0'.repeat(64)) => JSON.
   quarantine: Array.from({ length: quarantined }, (_, i) => ({ id: i + 1 })),
   counts: { accepted: 0, quarantined, total: quarantined }, blocked: quarantined > 0, rawSha256: raw })
 
-const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption']
+const ALL_PASSED = ['gateScope', 'gateFrontend', 'gateConfigBackup', 'gateDbMedia', 'gateGit', 'gateEncryption', 'gateQuiesce']
   .map((k) => `${k}: passed\n`).join('') + 'preExecutionGates: passed\n'
   + 'configKeyRef: vault:backups/config-2026\ndbBackupRef: s3://backups/db-2026.sql.gz\nmediaBackupRef: n/a\n'
+  + 'quiesceRef: ticket:quiesce-evidence\n'
 
 test('next-steps does not call a project outstanding-free while quarantine, approvals or gates are open', () => {
   const root = mkdtempSync(join(tmpdir(), 'next-steps-open-'))
@@ -1316,7 +1317,7 @@ test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is deriv
   assert.deepEqual(evaluateGates(state([])).overall, 'open')
   assert.equal(evaluateGates(null).overall, 'open')
   assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateConfigBackup: passed',
-    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed'])).overall, 'passed')
+    'gateDbMedia: passed', 'gateGit: passed', 'gateEncryption: passed', 'gateQuiesce: passed'])).overall, 'passed')
 
   const early = evaluateGates(state(['gateScope: passed', 'gateFrontend: passed', 'gateEncryption: passed']))
   assert.equal(early.overall, 'blocked')
@@ -1333,6 +1334,20 @@ test('Gate 4 cannot be recorded before Gates 1-3 and the overall status is deriv
   assert.equal(evaluateGates(state(['gateScope: passed', 'gateFrontend: yes'])).gates[1].status, 'open', 'unknown values are not a pass')
   assert.equal(evaluateGates(state(['encryptionGate: passed'])).gates[5].status, 'passed', 'legacy key still read')
   assert.match(evaluateGates(state(['encryptionGate: passed'])).violations[0], /Gate 4/)
+})
+
+test('writer quiescence is required and completed hops need restoration evidence', () => {
+  const root = mkdtempSync(join(tmpdir(), 'quiesce-'))
+  try {
+    const missing = ALL_PASSED.replace('gateQuiesce: passed\n', '')
+    assert.equal(evaluateGates(missing).overall, 'blocked')
+    assert.equal(evaluateGates(missing).gates.at(-1).status, 'open')
+    assert.ok(validateState(ALL_PASSED.replace('quiesceRef: ticket:quiesce-evidence\n', ''), root).errors.some(e => /gateQuiesce.*quiesceRef/.test(e)))
+    assert.ok(validateState('gateQuiesce: yes\n', root).errors.some(e => /gateQuiesce/.test(e)))
+    const completed = ALL_PASSED + 'currentHopPhase: complete\n'
+    assert.ok(validateState(completed, root).errors.some(e => /quiesceRestoreRef/.test(e)))
+    assert.equal(validateState(completed + 'quiesceRestoreRef: ticket:restored\n', root).valid, true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
 test('the gates command exits 0 only when every gate passed in order', () => {
@@ -1401,7 +1416,9 @@ test('an unresolved package explains why and what to do next, and is never a pas
       assert.ok(row.followUp)
       assert.equal(row.complexity, 'UNKNOWN', 'the rating stays UNKNOWN in the data; the report shows it as Unknown')
     }
-    assert.equal(thirdPartyEvidence(dir).rows[0].followUp, undefined, 'rows without resolution evidence are unchanged')
+    const plain = thirdPartyEvidence(dir).rows[0]
+    assert.match(plain.followUp, /Resolve this package for the target/, 'a package without resolution evidence still states its next step')
+    assert.equal(plain.compatibility, 'Unresolved')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
@@ -1447,13 +1464,14 @@ test('phpstan-plan converts PHP versions to PHPStan ids and prints the baseline 
   const step = Object.fromEntries(plan.steps.map((s) => [s.id, s]))
   assert.deepEqual(step.install.run.slice(0, 5), ['composer', 'require', `--working-dir=${dir}`, '--dev', 'phpstan/phpstan'])
   assert.ok(!step.install.run.some((a) => /phpstan\/phpstan[:^~@]/.test(a)), 'no version constraint: latest stable')
-  assert.ok(step.baseline.run.includes(`--generate-baseline=${dir}/phpstan-baseline.neon`))
-  assert.ok(step.baseline.run.includes(`${dir}/phpstan-current.neon`))
-  for (const id of ['baseline', 'current', 'target']) assert.ok(step[id].run.includes('analyse'), id)
-  for (const id of ['current', 'target']) assert.ok(step[id].run.includes('--error-format=json'), id)
-  assert.equal(step.target.saveStdoutTo, `${dir}/phpstan-target.json`)
-  assert.deepEqual(step.target.run.slice(-2), ['app/code', 'app/design'])
-  for (const s of plan.steps) for (const arg of s.run) assert.ok(!/\.commerce-upgrade\/tools/.test(arg) || arg.includes('var/commerce-upgrade/'), arg)
+  for (const id of ['baseline', 'current', 'target']) {
+    assert.equal(step[id].viaRunner, true, id)
+    assert.ok(step[id].run.join(' ').includes('uct_runner.py'), id)
+    assert.deepEqual(step[id].run.slice(-2), ['phpstan', id], 'the runner builds the PHPStan command itself')
+  }
+  assert.equal(step.install.viaRunner, undefined, 'only the install runs through the project container prefix')
+  assert.equal(step.target.writesTo, `${dir}/phpstan-target.json`)
+  assert.match(plan.note, /NOT the project container/)
   assert.deepEqual(plan.thenRun.slice(2), ['phpstan-diff', `${dir}/phpstan-current.json`, `${dir}/phpstan-target.json`])
 })
 
@@ -1545,7 +1563,7 @@ test('dryRunPatch distinguishes clean apply, conflict and already-applied patche
   const { project, tree } = patchFixture()
   assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/OK.patch')).outcome, 'APPLICABLE')
   assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/CONFLICT.patch')).outcome, 'CONFLICT')
-  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/DONE.patch')).outcome, 'POSSIBLY_OBSOLETE')
+  assert.equal(dryRunPatch(tree, join(project, 'm2-hotfixes/DONE.patch')).outcome, 'ALREADY_APPLIED_IN_TREE')
 })
 
 test('patchEvidence with a tree reports outcome, environment, recommendation and never writes to the tree', () => {
@@ -1557,7 +1575,12 @@ test('patchEvidence with a tree reports outcome, environment, recommendation and
   assert.equal(row('OK.patch').recommendation, 'RETAIN')
   assert.match(row('OK.patch').validationEnvironment, /vanilla/)
   assert.equal(row('CONFLICT.patch').recommendation, 'ADAPT')
-  assert.equal(row('DONE.patch').recommendation, 'REMOVE')
+  assert.equal(row('DONE.patch').recommendation, 'MANUAL_REVIEW')
+  assert.equal(row('DONE.patch').validationOutcome, 'ALREADY_APPLIED_IN_TREE')
+  assert.match(row('DONE.patch').recommendationBasis, /upstream inclusion not established/)
+  assert.ok(!out.obsolete.some((r) => r.patch === 'DONE.patch'))
+  const upgraded = patchEvidence(project, { target: '2.4.9', tree, treeKind: 'upgraded-project' })
+  assert.equal(upgraded.rows.find((r) => r.patch === 'DONE.patch').recommendation, 'MANUAL_REVIEW')
   assert.doesNotMatch(row('OK.patch').purpose, /^Changes \d+ file/)
   assert.match(row('OK.patch').purpose, /A|run/)
   assert.ok(out.limitations.some((l) => /vanilla/.test(l)))
@@ -1585,6 +1608,9 @@ test('QPT metadata drives purpose, lifecycle and recommendation for quality patc
 
 test('recommendPatch and validate reject unsupported or generic patch claims', () => {
   assert.equal(recommendPatch({ verdict: 'REVIEW' }).action, 'REVIEW')
+  assert.equal(recommendPatch({ type: 'local-hotfix', verdict: 'DROP' }).action, 'REVIEW')
+  assert.equal(recommendPatch({ verdict: 'REVIEW', validation: { outcome: 'POSSIBLY_OBSOLETE',
+    detail: 'patch is already present in the tree (reverse apply succeeds)' } }).action, 'REVIEW')
   const d = { sections: Object.fromEntries(['phpCompatibility', 'commerceCompatibility', 'services', 'core', 'thirdParty',
     'customModules', 'patches', 'composer', 'delivery'].map((k) => [k, {}])), gaps: [] }
   d.sections.patches.rows = [{ complexity: 'Low', reason: 'x', action: 'KEEP', purpose: 'Changes 5 file(s) in magento/module-x',
@@ -1593,6 +1619,115 @@ test('recommendPatch and validate reject unsupported or generic patch claims', (
   assert.ok(errors.some((e) => /generic file-count/.test(e)))
   assert.ok(errors.some((e) => /validationEnvironment/.test(e)))
   assert.ok(errors.some((e) => /recommendationBasis/.test(e)))
+})
+
+test('the Cloud metapackage resolves by base version to the latest published patch release', () => {
+  const published = ['2.4.10-p1', '2.4.9-p3', '2.4.9-p2', '2.4.9-p1', '2.4.8-p3', '2.4.8-p2', '2.4.8-p1', '2.4.8', '2.4.7-p3', '2.2.7']
+  const resolve = (v, list = published) => cloudMetapackage({ commerceVersion: v, published: list })
+  assert.equal(resolve('2.4.9').metapackageVersion, '2.4.9-p3', 'no plain 2.4.9 is published')
+  assert.equal(resolve('2.4.8-p1').metapackageVersion, '2.4.8-p3')
+  assert.equal(resolve('2.4.8-p1').status, 'resolved')
+  assert.equal(resolve('2.4.8-p1').constraint, '>=2.4.8 <2.4.9')
+  assert.equal(resolve('2.4.10').constraint, '>=2.4.10 <2.4.11')
+  assert.equal(resolve('2.4.9', ['2.4.9-p9', '2.4.9-p10']).metapackageVersion, '2.4.9-p10')
+  assert.equal(resolve('2.4.7', ['2.4.7']).metapackageVersion, '2.4.7')
+  const none = resolve('2.4.6')
+  assert.deepEqual([none.status, none.metapackageVersion], ['unresolved', null])
+  assert.equal(resolve('2.4.9-p5').status, 'review', 'the latest published release is older than requested')
+  assert.throws(() => resolve('2.4.9;rm'), /bad commerce version/)
+})
+
+test('tree-plan adds an ID-specific scratch-tree exception only when approved IDs are supplied', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-ai-'))
+  try {
+    assert.equal(treePlan(dir, { target: '2.4.9' }).commands.length, 2)
+    const plan = treePlan(dir, { target: '2.4.9', auditIgnore: ['PKSA-abcd-efgh-ijkl'] })
+    assert.equal(plan.commands.length, 3)
+    assert.deepEqual(plan.commands[1].slice(-3), ['--json', 'audit.ignore', '["PKSA-abcd-efgh-ijkl"]'])
+    assert.deepEqual(plan.advisoryException, { ids: ['PKSA-abcd-efgh-ijkl'], scope: 'scratch-tree-only' })
+    assert.throws(() => treePlan(dir, { target: '2.4.9', auditIgnore: ['x;rm'] }), /advisory/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('a package resolved only under an advisory exception is never Low, KEEP or a confirmed pass', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-exc-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { 'a/ok': '^1.0' } }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: [{ name: 'a/ok', version: '1.0.0', require: { php: '>=8.1' } }] }))
+    const evidence = normalizeTargetEvidence({ data: { packages: [{ name: 'a/ok', status: 'RESOLVED', version: '1.0.0', resolvedUnderException: true }] },
+      uct: { 'a/ok': { critical: 0 } }, php: { 'a/ok': { findings: 0 } } })
+    const row = thirdPartyEvidence(dir, { targetEvidence: evidence }).rows[0]
+    assert.equal(row.advisoryException, true)
+    assert.equal(row.decision, 'REVIEW')
+    assert.notEqual(row.complexity, 'Low')
+    assert.equal(row.confirmedCompatible, false)
+    assert.match(row.reason, /not a security pass/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('frontend inventory detects the storefront type from themes and packages, never from the stock Luma package', () => {
+  const project = (setup) => {
+    const dir = mkdtempSync(join(tmpdir(), 'fe-inv-'))
+    setup(dir)
+    return dir
+  }
+  const theme = (dir, name, parent, files = {}) => {
+    const base = join(dir, 'app/design/frontend', name)
+    mkdirSync(base, { recursive: true })
+    writeFileSync(join(base, 'theme.xml'), `<theme><title>x</title>${parent ? `<parent>${parent}</parent>` : ''}</theme>`)
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(join(base, file, '..'), { recursive: true })
+      writeFileSync(join(base, file), content)
+    }
+  }
+  const lock = (dir, names, extra = {}) => writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: names.map((name) => ({ name })), ...extra }))
+  const dirs = []
+  try {
+    const luma = project((d) => {
+      lock(d, ['magento/theme-frontend-luma'])
+      theme(d, 'Acme/shop', 'Magento/luma', { 'Magento_Catalog/templates/a.phtml': '', 'Magento_Catalog/templates/b.phtml': '',
+        'Magento_Theme/layout/default.xml': '<page/>', 'web/css/source/_theme.less': '', 'web/js/app.js': '',
+        'requirejs-config.js': '', 'node_modules/x/ignored.js': '' })
+      symlinkSync(tmpdir(), join(d, 'app/design/frontend/Acme/shop/web/linked'))
+    })
+    dirs.push(luma)
+    const a = frontendInventory(luma)
+    assert.deepEqual([a.implementationType, a.status], ['luma', 'detected'])
+    assert.deepEqual(a.totals, { template: 2, layout: 1, styles: 1, js: 1, requirejs: 1 })
+    assert.equal(a.overridesToReview, 6)
+    assert.equal(a.themes[0].parent, 'Magento/luma')
+    assert.match(a.coverage.overrideDiff, /NOT ASSESSED/)
+
+    const inherited = project((d) => { theme(d, 'Acme/base', 'Magento/blank'); theme(d, 'Acme/child', 'Acme/base') })
+    dirs.push(inherited)
+    const chain = frontendInventory(inherited)
+    assert.equal(chain.implementationType, 'luma')
+    assert.deepEqual(chain.themes.find((t) => t.name === 'Acme/child').inheritance, ['Acme/base', 'Magento/blank'])
+
+    const hyva = project((d) => { lock(d, ['hyva-themes/magento2-default-theme']); theme(d, 'Acme/hyva', 'Hyva/default') })
+    dirs.push(hyva)
+    assert.equal(frontendInventory(hyva).implementationType, 'hyva')
+
+    const both = project((d) => { lock(d, ['magento/pwa']); theme(d, 'Acme/shop', 'Magento/luma') })
+    dirs.push(both)
+    assert.equal(frontendInventory(both).implementationType, 'both')
+
+    const headless = project((d) => { writeFileSync(join(d, 'package.json'), JSON.stringify({ dependencies: { '@magento/pwa-studio': '1' } })) })
+    dirs.push(headless)
+    const h = frontendInventory(headless)
+    assert.deepEqual([h.implementationType, h.overridesToReview], ['headless', 0])
+
+    const ambiguous = project((d) => { theme(d, 'Acme/luma', 'Magento/luma'); theme(d, 'Acme/hyva', 'Hyva/default') })
+    dirs.push(ambiguous)
+    const amb = frontendInventory(ambiguous)
+    assert.deepEqual([amb.implementationType, amb.status], [null, 'ambiguous'])
+    assert.match(amb.note, /never skip frontend work/)
+
+    const stock = project((d) => lock(d, ['magento/theme-frontend-luma', 'magento/module-catalog']))
+    dirs.push(stock)
+    const none = frontendInventory(stock)
+    assert.deepEqual([none.implementationType, none.status], [null, 'unknown'])
+  } finally { for (const d of dirs) rmSync(d, { recursive: true, force: true }) }
 })
 
 test('treePlan builds a version-agnostic, non-executing plan and rejects bad targets', async () => {
@@ -1691,4 +1826,273 @@ test('assess-progress works from the command line; a missing file means start fr
     writeFileSync(join(dir, 'p.json'), JSON.stringify({ steps: Object.fromEntries(ASSESS_STEPS.map((id) => [id, { status: 'done' }])) }))
     assert.equal(spawnSync(process.execPath, [tool, 'assess-progress', join(dir, 'p.json')], { encoding: 'utf8' }).status, 0)
   } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+const consumerProject = (version = '1.2.3') => {
+  const root = mkdtempSync(join(tmpdir(), 'tk-'))
+  mkdirSync(join(root, '.claude/context'), { recursive: true })
+  writeFileSync(join(root, '.claude/context/.commerce-upgrade-version'), `${version}\n`)
+  return root
+}
+
+test('toolkitVersion reads the installed marker and refuses the toolkit repository itself', () => {
+  const root = consumerProject()
+  assert.deepEqual(toolkitVersion(root), { status: 'supported', version: '1.2.3', agent: 'claude-code', base: '.claude' })
+  writeFileSync(join(root, '.claude/context/.commerce-upgrade-version'), 'oops')
+  assert.equal(toolkitVersion(root).status, 'invalid-marker')
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: '@adobe/commerce-upgrade-toolkit' }))
+  assert.equal(toolkitVersion(root).status, 'self-install')
+  assert.equal(reportPath(root, { date: '2026-01-02' }).status, 'blocked')
+  assert.equal(toolkitVersion(mkdtempSync(join(tmpdir(), 'tk-none-'))).status, 'not-installed')
+})
+
+test('reportPath updates the report for the same target in place and versions a different target', () => {
+  const root = consumerProject('1.2.3')
+  const report = (name, target, revision, extra = '') => {
+    mkdirSync(join(root, '.claude/reports'), { recursive: true })
+    writeFileSync(join(root, '.claude/reports', name), `<meta name="assessment-target" content="${target}" /><meta name="assessment-revision" content="${revision}" /><p>Toolkit v1.2.3</p>${extra}`)
+  }
+  const first = reportPath(root, { date: '2026-01-02', target: '2.4.9' })
+  assert.deepEqual([first.mode, first.revision, first.path], ['new', 1, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'])
+  assert.equal(first.previous, null)
+
+  report('upgrade-assessment-2026-01-02-v1.html', '2.4.9', 1)
+  const again = reportPath(root, { date: '2026-01-05', target: '2.4.9' })
+  assert.deepEqual([again.mode, again.reportVersion, again.revision, again.path],
+    ['update', 1, 2, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'], 'the same target rewrites its own file, even on another day')
+  assert.equal(again.previous, null)
+
+  const other = reportPath(root, { date: '2026-01-05', target: '2.4.9-p1' })
+  assert.deepEqual([other.mode, other.reportVersion, other.revision, other.path],
+    ['new', 1, 1, '.claude/reports/upgrade-assessment-2026-01-05-v1.html'])
+  assert.equal(other.previous.reportVersion, 1)
+
+  report('upgrade-assessment-2026-01-05-v1.html', '2.4.9-p1', 3)
+  const both = reportPath(root, { date: '2026-01-05', target: '2.4.9-p1' })
+  assert.deepEqual([both.mode, both.revision, both.path], ['update', 4, '.claude/reports/upgrade-assessment-2026-01-05-v1.html'])
+  assert.equal(both.previous.file, '.claude/reports/upgrade-assessment-2026-01-02-v1.html', 'previous is the report for another target')
+  assert.equal(reportPath(root, { date: '2026-01-06', target: '2.4.9' }).path, '.claude/reports/upgrade-assessment-2026-01-02-v1.html')
+
+  assert.equal(reportPath(root, { date: '2026-01-05' }).path, '.claude/reports/upgrade-assessment-2026-01-05-v2.html', 'without a target every run is a new version')
+  assert.throws(() => reportPath(root, { date: '2026-01-05', target: '2.4.9;x' }), /bad target/)
+})
+
+test('reportPath matches an older report without the target marker through the saved data file, and never rewrites a pre-versioning file', () => {
+  const root = consumerProject('1.2.3')
+  mkdirSync(join(root, '.claude/reports'), { recursive: true })
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02-v1.html'), '<p>Toolkit v1.0.15</p>')
+  writeFileSync(join(root, '.claude/context/upgrade-assessment.json'), JSON.stringify({ versions: { to: '2.4.9' },
+    report: { version: 1, file: '.claude/reports/upgrade-assessment-2026-01-02-v1.html' } }))
+  const legacy = reportPath(root, { date: '2026-01-03', target: '2.4.9' })
+  assert.deepEqual([legacy.mode, legacy.path, legacy.revision], ['update', '.claude/reports/upgrade-assessment-2026-01-02-v1.html', 2])
+  assert.equal(reportPath(root, { date: '2026-01-03', target: '2.4.8' }).mode, 'new')
+
+  const unversioned = consumerProject('1.2.3')
+  mkdirSync(join(unversioned, '.claude/reports'), { recursive: true })
+  writeFileSync(join(unversioned, '.claude/reports/upgrade-assessment-2026-01-02.html'),
+    '<meta name="assessment-target" content="2.4.9" /><p>Toolkit v1.0.0</p>')
+  const fresh = reportPath(unversioned, { date: '2026-01-02', target: '2.4.9' })
+  assert.deepEqual([fresh.mode, fresh.path], ['new', '.claude/reports/upgrade-assessment-2026-01-02-v2.html'])
+})
+
+test('a re-assessment of the same target makes the task list stale through the report revision', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tasks-revision-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    const file = '.github/reports/upgrade-assessment-2026-12-15-v1.html'
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: file, tasks: [] }))
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file, revision: 1 } }))
+    assert.equal(tasksCurrent(ctx).current, true, 'revision 1 keeps the plain file name, so earlier task lists still match')
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file, revision: 2 } }))
+    assert.equal(tasksCurrent(ctx).current, false, 'the same file rewritten as revision 2 is a newer assessment')
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: `${file}#r2`, tasks: [] }))
+    assert.equal(tasksCurrent(ctx).current, true)
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('reportPath gives each run a new version for the day and keeps history, including legacy files', () => {
+  const root = consumerProject('1.2.3')
+  const first = reportPath(root, { date: '2026-01-02' })
+  assert.equal(first.path, '.claude/reports/upgrade-assessment-2026-01-02-v1.html')
+  assert.equal(first.previous, null)
+  mkdirSync(join(root, '.claude/reports'), { recursive: true })
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02.html'), '<p>Toolkit v1.0.0</p>')
+  const second = reportPath(root, { date: '2026-01-02' })
+  assert.equal(second.reportVersion, 2)
+  assert.equal(second.previous.legacy, true)
+  writeFileSync(join(root, '.claude/reports/upgrade-assessment-2026-01-02-v2.html'), '<p>Toolkit v1.2.3</p>')
+  const third = reportPath(root, { date: '2026-01-02' })
+  assert.equal(third.reportVersion, 3)
+  assert.equal(third.history.length, 2)
+  assert.equal(third.previous.toolkitVersion, '1.2.3')
+  assert.equal(reportPath(root, { date: '2026-01-03' }).reportVersion, 1)
+  assert.throws(() => reportPath(root, { date: '../x' }), /bad date/)
+})
+
+test('a data file written by another toolkit version is stale', () => {
+  const root = consumerProject('1.2.3')
+  const ctx = join(root, '.claude/context')
+  writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ ...JSON.parse(validAssessment('2.4.9')), toolkitVersion: '1.0.0' }))
+  assert.equal(assessmentStatus(ctx, '', root).status, 'current')
+  const status = assessmentStatus(ctx, '', root, { toolkit: toolkitVersion(root).version })
+  assert.equal(status.status, 'stale')
+  assert.match(status.reasons[0], /v1\.0\.0.*v1\.2\.3/)
+})
+
+test('validate checks toolkitVersion and report, and requires toolkitVersion for report generation', () => {
+  const d = assessedDoc()
+  assert.ok(!validate(d).some((e) => /toolkitVersion/.test(e)))
+  assert.ok(validate(d, { requireSummary: true }).some((e) => /toolkitVersion is required/.test(e)))
+  d.toolkitVersion = 'v1'
+  d.report = { version: 1, file: 'x.html' }
+  const errors = validate(d).join('\n')
+  assert.match(errors, /toolkitVersion must be/)
+  assert.match(errors, /report must be/)
+  d.toolkitVersion = '1.2.3'
+  d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html' }
+  assert.ok(!validate(d).some((e) => /toolkitVersion|report must/.test(e)))
+  d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html', revision: 3 }
+  assert.ok(!validate(d).some((e) => /report must/.test(e)))
+  for (const revision of [0, 1.5, '2']) {
+    d.report = { version: 2, file: '.claude/reports/upgrade-assessment-2026-01-02-v2.html', revision }
+    assert.match(validate(d).join('\n'), /report must be/, `revision ${JSON.stringify(revision)} is rejected`)
+  }
+})
+
+const moduleDoc = () => {
+  const d = assessedDoc()
+  d.sections.phpCompatibility.rows = [{ module: 'Acme_A', severity: 'error' }, { module: 'Acme_A', severity: 'error' }]
+  d.sections.commerceCompatibility.differentialRows = [{ module: 'Acme_A', code: 'MC-1' }]
+  d.sections.customModules.rows = [
+    { module: 'Acme_A', complexity: 'Medium', reason: 'r', uctFindings: 1, phpFindings: 2, comment: '3 findings: removed API usage', dependsOn: ['Vendor_Ext'] },
+    { module: 'Acme_B', complexity: 'Low', reason: 'r', uctFindings: 0, phpFindings: 0, comment: 'No findings; no change needed' }]
+  return d
+}
+
+test('custom module counts, ratings and comments must match the underlying findings', () => {
+  const d = moduleDoc()
+  assert.deepEqual(moduleFindings(d).modules, { Acme_A: { uct: 1, php: 2 } })
+  assert.deepEqual(moduleFindings(d).collapse, ['Acme_B'], 'only the Low module with no findings collapses')
+  d.sections.customModules.rows.push({ module: 'Acme_C', complexity: 'High', reason: 'r', ratingBasis: 'integration code', uctFindings: 0, phpFindings: 0, comment: 'No findings; integration code needs review' })
+  assert.deepEqual(moduleFindings(d).collapse, ['Acme_B'], 'a High module with no findings stays visible')
+  d.sections.customModules.rows.pop()
+  d.sections.phpCompatibility.status = 'not-assessed'
+  assert.deepEqual(moduleFindings(d).collapse, [], 'an unscanned module is not a zero')
+  d.sections.phpCompatibility.status = 'assessed'
+  assert.ok(!validate(d).some((e) => /customModules/.test(e)))
+  d.sections.customModules.rows[0].phpFindings = 5
+  assert.ok(validate(d).some((e) => /phpFindings is 5 but the PHP rows for Acme_A give 2/.test(e)))
+  d.sections.customModules.rows[0].phpFindings = 2
+  d.sections.customModules.rows[0].comment = 'No issues found'
+  assert.ok(validate(d).some((e) => /comment says there are no findings/.test(e)))
+})
+
+test('a custom-module comment must not name a zero finding count', () => {
+  const d = moduleDoc()
+  const row = d.sections.customModules.rows[0]
+  row.comment = '0 UCT critical finding(s), 2 PHP 8.5 finding(s)'
+  assert.ok(validate(d).some((e) => /names a zero finding count/.test(e)))
+  d.sections.customModules.rows[1].comment = '0 UCT critical finding(s), 0 PHP 8.5 finding(s); both scans completed'
+  row.comment = '2 PHP 8.5 findings (parameter.implicitlyNullable), mechanical fixes'
+  assert.ok(validate(d).some((e) => /rows\[1\]\.comment names a zero finding count/.test(e)))
+  d.sections.customModules.rows[1].comment = 'No issues found'
+  assert.ok(!validate(d).some((e) => /zero finding count/.test(e)))
+  row.comment = '10 PHP 8.5 findings, 20 UCT findings'
+  assert.ok(!validate(d).some((e) => /zero finding count/.test(e)))
+})
+
+test('a High or Medium module with no findings needs a rating basis', () => {
+  const d = moduleDoc()
+  Object.assign(d.sections.customModules.rows[1], { complexity: 'High', comment: 'Checkout logic' })
+  assert.ok(validate(d).some((e) => /Acme_B|rows\[1\] is rated High but has no UCT or PHP findings/.test(e)))
+  d.sections.customModules.rows[1].ratingBasis = 'Overrides checkout totals; business logic needs review'
+  assert.ok(!validate(d).some((e) => /rated High but has no/.test(e)))
+})
+
+test('code-compatibility coverage separates reviewed modules from unreviewed dependencies', () => {
+  const d = moduleDoc()
+  const cov = moduleCoverage(d)
+  assert.deepEqual(cov.reviewedModules, ['Acme_A', 'Acme_B'])
+  assert.deepEqual(cov.unreviewedDependencies.map((x) => [x.module, x.dependedOnBy]), [['Vendor_Ext', ['Acme_A']]])
+  d.sections.phpCompatibility.coverage = { reviewedModules: ['Acme_B'], unreviewedDependencies: [{ module: 'Acme_B', reason: '' }] }
+  const errors = validate(d).join('\n')
+  assert.match(errors, /missing Acme_A/)
+  assert.match(errors, /needs a module and the reason/)
+  assert.match(errors, /Acme_A is neither reviewed nor listed/)
+  d.sections.phpCompatibility.coverage = cov
+  assert.ok(!validate(d).some((e) => /coverage/.test(e)))
+})
+
+test('patchEvidence reports package versions, custom hotfixes, obsolete flags and verification steps without listing core patches in packages', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pt-pkg-'))
+  mkdirSync(join(root, 'vendor/magento/quality-patches'), { recursive: true })
+  mkdirSync(join(root, 'm2-hotfixes'))
+  writeFileSync(join(root, 'composer.lock'), JSON.stringify({ packages: [{ name: 'magento/magento-cloud-patches', version: '1.0.5' }, { name: 'magento/quality-patches', version: '1.1.50' }] }))
+  writeFileSync(join(root, '.magento.env.yaml'), 'stage:\n  build:\n    QUALITY_PATCHES:\n      - ACSD-1\n')
+  writeFileSync(join(root, 'vendor/magento/quality-patches/support-patches.json'), JSON.stringify({
+    'ACSD-1': { title: 'Old fix', packages: { 'magento/magento2-base': { '>=2.4.0 <2.4.6': { file: 'x' } } } },
+    'ACSD-9': { title: 'Old hotfix', packages: { 'magento/magento2-base': { '>=2.4.0 <2.4.6': { file: 'x' } } } }
+  }))
+  writeFileSync(join(root, 'm2-hotfixes/ACSD-9-fix.patch'), '--- a/vendor/magento/module-x/A.php\n+++ b/vendor/magento/module-x/A.php\n')
+  writeFileSync(join(root, 'm2-hotfixes/CUSTOM-X.patch'), '--- a/vendor/acme/mod/A.php\n+++ b/vendor/acme/mod/A.php\n')
+  const resolution = normalizeTargetEvidence({ data: { packages: [{ name: 'magento/magento-cloud-patches', status: 'RESOLVED', version: '1.0.9' }, { name: 'magento/quality-patches', status: 'RESOLVED', version: '1.1.87' }] } })
+  const r = patchEvidence(root, { target: '2.4.9', targetEvidence: resolution })
+  assert.deepEqual(r.packages.map((p) => [p.package, p.current, p.target]), [
+    ['magento/magento-cloud-patches', '1.0.5', '1.0.9'], ['magento/quality-patches', '1.1.50', '1.1.87']],
+  'the status written by composer_probe.py (uppercase RESOLVED) is read')
+  const unresolved = patchEvidence(root, { target: '2.4.9' })
+  assert.match(unresolved.packages[1].note, /Target version not resolved/)
+  assert.deepEqual(r.customHotfixes.map((h) => h.patch).sort(), ['ACSD-9-fix.patch', 'CUSTOM-X.patch'])
+  assert.deepEqual(r.obsolete.map((o) => [o.patch, o.flag]), [['ACSD-9-fix.patch', 'REMOVE']])
+  assert.ok(r.verification.some((v) => /magento-patches status/.test(v.command)))
+  assert.ok(r.rows.filter((x) => x.type === 'adobe-quality').every((x) => x.delivery === 'package'))
+})
+
+test('a resolved package that was never analysed must carry a recorded reason before the report is validated', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tp-skip-'))
+  try {
+    writeFileSync(join(dir, 'composer.json'), JSON.stringify({ require: { 'a/skipped': '*', 'a/explained': '*' } }))
+    writeFileSync(join(dir, 'composer.lock'), JSON.stringify({ packages: ['a/skipped', 'a/explained'].map((name) => ({ name, version: '1.0.0' })) }))
+    const targetEvidence = normalizeTargetEvidence({
+      data: { packages: [{ name: 'a/skipped', status: 'RESOLVED', version: '1.1.0' }, { name: 'a/explained', status: 'RESOLVED', version: '1.1.0' }] },
+      uct: { 'a/explained': { status: 'NOT_RUN', reason: 'fetch failed: repository credentials unavailable' } },
+      php: { 'a/explained': { status: 'NOT_RUN', reason: 'PHP analysis needs the fetched source' } } })
+    const rows = Object.fromEntries(thirdPartyEvidence(dir, { targetEvidence }).rows.map((r) => [r.package, r]))
+    assert.equal(rows['a/skipped'].analysisUnexplained, true)
+    assert.equal(rows['a/explained'].analysisUnexplained, undefined)
+    assert.match(rows['a/explained'].notAssessedReason, /repository credentials unavailable/)
+    const data = (row) => ({ sections: { thirdParty: { rows: [row] } } })
+    assert.ok(validate(data(rows['a/skipped']), { requireSummary: true }).some((e) => /never downloaded and analysed/.test(e)))
+    assert.ok(!validate(data(rows['a/explained']), { requireSummary: true }).some((e) => /never downloaded and analysed/.test(e)))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('uctCount tallies a raw UCT report by level', () => {
+  assert.deepEqual(uctCount({ issues: [{ level: 'CRITICAL' }, { level: 'CRITICAL' }, { level: 'WARNING' }, { level: 'ERROR' }], stats: {} }),
+    { critical: 2, error: 1, warning: 1, total: 4, note: uctCount({ issues: [] }).note })
+  assert.equal(uctCount({ errors: [1, 2], warnings: [3] }).total, 3)
+  assert.throws(() => uctCount([]), /not a UCT report/)
+})
+
+test('a new assessment report makes the task list stale and status offers the re-assess command', () => {
+  const root = mkdtempSync(join(tmpdir(), 'tasks-current-'))
+  try {
+    const ctx = join(root, '.github/context')
+    mkdirSync(ctx, { recursive: true })
+    assert.deepEqual(tasksCurrent(ctx), { exists: false, current: false })
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ assessmentReport: '.github/reports/upgrade-assessment-2026-12-15-v1.html', tasks: [] }))
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 1, file: '.github/reports/upgrade-assessment-2026-12-15-v1.html' } }))
+    assert.equal(tasksCurrent(ctx).current, true)
+    writeFileSync(join(ctx, 'upgrade-assessment.json'), JSON.stringify({ report: { version: 2, file: '.github/reports/upgrade-assessment-2026-12-15-v2.html' } }))
+    assert.deepEqual(tasksCurrent(ctx), { exists: true, current: false })
+    writeFileSync(join(ctx, 'upgrade-tasks.json'), JSON.stringify({ tasks: [] }))
+    assert.equal(tasksCurrent(ctx).current, false, 'a list without the marker is stale once reports are versioned')
+
+    writeFileSync(join(ctx, '.commerce-upgrade-version'), '1.0.15')
+    writeFileSync(join(ctx, 'upgrade-state.md'), 'fromVersion: 2.4.0-p1\ntoVersion: 2.4.9-p1\nresolvedTarget: 2.4.9-p1\nphase: planned\n')
+    const result = nextSteps(root, { agent: 'github-copilot' })
+    assert.equal(result.reassess, '/upgrade-hop 2.4.9-p1')
+    assert.equal(result.steps.find((s) => s.id === 'plan').status === 'done', false)
+  } finally { rmSync(root, { recursive: true, force: true }) }
 })

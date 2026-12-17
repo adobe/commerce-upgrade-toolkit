@@ -2,7 +2,6 @@
 name: commerce-documentation-engineer
 description: "Use to generate self-contained interactive HTML reports for upgrade hops and deploy prep — the roadmap report, per-hop pre/post reports, and the deploy-prep runbook. Dispatched by /upgrade-hop, /upgrade-hop-execute, and the Deploy phase of /upgrade-hop-execute once their analysis/fix/validation steps have produced the underlying data. Produces documents only — never edits application code, never runs bin/magento, composer, or deploy commands, never touches git history beyond reading it for the change-log tab."
 tools: read, view, edit, apply_patch
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md
@@ -57,7 +56,7 @@ Write to `.github/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
 **Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
 assessment data and the assessment HTML template (five chapters plus the Expert Analysis tab). Write only
-`.github/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
+`.github/reports/upgrade-assessment-{date}-v{N}.html` (the exact path the orchestrator passes from `report-path`: for `mode: update` rewrite that one file in a single complete write, never incremental patches; never touch or overwrite a report for another target). If the host reports unresolved editor changes on that file, stop and return a `report-proposal` instead of retrying the write; do not generate PDF, DOCX or
 Markdown exports.
 
 **Deploy-prep runbook report** (dispatched from the Deploy phase of `/upgrade-hop-execute`): Build the

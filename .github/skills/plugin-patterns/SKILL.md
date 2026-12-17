@@ -1,5 +1,6 @@
 ---
 name: plugin-patterns
+user-invocable: false
 description: "Intercept supported public non-final/non-static methods; not constructors or final classes. Prefer before/after over preference/around. Constructor config uses DI VirtualType; observers can be cheaper for reactions. Verify target signatu..."
 ---
 

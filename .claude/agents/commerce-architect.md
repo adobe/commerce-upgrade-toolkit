@@ -6,7 +6,6 @@ description: Use when designing module structure, defining service contracts,
   about extension points, backward compatibility, and downstream impact.
   Invoke before commerce-developer for any non-trivial feature.
 tools: Read, Grep, Glob, WebSearch, WebFetch
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md

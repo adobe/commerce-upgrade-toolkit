@@ -2,7 +2,6 @@
 name: commerce-upgrade-researcher
 description: "Read-only Adobe Commerce upgrade research. Verify release notes, normalized findings and source evidence; return proposals to commerce-upgrade-analyst."
 tools: read, search, web
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

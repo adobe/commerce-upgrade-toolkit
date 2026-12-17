@@ -2,7 +2,6 @@
 name: commerce-architect
 description: "Use when designing module structure, defining service contracts, evaluating extension points, reviewing integration patterns, or assessing changes against ARB criteria. This agent thinks before building — it asks about extension points, backward compatibility, and downstream impact. Invoke before commerce-developer for any non-trivial feature."
 tools: read, search, web
-model: claude-sonnet-5
 ---
 
 Read @.github/instructions/untrusted-data.instructions.md

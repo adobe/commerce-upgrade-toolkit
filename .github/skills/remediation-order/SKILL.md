@@ -1,5 +1,6 @@
 ---
 name: remediation-order
+user-invocable: false
 description: "Sequence verified findings by blocking severity and module dependencies; never process quarantined records as accepted fixes. Exact diffs/security/execution approvals still apply."
 ---
 

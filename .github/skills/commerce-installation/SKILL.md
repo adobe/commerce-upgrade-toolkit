@@ -1,5 +1,6 @@
 ---
 name: commerce-installation
+user-invocable: false
 description: "Verify/bootstrap a local Commerce environment and distinguish an existing database from a fresh install. These are application procedures, not permission to execute them."
 ---
 
