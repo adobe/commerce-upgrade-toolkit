@@ -229,10 +229,10 @@ tr.flash { outline: 2px solid var(--brand-accent); }
     <h2>5. Patches Compatibility</h2>
     <div class="area-complexity">{{PATCH_AREA_COMPLEXITY}}</div>
     <div class="subhead">5.1 Cloud Patches and Quality Patches packages</div>
-    <!-- From the patches helper `packages`: current and target version of magento/magento-cloud-patches and
-         magento/quality-patches. Individual core patches those packages apply are NOT listed. A missing target prints
-         the row's note. -->
-    <table id="patch-packages-table"><thead><tr><th>Package</th><th>Current</th><th>Target</th><th>Note</th></tr></thead><tbody>{{PATCH_PACKAGE_ROWS}}</tbody></table>
+    <!-- From the patches helper `packages`: current version of magento/magento-cloud-patches and
+         magento/quality-patches, with the row's note (update both with Composer for the target). No target version is
+         shown: Composer selects it. Individual core patches those packages apply are NOT listed. -->
+    <table id="patch-packages-table"><thead><tr><th>Package</th><th>Current</th><th>Note</th></tr></thead><tbody>{{PATCH_PACKAGE_ROWS}}</tbody></table>
     <div class="subhead">5.2 Custom M2 hotfixes and project patches (changes required for the target)</div>
     <div class="filters" data-table="patch-table">{{PATCH_FILTERS}}</div>
     <table id="patch-table"><thead><tr><th>#</th><th>Patch</th><th>Type</th><th>Target</th><th>Purpose</th><th>Fixed in target</th><th>Applies to target (dry-run, environment)</th><th>Action (recommendation)</th><th>Complexity</th><th>Comments</th></tr></thead><tbody>{{PATCH_ROWS}}</tbody></table>
