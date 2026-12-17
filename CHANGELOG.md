@@ -2,6 +2,10 @@
 
 Release history for `@adobe/commerce-upgrade-toolkit`.
 
+## [Unreleased]
+
+- **Chapter 5.1 no longer shows a Target for Cloud Patches and Quality Patches.** Both packages are normally transitive (`magento-cloud-metapackage` -> `ece-tools` -> `magento-cloud-patches` -> `quality-patches`) and absent from the root `composer.json`, so the assessment could never resolve a target and printed UNKNOWN. The table is now `Package | Current | Note`: the note tells the team to update both packages with Composer during the upgrade and confirm with `vendor/bin/magento-patches status`. `assess_tools.mjs patches` no longer takes `--resolution`.
+
 ## [1.0.16]
 
 - **Storefront type and theme overrides in Assess.** `assess_tools.mjs frontend-inventory` detects `implementationType` (Luma, Hyva, headless or both) from Hyva/PWA packages and custom theme inheritance and counts template, layout, RequireJS, LESS and JS overrides. Assess lists them in the delivery outline with an explicit "override diff not assessed until Execute chunk 5" risk instead of one checklist line. The stock Luma package is never a signal.
