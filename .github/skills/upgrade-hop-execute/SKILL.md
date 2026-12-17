@@ -90,9 +90,10 @@ Unknown required answers block execution, not the explanatory review/runbook.
 | Gate 2: DB/media | Full DB backup reference (including core_config_data/vault_payment_token); media/persistent-file coverage reference, valid n/a or acknowledged advisory gap. |
 | Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
+| Writers quiesced | Live confirmation that scheduled cron and other producers cannot start new writes, queue consumers have drained and stopped, and other application/integration writers are stopped; non-secret external `quiesceRef` evidence. |
 
 Record each gate in `upgrade-state.md` as `gateScope`, `gateFrontend`, `gateConfigBackup`, `gateDbMedia`,
-`gateGit`, `gateEncryption` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
+`gateGit`, `gateEncryption`, `gateQuiesce` (`passed` or `blocked`, never a guess) in this order. Gate 4 (`gateEncryption`)
 is recorded only after the helper reports Gates 1-3 passed:
 ```bash
 node .github/scripts/assess_tools.mjs gates . --agent github-copilot
@@ -122,6 +123,18 @@ True requires human rotation on current version before Composer, native method a
 non-secret vault/payment verification; store `{date} -- rotated via {method} -- verified:
 {checks}` as `encryptionRotationConfirmation` under approval.
 False still needs reviewed no-rotation rationale. Agents never execute rotation.
+
+**Writers quiesced:** before any remediation or Composer mutation, the human must confirm all
+writers for this instance are stopped. Removing a Magento cron entry alone does not establish that
+external schedulers or integrations are stopped; an empty queue alone does not establish that
+consumers cannot restart. Record the evidence in `quiesceRef` using the same non-secret external
+reference rules as backups. Re-confirm on every execution resume and immediately before Step 3d;
+stored state is not current-session permission. Cron, consumer, maintenance and infrastructure
+changes are outside routine scope: return a human-run, version/profile-specific runbook or obtain
+separate exact-action approval where allowed. Production actions remain human-only.
+Keep writers stopped through mutation, validation and any recovery; never automatically resume
+them after a failed or partial upgrade. Encryption's existing stricter writer/snapshot requirements
+are unchanged. See Adobe's [perform-upgrade procedure](https://experienceleague.adobe.com/en/docs/commerce-operations/upgrade-guide/implementation/perform-upgrade).
 
 Any unresolved required gate: return the consolidated review/runbook package before
 normalization/remediation. Before remediation, refresh normalization within routine scope:
@@ -164,6 +177,22 @@ Scanner pass is not permission. Verify applied bytes before changed-code executi
 changed-file/tokenizer/installed Security-sniff checks and hash-only audit.
 After all hops run approved `security_gate.py final --plans <all-hop-plans> --project-root .`;
 no rule disabling or fabricated verification.
+
+### Guided checkpoints within the selected task
+
+Keep one selected task per invocation. Gather its missing prerequisites once and show each
+item with owner, reason, next action and closure evidence. Use structured prompts for business
+decisions and exact approvals; sensitive terminal approval remains human-operated.
+After a live approval, recheck required gates, apply only the approved role-scoped action and
+complete validation/audit before progress writes. Do not end with a manual checklist while an
+authorized step in the selected task remains. A declined, failed or unverifiable action
+remains blocked with a concrete resumption step, never done or automatically skipped.
+Continue only independent permitted work within the selected task. Preserve existing
+task-type human-run restrictions. At completion name the next task/command without starting it.
+Routine consent never permits dependency mutations, cleanup, secret operations or production
+actions. For temporary files, use the verified non-root runner; propose cleanup only for exact
+verified workflow-owned paths, with separate approval, excluding retained audit/quarantine
+evidence and user files. Never repair ownership with automatic privileged commands.
 
 ### Step 2b: Task selection (the plan drives execution)
 
@@ -227,13 +256,22 @@ complete. Verified no-change is a no-op, needs no backup for unchanged infrastru
 
 ### Step 3d: Core Platform Upgrade
 
+Re-confirm the Step 2 quiescence evidence before any Composer change. Missing, stale or blocked
+`gateQuiesce` stops this step, including `--chunk=N` resumes; never infer it from a stored pass.
+
 Mandatory after services floors, before code chunks; resolving on old PHP can select
 unsupported/prerelease dependencies. Map edition to product-community-edition,
 product-enterprise-edition or magento-cloud-metapackage.
 
 **Resolve the real target first.** For Cloud there may be no plain `2.4.9` metapackage, only `-p1`, `-p2`:
-run `composer_probe.py --op versions` for the package and use a published version; never assume the
-target equals a metapackage version. Check PHP claims against the resolved lock's constraints:
+run `composer_probe.py --op versions` for `magento/magento-cloud-metapackage`, then
+`node .github/scripts/assess_tools.mjs cloud-metapackage {target} --versions <that output>`. Its
+`metapackageVersion` is `{base}-{latest P}` (`2.4.8-p1` resolves to `2.4.8-p3`); pass the base as
+`--metapackage-current` and its next patch as `--metapackage-upper` (the helper's `constraint`) below.
+Never assume the target equals a metapackage version; `unresolved` or `review` stops this step.
+If Composer blocks on security advisories, stop: report the IDs and never use `--no-security-blocking`,
+`COMPOSER_NO_SECURITY_BLOCKING` or edit `audit` settings in the project; a human decides.
+Check PHP claims against the resolved lock's constraints:
 "documented and tested" is not "required by Composer".
 
 **Choose the Composer method from probed facts** (`composer --version`, whether `composer list` shows
@@ -353,6 +391,12 @@ human test confirmation. Failed/missing evidence blocks completion. Headless ski
 only; both runs both. Never read/print login credentials in tests.
 
 ### Step 6: Hop Completion
+
+After successful validation, obtain explicit human sign-off to restore the prior scheduler,
+consumer and integration-writer configuration. Restoration is a separately approved action, never
+routine consent or permission to operate production. Record its non-secret external evidence in
+`quiesceRestoreRef` and run `state-validate` before marking the hop complete. If restoration fails
+or is unverified, keep completion blocked and return the recovery/runbook package.
 
 Only after all required checks/security records and smoke/API confirmation:
 set `currentHop.phase: complete`, completedChunks [1,2,3,4,5,6] under approved metadata scope;

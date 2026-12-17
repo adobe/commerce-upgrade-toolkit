@@ -174,3 +174,53 @@ test('runner is mirrored exactly for both agent flavours', () => {
   assert.equal(readFileSync(join(root, '.claude/scripts/uct_runner.py'), 'utf8'),
     readFileSync(join(root, '.github/scripts/uct_runner.py'), 'utf8'));
 });
+
+test('runner scans a fetched package directory and refuses any other target', () => fixture(({ project, uct, call }) => {
+  const target = 'var/commerce-upgrade/tools/resolve/src/amasty/base';
+  const base = ['--image', 'commerce-upgrade-uct-runner:php8.4', '--uct-path', uct, '--'];
+  const ok = call([...base, 'upgrade:check', target, '--coming-version=2.4.9', `--json-output-path=${OUT}`]);
+  assert.equal(ok.result.status, 0, ok.result.stderr);
+  assert.equal(ok.argv[ok.argv.indexOf('/uct/bin/uct') + 2], target);
+  for (const bad of ['var/commerce-upgrade/tools/resolve/src/../../../../etc', 'app/code/Vendor/Module', 'var/commerce-upgrade/tools/resolve/src/amasty']) {
+    const rejected = call([...base, 'upgrade:check', bad]);
+    assert.equal(rejected.result.status, 1, bad);
+    assert.match(rejected.result.stderr, /project root/);
+  }
+}));
+
+test('runner runs PHPStan in its own image with only the tool directory writable', () => fixture(({ project, call }) => {
+  const tool = join(project, 'var/commerce-upgrade/tools/phpstan');
+  const missing = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'current']);
+  assert.equal(missing.result.status, 1);
+  assert.match(missing.result.stderr, /PHPStan is not installed/);
+  mkdirSync(join(tool, 'vendor/bin'), { recursive: true });
+  writeFileSync(join(tool, 'vendor/bin/phpstan'), '');
+  const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'current']);
+  assert.equal(result.status, 0, result.stderr);
+  const text = argv.join(' ');
+  assert.ok(argv.includes(`${project}:${project}:ro`));
+  assert.ok(argv.includes(`${tool}:${tool}`));
+  assert.ok(text.includes('--network none'));
+  assert.ok(argv.includes('--error-format=json'));
+  assert.ok(argv.includes('var/commerce-upgrade/tools/phpstan/phpstan-current.neon'));
+  assert.equal(readFileSync(join(tool, 'phpstan-current.json'), 'utf8').length >= 0, true, 'stdout goes to the tool directory');
+  const baseline = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'baseline']);
+  assert.ok(baseline.argv.includes('--generate-baseline=var/commerce-upgrade/tools/phpstan/phpstan-baseline.neon'));
+  const bad = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'analyse']);
+  assert.equal(bad.result.status, 1);
+}));
+
+test('runner runs PHPStan on a fetched package directory only', () => fixture(({ project, call }) => {
+  const tool = join(project, 'var/commerce-upgrade/tools/phpstan');
+  mkdirSync(join(tool, 'vendor/bin'), { recursive: true });
+  writeFileSync(join(tool, 'vendor/bin/phpstan'), '');
+  const pkg = 'var/commerce-upgrade/tools/resolve/src/acme/module';
+  const { result, argv } = call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'package-target', pkg]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(argv.includes(pkg));
+  assert.ok(argv.includes('var/commerce-upgrade/tools/phpstan/phpstan-package.neon'));
+  assert.ok(!argv.includes('app/code'));
+  for (const bad of ['../etc', 'app/code', '/tmp/x']) {
+    assert.equal(call(['--image', 'commerce-upgrade-uct-runner:php8.4', '--', 'phpstan', 'package-current', bad]).result.status, 1, bad);
+  }
+}));

@@ -83,6 +83,11 @@ gateConfigBackup: ~
 gateDbMedia: ~
 gateGit: ~
 gateEncryption: ~
+gateQuiesce: ~
+quiesceRef: ~
+quiesceRestoreRef: ~
+# Non-secret external evidence references for stopping writers and the reviewed post-hop restoration.
+# Stored gate values are evidence, not permission; re-confirm quiescence on every execution resume.
 
 # Backup references (non-secret). Never contents or key material, never a path inside this repository.
 # Accepted: a URI (https://, s3://, vault:..., ticket:...) without credentials, or an absolute path

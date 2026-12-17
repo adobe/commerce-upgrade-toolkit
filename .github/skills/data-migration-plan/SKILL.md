@@ -1,5 +1,6 @@
 ---
 name: data-migration-plan
+user-invocable: false
 description: "After final hop phase complete (deploy-prep) or explicit request, propose original→final schema/patch/config/extension/EAV migration, integrity and recovery."
 ---
 

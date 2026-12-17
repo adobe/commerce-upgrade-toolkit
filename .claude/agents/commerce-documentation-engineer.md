@@ -8,7 +8,6 @@ description: Use to generate self-contained interactive HTML reports for upgrade
   runs bin/magento, composer, or deploy commands, never touches git history beyond
   reading it for the change-log tab.
 tools: Read, Write, Edit
-model: sonnet
 ---
 
 Read @.claude/guardrails/untrusted-data.md
@@ -63,7 +62,7 @@ Write to `.claude/reports/hop-{n}-{fromVersion}-{toVersion}-result.html`.
 
 **Upgrade assessment report** (dispatched from the Assess phase of `/upgrade-hop`): Use the
 assessment data and the assessment HTML template (five chapters plus the Expert Analysis tab). Write only
-`.claude/reports/upgrade-assessment-{date}.html`; do not generate PDF, DOCX or
+`.claude/reports/upgrade-assessment-{date}-v{N}.html` (the exact path the orchestrator passes from `report-path`: for `mode: update` rewrite that one file in a single complete write, never incremental patches; never touch or overwrite a report for another target). If the host reports unresolved editor changes on that file, stop and return a `report-proposal` instead of retrying the write; do not generate PDF, DOCX or
 Markdown exports.
 
 **Deploy-prep runbook report** (dispatched from the Deploy phase of `/upgrade-hop-execute`): Build the

@@ -47,7 +47,14 @@ Three read-only phases run in order; **Assess is always first**. Execution and d
 | 2 Plan | Derive the ordered task list from the assessment; services, encryption and per-hop proposals; roadmap report | PHASE 2 |
 | 3 Analyze | Per-hop UCT findings (reusing the assessment's scan when its fingerprint matches), internal effort tier (state only, never shown in reports), pre-hop report | PHASE 3 |
 
-**Routing.** Without `--phase`, ask the status helper which phase is next and run exactly that one:
+**Routing.** A valid target version as the argument (`/upgrade-hop 2.4.9-p1`) without `--phase` always starts a
+**new Assess**: it updates the report for that target in place (same `-v{N}`, next revision) or, for a different target,
+writes the next versioned report (`upgrade-assessment-{date}-v{N}.html`, other targets' reports kept),
+however often it is run in a day and whatever the current state. No `--phase` or `--rescan` is needed. Exceptions:
+if `currentHopPhase` is `executing`, run nothing and print "Next: `/upgrade-hop-execute`" (finish or close the hop first);
+if `context/upgrade-assessment.partial.json` exists for the same target, resume it instead of starting over. The new
+assessment makes the task list stale; the next bare `/upgrade-hop` runs Plan and rebuilds it.
+Without a version argument and without `--phase`, ask the status helper which phase is next and run exactly that one:
 ```bash
 node .claude/scripts/assess_tools.mjs next-steps . --agent claude-code --text
 ```
@@ -56,10 +63,11 @@ Use its `Phase:` line (`assess`, `plan` or `analyze`). If it reports `execute` o
 helper; never roll one phase straight into the next. "One phase" bounds the phase, not the turn: within a phase, keep working
 through every permitted step in the same run and never end the turn merely to ask for the same command again (see
 **Run to completion** in Step 3b). A version argument sets the target (validated in Step 3).
+Hand-off commands name no version and no flag: after Assess and Plan print bare `/upgrade-hop`.
 With `--phase`, run that phase if its inputs exist; a later phase whose earlier phase is missing or stale reports
 what to run first instead of guessing.
 
-Validate ASCII `digits.digits.digits[-p<digits>]`. `--rescan` applies to Assess and Analyze. `--require` is
+Validate ASCII `digits.digits.digits[-p<digits>]`. `--rescan` (optional) forces a fresh UCT scan in Assess and Analyze; without it a scan is reused only while the evidence fingerprint matches. `--require` is
 repeatable (components: `php`, `composer`, `mariadb`, `mysql`, `opensearch`, `elasticsearch`, `rabbitmq`, `redis`,
 `valkey`, `security-patch`) for a compliance-driven target. Reject unknown flags/tokens instead of passing them
 to tools.
@@ -111,10 +119,14 @@ hand from verified facts, labelled "built by hand". Do not invent items the help
 
 ### Step 0b: Project Information (detected, not asked)
 
-If `implementationType` is `~`, detect it, never ask: `hyva-themes/*` packages or
-`app/design/**/Hyva` -> `hyva`; `magento/pwa*`/`@magento/pwa-studio` without a custom theme ->
-`headless`; a `Magento/luma` or custom Luma-derived theme -> `luma`; more than one signal -> `both`.
-If detection is inconclusive keep `implementationType: ~` and include both storefront/API tracks.
+If `implementationType` is `~`, detect it, never ask, with the read-only helper:
+```bash
+node .claude/scripts/assess_tools.mjs frontend-inventory .
+```
+It reads Hyva and PWA packages and the custom themes under `app/design` (their `theme.xml` parent chain;
+the stock `magento/theme-frontend-luma` package ships with every install and is never a signal alone).
+`status: detected` -> save `implementationType` (`luma`, `hyva`, `headless`, or `both` for PWA plus a storefront
+theme). `ambiguous` or `unknown` -> keep `implementationType: ~` and include both storefront/API tracks.
 Never assume headless or skip a chunk/test because type is unknown. Save a detected value under
 the standing metadata scope; execution must resolve it before frontend/test selection.
 
@@ -173,7 +185,8 @@ never edit the shipped reference skill during a customer upgrade.
 Use scoped Adobe/Experience League queries under `websearch-scope` to gather the facts for
 `recommend-target`:
 1. Published releases for the edition (for Cloud, the real metapackage versions from
-   `composer_probe.py --op versions`; a plain `2.4.9` may not exist, only `-p1`, `-p2`), including security patches.
+   `composer_probe.py --op versions`, resolved with `assess_tools.mjs cloud-metapackage` to the latest published
+   `{base}-{P}`; never match a Commerce version to a metapackage version directly), including security patches.
 2. The supported-services matrix per candidate release from the official system requirements (record URL
    and hash), and any **documented** upgrade-path restriction between the installed version and the target
    (a source and reason are required). Analysis reuses this research.
@@ -257,6 +270,20 @@ stop, with its reason and follow-up. Carry the result into `sections.commerceCom
 target tree as `not provided` unless already in state or supplied in chat; they appear under open items. Never
 infer the project name from the directory.
 
+**Guided checkpoints within the current phase.** Own the coordination for every evidence
+area, regardless of checklist size. Distinguish routine work, separately approved actions,
+sensitive reviews and human-only prerequisites. Execute permitted routine work without
+repeated approval questions. For each separate action present the established evidence,
+recommendation and alternatives, exact files/diff or command/cwd/environment/effects,
+required review and closure evidence; request only the relevant live approval.
+A business decision is not write or execution consent. After approval, recheck scope and
+prerequisites, perform the authorized action, validate its outcome and resume the interrupted
+step in the current phase. Continue independent permitted work while another step is blocked;
+never retry a denied action through another tool. Use existing checkpoints and fixed state
+schemas, never cached consent. Acknowledgement alone does not complete a human-only step.
+Preserve the explicit incomplete-assessment choice for UCT failures. At the phase boundary
+stop and name the exact next command; do not silently enter Plan, Analyze or Execute.
+
 **Run to completion (Assess).** Assess is complete only when `context/upgrade-assessment.json` is written and
 validated and the HTML report is saved and read back. Never end the turn, summarize "remaining work" or ask for a rerun
 while a permitted step is left. Checkpoint after each evidence step in `context/upgrade-assessment.partial.json`
@@ -273,6 +300,15 @@ Do the step it names as `next`; reuse recorded evidence instead of redoing or re
 approval is recorded as a `gap` (`Not assessed` / `UNABLE_TO_VALIDATE`, with the reason and human-run commands) and the
 run continues. If you must stop, name the exact step and the one action that resumes it; `complete: true` and a verified
 report path are the only success. The partial file is evidence, not consent; delete it once the report is verified.
+
+`thirdParty` is `done` only when every `RESOLVED` package was fetched and scanned (UCT, and PHP when the target PHP differs)
+or carries a recorded `{status:"NOT_RUN", reason}`; `validate --require-summary` fails an unexplained resolved row.
+Run `patches` with `--resolution context/upgrade-findings-third-party.json` so the Cloud/Quality Patches targets match chapter 3.
+`phpCompatibility` runs PHPStan through `uct_runner.py` (PHP 8.4+ image), not the project's older PHP container.
+
+Before writing, run `node .claude/scripts/assess_tools.mjs toolkit-version .` (stop unless `supported`; the toolkit repository itself never produces reports) and
+`node .claude/scripts/assess_tools.mjs report-path . --date {YYYY-MM-DD} --target {resolvedTarget}`: the same target updates its report in place (next revision),
+a different target gets the next `-v{N}` and the previous report is linked. Record `toolkitVersion` and `report` in the data file.
 
 Write `context/upgrade-assessment.json` and the report as the skill specifies (written under the standing metadata scope
 without a further question, `validate`
@@ -349,7 +385,7 @@ installed version from `.claude/context/.commerce-upgrade-version`, unknown if u
 
 Verify saved file by read-back, then record `roadmapReportPath` and seed `## Hop progress`
 rows (Hop/From/To, Status planned, remaining columns `~`). Without approval retain chat
-proposal, never dispatch/claim saved. Next: `/upgrade-hop {firstHopVersion}`.
+proposal, never dispatch/claim saved. Next: `/upgrade-hop` (Analyze).
 
 ## PHASE 3: ANALYZE
 

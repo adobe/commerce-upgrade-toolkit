@@ -1,5 +1,6 @@
 ---
 name: data-patches
+user-invocable: false
 description: "Forward-migrate data made unreachable by a verified target breaking change, not new-feature setup. Pure schema changes belong to execution Chunk 2. Exact diff/execution approvals apply."
 ---
 

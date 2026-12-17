@@ -22,9 +22,16 @@ Inspect all edition constraints, not just the first match:
 ```bash
 grep -E '"magento/magento-cloud-metapackage"|"magento/product-enterprise-edition"|"magento/product-community-edition"' composer.json
 ```
-Cloud metapackage takes edition priority; retain both versions/divergence. Resolve requested
-published stable Cloud target, not current source pin. Non-Cloud resolves requested edition
-release. Constraints need lock/installed corroboration; unknown/conflicting target blocks scan.
+Cloud metapackage takes edition priority; retain both versions/divergence. Cloud metapackage versions
+do not mirror Commerce versions: a plain `2.4.9` may be unpublished while `2.4.9-p1` to `-p3` exist, so
+never match a Commerce version to a metapackage version directly. Resolve the published versions
+(`composer_probe.py --op versions --package magento/magento-cloud-metapackage`), save that output and run
+`node .claude/scripts/assess_tools.mjs cloud-metapackage <commerceVersion> --versions <output file>`: the
+base version (without `-pN`) selects the highest published release of that base, `{base}-{latest P}`
+(Commerce `2.4.8-p1` resolves to metapackage `2.4.8-p3`). `status` `unresolved` or `review` (latest older than
+requested) blocks target selection; never guess or downgrade. Show the requested and resolved versions to
+the human. Non-Cloud resolves requested edition release. Constraints need lock/installed corroboration;
+unknown/conflicting target blocks scan.
 
 Resolution fields:
 `{isCloud, metapackageVersion, editionVersion, resolvedTargetVersion, divergenceNote}`.
