@@ -578,6 +578,12 @@ def read_decisions(root):
     return events
 
 
+def reviewer_identity():
+    """Authenticated reviewer: the IMS/Okta user id when the operator exports it, else the OS user."""
+    claimed = os.environ.get("COMMERCE_UPGRADE_USER_ID", "").strip()
+    return claimed[:80] if claimed else getpass.getuser()
+
+
 def log_decision(root, event, plan_sha, plan, **fields):
     """Append one hash-and-metadata-only record: no diffs, source or key material."""
     review = root / ".commerce-upgrade" / "review"
@@ -643,13 +649,13 @@ def cmd_approve(args):
         print("Approval requires an interactive terminal; treated as rejection.", file=sys.stderr)
         log_decision(root, "denied", plan_sha, plan, reason="non-interactive", tier=tier, files=paths)
         return EXIT_APPROVAL
-    operator = getpass.getuser()
+    operator = reviewer_identity()
     if policy["authorizedOperators"] and operator not in policy["authorizedOperators"]:
         print("Operator is not authorized; treated as rejection.", file=sys.stderr)
         log_decision(root, "denied", plan_sha, plan, reason="operator-not-authorized",
                      reviewer=operator, tier=tier, files=paths)
         return EXIT_APPROVAL
-    if operator.lower() == str(plan["agent"]).lower():
+    if str(plan["agent"]).lower() in (operator.lower(), getpass.getuser().lower()):
         print("The proposing agent cannot approve its own action; treated as rejection.", file=sys.stderr)
         log_decision(root, "denied", plan_sha, plan, reason="self-approval",
                      reviewer=operator, tier=tier, files=paths)

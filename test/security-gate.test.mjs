@@ -109,7 +109,7 @@ function gate(dir, action, args, mode, extra = []) {
     { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 }
 
-function approveWithTty(dir, plan, answer, { user, extra = [] } = {}) {
+function approveWithTty(dir, plan, answer, { user, extra = [], env = {} } = {}) {
   const driver = `
 import os, pty, sys
 pid, fd = pty.fork()
@@ -132,7 +132,7 @@ sys.exit(os.waitstatus_to_exitcode(status))
   return spawnSync('python3', ['-c', driver, gateScript, 'approve', plan.rel, '--expected-plan-sha256', plan.sha,
     '--project-root', dir, '--scanner-cmd', scanner(dir, 'clean'), ...extra],
   { input: answer === null ? '' : answer + '\n', encoding: 'utf8',
-    env: { ...process.env, ...(user ? { USER: user, LOGNAME: user } : {}) } });
+    env: { ...process.env, ...(user ? { USER: user, LOGNAME: user } : {}), ...env } });
 }
 
 const PLAIN = 'app/code/Acme/Widget/Model/Helper.php';
@@ -715,6 +715,17 @@ test('an unanswered approval request times out and is denied by default', () => 
   assert.match(result.stdout + result.stderr, /timed out; denied by default/);
   assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
   assert.equal(decisions(dir).at(-1).event, 'timeout');
+}));
+
+test('reviewer identity comes from the IMS id and is checked against the proposer', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: HIGHEST, before: null, after: '<config/>\n' }] });
+  const phrase = `APPROVE ${plan.sha.slice(0, 12)}`;
+  const ims = approveWithTty(dir, plan, phrase, { user: 'alice', env: { COMMERCE_UPGRADE_USER_ID: 'ims-reviewer-1' } });
+  assert.equal(ims.status, APPROVAL);
+  assert.equal(decisions(dir).filter(e => e.event === 'requested').at(-1).reviewer, 'ims-reviewer-1');
+  const spoof = approveWithTty(dir, plan, phrase, { user: 'commerce-developer', env: { COMMERCE_UPGRADE_USER_ID: 'ims-other' } });
+  assert.equal(spoof.status, APPROVAL);
+  assert.equal(decisions(dir).at(-1).reason, 'self-approval');
 }));
 
 test('highest-risk changes need two distinct reviewers and the proposer cannot approve', () => fixture((dir) => {
