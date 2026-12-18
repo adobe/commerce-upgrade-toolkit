@@ -98,6 +98,16 @@ class Redactor:
         return "<redacted:%s>" % self.kind(value)
 
 
+EGRESS = []
+
+
+def note_egress(host, port, protocol, result, reason=None):
+    """Record one outbound network attempt (allowed or blocked) for the current invocation."""
+    if len(EGRESS) < 50:
+        EGRESS.append({"host": str(host)[:253], "port": port, "protocol": protocol,
+                       "result": result, "reason": reason})
+
+
 def parse_parameters(argv, redactor):
     """Flag names and types are kept; sensitive values are masked. Positionals are numbered."""
     params, positional, index = {}, 0, 0
@@ -233,6 +243,7 @@ def build_entry(tool, argv, code, started, error, policy, root, extra):
         "validation": {"allowlist": "passed" if allowed else "failed",
                        "arguments": "failed" if arguments_invalid or status == "blocked" else "passed"},
         "approval": approval or {"status": "not-applicable"},
+        "egress": list(EGRESS),
     }
     entry.update(extra or {})
     return entry
@@ -337,6 +348,12 @@ def evaluate_alerts(entries, policy, now=None):
     if denied:
         add("approval-denials", "info", {"count": len(denied),
                                           "statuses": dict(Counter(e["approval"]["status"] for e in denied))})
+
+    for entry in entries:
+        for attempt in entry.get("egress", []):
+            if attempt.get("result") != "allowed":
+                add("egress-violation", "high", {"host": attempt.get("host"), "reason": attempt.get("reason"),
+                                                  "timestamp": entry["timestamp"]})
 
     base = rules["baseline"]
     if len(entries) >= base["minHistory"]:

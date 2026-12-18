@@ -118,3 +118,37 @@ test('helper scripts are wrapped and mirrored to .github', () => {
     assert.equal(readFileSync(join(root, '.github/scripts', file), 'utf8'), readFileSync(join(scripts, file), 'utf8'))
   }
 })
+
+const pyRun = (code, cwd) => spawnSync('python3', ['-B', '-c', `import sys; sys.path.insert(0, ${JSON.stringify(scripts)})\n${code}`],
+  { encoding: 'utf8', cwd })
+
+test('egress: hosts resolving to metadata, private or loopback addresses are refused', () => {
+  const dir = sandbox()
+  try {
+    const result = pyRun(`
+import socket, research_url as r
+def fake(address):
+    return lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, '', (address, 443))]
+for address, ok in (('169.254.169.254', False), ('10.0.0.5', False), ('127.0.0.1', False),
+                    ('::ffff:169.254.169.254', False), ('93.184.216.34', True)):
+    socket.getaddrinfo = fake(address) if ':' not in address else (lambda *a, **k: [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', (address, 443, 0, 0))])
+    try:
+        r.resolve_public('developer.adobe.com'); got = True
+    except ValueError:
+        got = False
+    assert got == ok, address
+print('ok')`, dir)
+    assert.equal(result.stdout.trim(), 'ok', result.stderr)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('egress: blocked attempts are logged and raise an egress-violation alert', () => {
+  const dir = sandbox()
+  try {
+    const result = run('research_url.py', ['fetch', 'https://example.com/'], {}, dir)
+    assert.notEqual(result.status, 0)
+    const entry = logLines(dir).pop()
+    assert.deepEqual(entry.egress.map(e => [e.host, e.result, e.reason]), [['example.com', 'blocked', 'not-allowlisted']])
+    assert.ok(JSON.parse(audit(dir, 'alerts').stdout).alerts.some(a => a.rule === 'egress-violation'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
