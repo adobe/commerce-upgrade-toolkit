@@ -18,10 +18,12 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 from normalize_uct import (contained, escaped, executable_hints, read_file_bytes, unique_object,
@@ -78,6 +80,18 @@ def load_policy(timeout=None):
         for pattern in sensitive[key]:
             re.compile(pattern)
     require(type(policy.get("authorizedOperators")) is list, "policy-invalid")
+    approval = policy.get("approval")
+    require(type(approval) is dict and type(approval.get("timeoutSeconds")) is int and
+            30 <= approval["timeoutSeconds"] <= 900, "policy-approval-invalid")
+    limit = approval.get("rateLimit")
+    require(type(limit) is dict and type(limit.get("maxRequests")) is int and
+            1 <= limit["maxRequests"] <= 100 and type(limit.get("windowSeconds")) is int and
+            60 <= limit["windowSeconds"] <= 3600, "policy-approval-invalid")
+    require(type(approval.get("highestRiskApprovals")) is int and
+            2 <= approval["highestRiskApprovals"] <= 3 and
+            type(approval.get("highestRiskPathPatterns")) is list and
+            all(isinstance(p, str) and re.compile(p) for p in approval["highestRiskPathPatterns"]),
+            "policy-approval-invalid")
     if timeout is not None:
         # A caller may only shorten the policy timeout, never extend it.
         require(type(timeout) is int and timeout > 0, "timeout-invalid")
@@ -365,16 +379,35 @@ def read_json(path):
         return None
 
 
+def required_approvals(policy, sensitive):
+    """Highest-risk paths (auth, payment, encryption, ACL, API, app/etc) need distinct reviewers."""
+    approval = policy["approval"]
+    patterns = [re.compile(p) for p in approval["highestRiskPathPatterns"]]
+    highest = any(p.search(change["path"]) for change, _ in sensitive for p in patterns)
+    return (approval["highestRiskApprovals"] if highest else 1), ("highest" if highest else "high")
+
+
+def approvers_of(record):
+    listed = record.get("approvers")
+    if isinstance(listed, list):
+        return [a.get("operator") for a in listed if type(a) is dict]
+    return [record.get("operator")]
+
+
 def valid_approval(root, policy, plan, plan_sha, sensitive):
     record = read_json(approval_path(root, plan, plan_sha))
     if type(record) is not dict:
         return False
     operator = record.get("operator")
+    approvers = approvers_of(record)
     expected = {c["path"]: c.get("afterSha256") for c, _ in sensitive}
+    needed, _ = required_approvals(policy, sensitive)
     return (record.get("schemaVersion") == 1 and record.get("planSha256") == plan_sha and
             record.get("policySha256") == policy["_sha256"] and record.get("interactive") is True and
             record.get("decision") == "approved" and isinstance(operator, str) and operator and
-            (not policy["authorizedOperators"] or operator in policy["authorizedOperators"]) and
+            all(isinstance(a, str) and a for a in approvers) and len(set(approvers)) >= needed and
+            all(not policy["authorizedOperators"] or a in policy["authorizedOperators"]
+                for a in approvers) and
             record.get("files") == expected)
 
 
@@ -518,6 +551,85 @@ def cmd_gate(args):
     return {"accepted": EXIT_OK, "blocked": EXIT_BLOCKED, "pending-approval": EXIT_APPROVAL}[status]
 
 
+DECISION_LOG = "approval-decisions.jsonl"
+REASON_TEXT = {
+    "plan-marked-sensitive": "the plan marks it as sensitive",
+    "sensitive-path": "it touches a security-sensitive path (auth, payment, encryption, ACL, API or config)",
+    "sensitive-content": "it references security-critical classes or settings",
+}
+
+
+def decision_log_path(root):
+    return root / ".commerce-upgrade" / "review" / DECISION_LOG
+
+
+def read_decisions(root):
+    path = decision_log_path(root)
+    if not path.is_file() or path.is_symlink():
+        return []
+    events = []
+    for line in read_file_bytes(path, 20_000_000).decode("utf-8", "replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if type(event) is dict and type(event.get("ts")) in (int, float):
+            events.append(event)
+    return events
+
+
+def reviewer_identity():
+    """Authenticated reviewer: the IMS/Okta user id when the operator exports it, else the OS user."""
+    claimed = os.environ.get("COMMERCE_UPGRADE_USER_ID", "").strip()
+    return claimed[:80] if claimed else getpass.getuser()
+
+
+def log_decision(root, event, plan_sha, plan, **fields):
+    """Append one hash-and-metadata-only record: no diffs, source or key material."""
+    review = root / ".commerce-upgrade" / "review"
+    review.mkdir(parents=True, exist_ok=True)
+    require(not review.is_symlink(), "artifact-symlink")
+    record = {"ts": time.time(), "at": now(), "event": event, "tool": "security_gate.approve",
+              "planSha256": plan_sha, "hop": plan["hop"], "chunk": plan["chunk"],
+              "finding": finding_key(plan), "requestedBy": str(plan["agent"])[:80]}
+    record.update(fields)
+    descriptor = os.open(decision_log_path(root), os.O_WRONLY | os.O_CREAT | os.O_APPEND |
+                         getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+def approval_queue_state(root, plan_sha, policy):
+    """Return ('rate-limited'|'duplicate'|None) from the decision log."""
+    events, current = read_decisions(root), time.time()
+    limit = policy["approval"]["rateLimit"]
+    recent = [e for e in events if e.get("event") == "requested" and
+              current - e["ts"] < limit["windowSeconds"]]
+    if len(recent) >= limit["maxRequests"]:
+        return "rate-limited"
+    window = policy["approval"]["timeoutSeconds"]
+    for request in (e for e in recent if e.get("planSha256") == plan_sha and current - e["ts"] < window):
+        resolved = any(e["ts"] >= request["ts"] and e.get("planSha256") == plan_sha and
+                       e.get("event") in ("approved", "partially-approved", "denied", "timeout")
+                       for e in events)
+        if not resolved:
+            return "duplicate"
+    return None
+
+
+def read_line(deadline):
+    """Read one line from the terminal; None when the deadline passes (deny by default)."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    ready, _, _ = select.select([sys.stdin], [], [], remaining)
+    return sys.stdin.readline() if ready else None
+
+
+def clean_reason(text):
+    return "".join(c for c in text if c.isprintable()).strip()[:200]
+
+
 def cmd_approve(args):
     root, policy = project_root(args.project_root), load_policy(getattr(args, 'timeout_seconds', None))
     plan, plan_sha = load_plan(root, args.plan)
@@ -530,33 +642,121 @@ def cmd_approve(args):
     if not sensitive:
         print("No sensitive changes; approval not applicable.")
         return EXIT_OK
+    needed, tier = required_approvals(policy, sensitive)
+    paths = [c["path"] for c, _ in sensitive]
     # Approval is only accepted from a live terminal, never from piped or agent-supplied input.
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("Approval requires an interactive terminal; treated as rejection.", file=sys.stderr)
+        log_decision(root, "denied", plan_sha, plan, reason="non-interactive", tier=tier, files=paths)
         return EXIT_APPROVAL
-    operator = getpass.getuser()
+    operator = reviewer_identity()
     if policy["authorizedOperators"] and operator not in policy["authorizedOperators"]:
         print("Operator is not authorized; treated as rejection.", file=sys.stderr)
+        log_decision(root, "denied", plan_sha, plan, reason="operator-not-authorized",
+                     reviewer=operator, tier=tier, files=paths)
         return EXIT_APPROVAL
-    print("Sensitive AI-generated changes (hop %d, chunk %d):" % (plan["hop"], plan["chunk"]))
+    if str(plan["agent"]).lower() in (operator.lower(), getpass.getuser().lower()):
+        print("The proposing agent cannot approve its own action; treated as rejection.", file=sys.stderr)
+        log_decision(root, "denied", plan_sha, plan, reason="self-approval",
+                     reviewer=operator, tier=tier, files=paths)
+        return EXIT_APPROVAL
+    existing = read_json(approval_path(root, plan, plan_sha))
+    expected = {c["path"]: c.get("afterSha256") for c, _ in sensitive}
+    prior = []
+    if (type(existing) is dict and existing.get("planSha256") == plan_sha and
+            existing.get("policySha256") == policy["_sha256"] and existing.get("files") == expected and
+            existing.get("interactive") is True):
+        prior = [a for a in existing.get("approvers", []) if type(a) is dict]
+    if operator in [a.get("operator") for a in prior]:
+        print("You already approved this plan; a different reviewer must give the next approval.",
+              file=sys.stderr)
+        log_decision(root, "denied", plan_sha, plan, reason="same-reviewer-repeat",
+                     reviewer=operator, tier=tier, files=paths)
+        return EXIT_APPROVAL
+    state = approval_queue_state(root, plan_sha, policy)
+    if state == "duplicate":
+        print("An identical approval request is already pending; not queuing a duplicate.",
+              file=sys.stderr)
+        log_decision(root, "duplicate-suppressed", plan_sha, plan, reviewer=operator, tier=tier)
+        return EXIT_APPROVAL
+    if state == "rate-limited":
+        limit = policy["approval"]["rateLimit"]
+        print("ALERT: more than %d approval requests in %d seconds. The approval queue is paused; "
+              "investigate the source before retrying." % (limit["maxRequests"], limit["windowSeconds"]),
+              file=sys.stderr)
+        log_decision(root, "rate-limited", plan_sha, plan, reviewer=operator, tier=tier)
+        return EXIT_APPROVAL
+    timeout = policy["approval"]["timeoutSeconds"]
+    if getattr(args, "approval_timeout_seconds", None) is not None:
+        # A caller may only shorten the policy timeout, never extend it.
+        require(type(args.approval_timeout_seconds) is int and args.approval_timeout_seconds > 0,
+                "timeout-invalid")
+        timeout = min(timeout, args.approval_timeout_seconds)
+    log_decision(root, "requested", plan_sha, plan, reviewer=operator, tier=tier,
+                 requiredApprovals=needed, files=paths)
+    print("Approval request: security_gate approve (hop %d, chunk %d)" % (plan["hop"], plan["chunk"]))
+    print("  Proposed by: %s (claimed by the plan, unauthenticated)" % escaped(str(plan["agent"])[:80]))
+    print("  Finding:     %s" % escaped(finding_key(plan)))
+    print("  Reviewer:    %s   Risk tier: %s   Approvals needed: %d (have %d)" %
+          (operator, tier, needed, len(prior)))
+    print("  Summary:     an AI agent proposes to change %d security-sensitive file(s):" % len(sensitive))
     for change, reasons in sensitive:
         before = (root / change["before"]).read_text("utf-8", "replace").count("\n") if change["before"] else 0
         after = (root / change["after"]).read_text("utf-8", "replace").count("\n") if change["after"] else 0
-        print("  %s [%s] lines %d -> %d diff %s" % (change["path"], ", ".join(reasons), before, after,
-                                                   change["diffSha256"][:12]
-                                                   if isinstance(change.get("diffSha256"), str) else "n/a"))
-    print("Review the exact diffs first. Type exactly: APPROVE %s" % plan_sha[:12])
+        print("    %s: lines %d -> %d, diff %s" % (
+            escaped(change["path"]), before, after,
+            change["diffSha256"][:12] if isinstance(change.get("diffSha256"), str) else "n/a"))
+        print("      flagged because " + "; ".join(REASON_TEXT.get(r, r) for r in reasons))
+    print("  No response within %d seconds is a denial." % timeout)
+    print("Review the exact diffs first. Type exactly: APPROVE %s (or DENY to deny)" % plan_sha[:12])
+    deadline = time.monotonic() + timeout
     try:
-        answer = input("> ").strip()
+        answer = read_line(deadline)
+        if answer is None:
+            print("Approval timed out; denied by default.", file=sys.stderr)
+            log_decision(root, "timeout", plan_sha, plan, reviewer=operator, tier=tier,
+                         denialReason="timeout")
+            return EXIT_APPROVAL
+        answer = answer.strip()
+        if answer == "APPROVE " + plan_sha[:12]:
+            pass
+        else:
+            reason = ""
+            if answer.upper() == "DENY":
+                while not reason:
+                    print("Reason for denial (required): ", end="", flush=True)
+                    typed = read_line(deadline)
+                    if typed is None:
+                        print("\nApproval timed out; denied by default.", file=sys.stderr)
+                        log_decision(root, "timeout", plan_sha, plan, reviewer=operator, tier=tier,
+                                     denialReason="timeout")
+                        return EXIT_APPROVAL
+                    if typed == "":
+                        reason = "no-reason-given"
+                    reason = clean_reason(typed) or reason
+            else:
+                reason = "unrecognized-response" if answer else "no-response"
+            print("Approval not granted; changes remain rejected.", file=sys.stderr)
+            log_decision(root, "denied", plan_sha, plan, reviewer=operator, tier=tier, denialReason=reason)
+            return EXIT_APPROVAL
     except (EOFError, KeyboardInterrupt):
-        answer = ""
-    if answer != "APPROVE " + plan_sha[:12]:
         print("Approval not granted; changes remain rejected.", file=sys.stderr)
+        log_decision(root, "denied", plan_sha, plan, reviewer=operator, tier=tier, denialReason="interrupted")
         return EXIT_APPROVAL
+    approvers = prior + [{"operator": operator, "approvedAt": now()}]
+    complete = len({a.get("operator") for a in approvers}) >= needed
     write_json(approval_path(root, plan, plan_sha), {
-        "schemaVersion": 1, "decision": "approved", "interactive": True, "operator": operator,
+        "schemaVersion": 1, "decision": "approved" if complete else "pending-additional-approval",
+        "interactive": True, "operator": approvers[0]["operator"], "approvers": approvers,
+        "requiredApprovals": needed, "tier": tier,
         "planSha256": plan_sha, "policySha256": policy["_sha256"], "approvedAt": now(),
-        "files": {c["path"]: c.get("afterSha256") for c, _ in sensitive}})
+        "files": expected})
+    log_decision(root, "approved" if complete else "partially-approved", plan_sha, plan,
+                 reviewer=operator, tier=tier, requiredApprovals=needed, approvals=len(approvers))
+    if not complete:
+        print("Approval %d of %d recorded. A different reviewer must run `approve` again." %
+              (len(approvers), needed))
+        return EXIT_APPROVAL
     print("Approval recorded. Re-run `gate` to accept the chunk.")
     return EXIT_OK
 
@@ -726,6 +926,8 @@ def main():
             p.add_argument("plan")
         if name == "approve":
             p.add_argument("--expected-plan-sha256", required=True)
+            p.add_argument("--approval-timeout-seconds", type=int, default=None,
+                           help="shorten (never extend) the policy approval timeout; expiry denies")
         if name == "verify":
             p.add_argument("--applied", action="store_true")
         if name == "final":
@@ -747,4 +949,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from tool_audit import logged_main
+    sys.exit(logged_main("security_gate", main))

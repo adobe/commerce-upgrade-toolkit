@@ -149,7 +149,8 @@ export async function assertToolkitComplete(toolRoot, agent) {
       : `${base}/instructions/${name}.instructions.md`),
     ...['write-policy.json', 'review_change_plan.py', 'normalize_uct.py', 'research_url.py',
       'read_source.py', 'capture_uct.py',
-      'inspect_changed_php.php', 'build_plan.py', 'anchored-fs.mjs'].map(name => `${base}/scripts/${name}`),
+      'inspect_changed_php.php', 'build_plan.py', 'anchored-fs.mjs',
+      'tool_audit.py', 'tool-audit-policy.json', 'tool_registry.py', 'tool-registry.json'].map(name => `${base}/scripts/${name}`),
   ];
   for (const relative of required) {
     let current = path.resolve(toolRoot);

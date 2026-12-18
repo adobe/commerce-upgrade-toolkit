@@ -38,6 +38,23 @@
     "(?:^|/)etc/(?:webapi|di|csp_whitelist)\\.xml$"
   ],
   "authorizedOperators": [],
+  "approval": {
+    "timeoutSeconds": 600,
+    "rateLimit": {
+      "maxRequests": 10,
+      "windowSeconds": 300
+    },
+    "highestRiskApprovals": 2,
+    "highestRiskPathPatterns": [
+      "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",
+      "(?:^|/)etc/webapi\\.xml$",
+      "(?i)(?:^|/)(?:Payment|Paypal|Braintree|Vault|Gateway)[^/]*/",
+      "(?i)(?:^|/)(?:payment|vault)(?:/|\\.)",
+      "(?i)(?:^|/)(?:Authorization|Authentication|Authenticat[a-z]*|Auth|OAuth|Oauth|Sso|Identity|Integration|TwoFactorAuth|Security)(?:/|\\.|$)",
+      "(?i)(?:^|/)(?:Encryption|Encryptor|Crypt|KeyManagement|EncryptionKey)[^/]*",
+      "(?:^|/)app/etc/(?:env|config)\\.php$"
+    ]
+  },
   "sensitive": {
     "pathPatterns": [
       "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",

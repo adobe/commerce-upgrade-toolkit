@@ -23,6 +23,10 @@
       "Bash(python3 .claude/scripts/read_source.py *)",
       "Bash(python3 .claude/scripts/research_url.py *)",
       "Bash(python3 .claude/scripts/review_change_plan.py *)",
+      "Bash(python3 .claude/scripts/tool_audit.py *)",
+      "Bash(python3 .claude/scripts/tool_registry.py verify)",
+      "Bash(python3 .claude/scripts/tool_registry.py verify *)",
+      "Bash(python3 .claude/scripts/tool_registry.py check *)",
       "Bash(warden shell -- bin/magento --version)",
       "Bash(warden shell -- bin/magento setup:db:status)",
       "Bash(warden shell -- bin/magento module:status *)",
@@ -79,7 +83,12 @@
       "Write(view/*/web/**)",
       "Edit(view/*/web/**)",
       "Write(app/design/**/web/**)",
-      "Edit(app/design/**/web/**)"
+      "Edit(app/design/**/web/**)",
+      "Write(.claude/scripts/tool-registry.json)",
+      "Edit(.claude/scripts/tool-registry.json)",
+      "Write(.mcp.json)",
+      "Edit(.mcp.json)",
+      "Bash(python3 .claude/scripts/tool_registry.py refresh*)"
     ]
   },
   "model": "sonnet"
