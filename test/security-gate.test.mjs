@@ -109,13 +109,13 @@ function gate(dir, action, args, mode, extra = []) {
     { encoding: 'utf8', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 }
 
-function approveWithTty(dir, plan, answer) {
+function approveWithTty(dir, plan, answer, { user, extra = [] } = {}) {
   const driver = `
 import os, pty, sys
 pid, fd = pty.fork()
 if pid == 0:
     os.execv(sys.executable, [sys.executable, "-B"] + sys.argv[1:])
-os.write(fd, (sys.stdin.readline()).encode())
+os.write(fd, sys.stdin.read().encode())
 out = b""
 while True:
     try:
@@ -130,12 +130,14 @@ sys.stdout.write(out.decode("utf-8", "replace"))
 sys.exit(os.waitstatus_to_exitcode(status))
 `;
   return spawnSync('python3', ['-c', driver, gateScript, 'approve', plan.rel, '--expected-plan-sha256', plan.sha,
-    '--project-root', dir, '--scanner-cmd', scanner(dir, 'clean')],
-  { input: answer + '\n', encoding: 'utf8' });
+    '--project-root', dir, '--scanner-cmd', scanner(dir, 'clean'), ...extra],
+  { input: answer === null ? '' : answer + '\n', encoding: 'utf8',
+    env: { ...process.env, ...(user ? { USER: user, LOGNAME: user } : {}) } });
 }
 
 const PLAIN = 'app/code/Acme/Widget/Model/Helper.php';
-const SENSITIVE = 'app/code/Acme/Widget/etc/acl.xml';
+const SENSITIVE = 'app/code/Acme/Widget/etc/events.xml';
+const HIGHEST = 'app/code/Acme/Widget/etc/acl.xml';
 const php = '<?php\nclass Helper {}\n';
 
 test('clean generated code passes the gate and verifies', () => fixture((dir) => {
@@ -272,7 +274,7 @@ test('sensitive changes require approval even when the scan is clean', () => fix
   const plan = makePlan(dir, { changes: [{ path: SENSITIVE, before: null, after: '<config/>\n' }] });
   const result = gate(dir, 'gate', [plan.rel], 'clean');
   assert.equal(result.status, APPROVAL);
-  assert.match(result.stdout, /SENSITIVE: app\/code\/Acme\/Widget\/etc\/acl\.xml/);
+  assert.match(result.stdout, /SENSITIVE: app\/code\/Acme\/Widget\/etc\/events\.xml/);
   assert.match(result.stdout, /PENDING-APPROVAL/);
   assert.notEqual(gate(dir, 'verify', [plan.rel]).status, OK);
 }));
@@ -684,4 +686,66 @@ test('the post-upgrade scan honours the original before-state across chunks', ()
   const final = spawnSync('python3', ['-B', gateScript, 'final', '--plans', plan.rel, '--project-root', dir, '--scanner-cmd', scan], { encoding: 'utf8' });
   assert.equal(final.status, OK, final.stdout);
   assert.match(final.stdout, /baseline/);
+}));
+
+function decisions(dir) {
+  const file = join(dir, '.commerce-upgrade/review/approval-decisions.jsonl');
+  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+}
+
+test('a denial needs a reason, blocks acceptance and is logged with the reviewer', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: SENSITIVE, before: null, after: '<config/>\n' }] });
+  const denied = approveWithTty(dir, plan, 'DENY\nnot part of this finding', { user: 'alice' });
+  assert.equal(denied.status, APPROVAL);
+  assert.match(denied.stdout, /Reason for denial \(required\)/);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
+  const [requested, decision] = decisions(dir);
+  assert.equal(requested.event, 'requested');
+  assert.equal(decision.event, 'denied');
+  assert.equal(decision.reviewer, 'alice');
+  assert.equal(decision.denialReason, 'not part of this finding');
+  assert.equal(decision.planSha256, plan.sha);
+  assert.ok(Date.parse(decision.at) > 0);
+}));
+
+test('an unanswered approval request times out and is denied by default', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: SENSITIVE, before: null, after: '<config/>\n' }] });
+  const result = approveWithTty(dir, plan, null, { user: 'alice', extra: ['--approval-timeout-seconds', '1'] });
+  assert.equal(result.status, APPROVAL);
+  assert.match(result.stdout + result.stderr, /timed out; denied by default/);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
+  assert.equal(decisions(dir).at(-1).event, 'timeout');
+}));
+
+test('highest-risk changes need two distinct reviewers and the proposer cannot approve', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: HIGHEST, before: null, after: '<config/>\n' }] });
+  const phrase = `APPROVE ${plan.sha.slice(0, 12)}`;
+  assert.equal(approveWithTty(dir, plan, phrase, { user: 'commerce-developer' }).status, APPROVAL);
+  assert.equal(decisions(dir).at(-1).denialReason ?? decisions(dir).at(-1).reason, 'self-approval');
+  const first = approveWithTty(dir, plan, phrase, { user: 'alice' });
+  assert.equal(first.status, APPROVAL);
+  assert.match(first.stdout, /Approval 1 of 2 recorded/);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
+  assert.equal(approveWithTty(dir, plan, phrase, { user: 'alice' }).status, APPROVAL);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
+  assert.equal(approveWithTty(dir, plan, phrase, { user: 'bob' }).status, OK);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, OK);
+}));
+
+test('approval requests are rate limited and identical pending requests are deduplicated', () => fixture((dir) => {
+  const plan = makePlan(dir, { changes: [{ path: SENSITIVE, before: null, after: '<config/>\n' }] });
+  const other = 'f'.repeat(64);
+  const event = (sha, name = 'requested') => JSON.stringify({ ts: Date.now() / 1000, at: new Date().toISOString(),
+    event: name, planSha256: sha });
+  const log = '.commerce-upgrade/review/approval-decisions.jsonl';
+  put(dir, log, Array.from({ length: 10 }, () => event(other)).join('\n') + '\n');
+  const limited = approveWithTty(dir, plan, `APPROVE ${plan.sha.slice(0, 12)}`, { user: 'alice' });
+  assert.equal(limited.status, APPROVAL);
+  assert.match(limited.stderr + limited.stdout, /ALERT/);
+  assert.equal(gate(dir, 'gate', [plan.rel], 'clean').status, APPROVAL);
+  assert.equal(decisions(dir).at(-1).event, 'rate-limited');
+  put(dir, log, event(plan.sha) + '\n');
+  const duplicate = approveWithTty(dir, plan, `APPROVE ${plan.sha.slice(0, 12)}`, { user: 'alice' });
+  assert.equal(duplicate.status, APPROVAL);
+  assert.equal(decisions(dir).at(-1).event, 'duplicate-suppressed');
 }));

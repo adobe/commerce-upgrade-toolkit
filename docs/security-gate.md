@@ -93,12 +93,33 @@ matches (security-class overrides in XML; encryption keys/Vault/ACL references i
 Sensitive + clean scan → `pending-approval` (exit 3). The operator reviews the exact diffs, then in
 an interactive terminal runs:
 `python3 .claude/scripts/security_gate.py approve <plan> --expected-plan-sha256 <hash>`
-and types `APPROVE <first 12 hex of plan hash>`. The command re-scans, refuses to approve a
+and types `APPROVE <first 12 hex of plan hash>` (or `DENY`, then a required reason). The command re-scans, refuses to approve a
 blocked scan, requires stdin/stdout to be a TTY, and writes
 `security-approval-*.json` bound to the plan hash, policy hash and each file hash. Then re-run
 `gate`. Missing, piped, cancelled, mistyped or forged records are treated as rejection, and a
 clean scan never substitutes for approval. `authorizedOperators` in the policy can restrict
 who may approve (matched to the OS user).
+
+### Approval controls (MCP-04)
+
+Configured in the policy's `approval` block; changing it changes `policySha256` and invalidates earlier approvals.
+
+| Control | Behaviour |
+|---|---|
+| Timeout | No answer within `timeoutSeconds` (default 600) is a denial, logged as `timeout`. `--approval-timeout-seconds` may only shorten it. |
+| Denial | `DENY` requires a reason (max 200 printable chars). Any other response is a denial (`unrecognized-response`, `no-response`, `interrupted`). |
+| Reviewer | Must run in a TTY, be in `authorizedOperators` when set, and must not equal the plan's `agent`. This is an OS user, not an authenticated identity. |
+| Risk tiers | `high`: one reviewer. `highest` (paths matching `highestRiskPathPatterns`: auth, payment/vault, encryption, ACL, `webapi.xml`, `app/etc`): `highestRiskApprovals` distinct reviewers; each runs `approve` in turn and the first approvals are recorded as `pending-additional-approval`. The same reviewer cannot approve twice. |
+| Rate limit | More than `rateLimit.maxRequests` (10) requests in `windowSeconds` (300) pauses approvals with an `ALERT` and a `rate-limited` log event until the window passes. |
+| Deduplication | A second request for a plan hash that still has an unresolved request inside the timeout window is suppressed (`duplicate-suppressed`, not counted against the rate limit). |
+| Context | The prompt shows proposer, finding, reviewer, tier, approvals needed, per-file line counts, diff hash and a plain-language reason each file is flagged, plus the timeout. |
+| Log | `.commerce-upgrade/review/approval-decisions.jsonl` (append-only, 0600): `requested`, `approved`, `partially-approved`, `denied`, `timeout`, `rate-limited`, `duplicate-suppressed` with reviewer, reason, tier, plan hash, time. No diffs or source. |
+
+Limits: the log and approval records are local files, so an actor with write access can alter
+them; the rate limit and deduplication are per project directory. Offline-reviewer queuing
+and on-call notification are not automated: a pending plan simply stays unapproved, and
+nothing executes until a reviewer approves. Chat-level exact-diff approvals in the host are
+not recorded by this log. See `docs/high-impact-actions.md`.
 
 ## Post-upgrade scan
 
