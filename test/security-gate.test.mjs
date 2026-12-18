@@ -488,7 +488,7 @@ test('editing the rule pack invalidates an accepted gate record', () => fixture(
   const copy = join(dir, 'gate-copy');
   mkdirSync(copy);
   for (const file of ['security_gate.py', 'normalize_uct.py', 'security-gate-policy.json',
-    'semgrep-magento-security.yml', 'write-policy.json']) {
+    'semgrep-magento-security.yml', 'write-policy.json', 'tool_audit.py', 'tool-audit-policy.json']) {
     writeFileSync(join(copy, file), readFileSync(join(root, '.claude/scripts', file)));
   }
   const run = (action, rel) => spawnSync('python3', ['-B', join(copy, 'security_gate.py'), action, rel,

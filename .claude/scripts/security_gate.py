@@ -943,4 +943,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from tool_audit import logged_main
+    sys.exit(logged_main("security_gate", main))

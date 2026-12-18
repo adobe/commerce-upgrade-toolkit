@@ -4,6 +4,8 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 ## [Unreleased]
 
+- **Tool audit logging (MCP-05).** Every helper script run (`security_gate`, `review_change_plan`, `read_source`, `research_url`, `composer_probe`, `capture_uct`, `uct_runner`, `normalize_uct`, `build_plan`, `json_to_toon`) appends a redacted, hash-chained JSON entry to `.commerce-upgrade/tool-audit.jsonl` with timestamp, trace ID, user and agent identity, tool, parameters, status, validation result and linked approval decision. New `tool_audit.py` verifies the chain, evaluates the volume/failure/unexpected-tool/validation/denial/baseline alert rules, summarises for dashboards and exports Splunk HEC NDJSON. Splunk forwarding, retention, dashboard and alerts are deployment-side; see `docs/tool-audit-logging.md`.
+
 - **Approval gate hardening (MCP-04).** `security_gate.py approve` now denies by default after `approval.timeoutSeconds` (policy, 600 s; `--approval-timeout-seconds` can only shorten it), requires a reason for `DENY`, refuses approval by the proposing agent, rate-limits requests (more than `rateLimit.maxRequests` per `windowSeconds` pauses the queue with an alert), suppresses duplicate pending requests, and needs two distinct reviewers for highest-risk paths (auth, payment, encryption, ACL, API, `app/etc`). Every request and decision is appended to `.commerce-upgrade/review/approval-decisions.jsonl` (reviewer, decision, reason, timestamp, plan hash; no diffs or source). New `docs/high-impact-actions.md` lists the high-impact actions and tiers.
 
 ## [1.0.16]

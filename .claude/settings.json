@@ -23,6 +23,7 @@
       "Bash(python3 .claude/scripts/read_source.py *)",
       "Bash(python3 .claude/scripts/research_url.py *)",
       "Bash(python3 .claude/scripts/review_change_plan.py *)",
+      "Bash(python3 .claude/scripts/tool_audit.py *)",
       "Bash(warden shell -- bin/magento --version)",
       "Bash(warden shell -- bin/magento setup:db:status)",
       "Bash(warden shell -- bin/magento module:status *)",
