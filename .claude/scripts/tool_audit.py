@@ -108,6 +108,16 @@ def note_egress(host, port, protocol, result, reason=None):
                        "result": result, "reason": reason})
 
 
+REGISTRY_EVENTS = []
+
+
+def note_registry(event, tool, reasons):
+    """Record one tool-registry rejection or integrity violation for the current invocation."""
+    if len(REGISTRY_EVENTS) < 50:
+        REGISTRY_EVENTS.append({"event": str(event)[:40], "tool": str(tool)[:80],
+                                "reasons": [str(r)[:120] for r in list(reasons)[:20]]})
+
+
 def parse_parameters(argv, redactor):
     """Flag names and types are kept; sensitive values are masked. Positionals are numbered."""
     params, positional, index = {}, 0, 0
@@ -245,6 +255,8 @@ def build_entry(tool, argv, code, started, error, policy, root, extra):
         "approval": approval or {"status": "not-applicable"},
         "egress": list(EGRESS),
     }
+    if REGISTRY_EVENTS:
+        entry["registry"] = list(REGISTRY_EVENTS)
     entry.update(extra or {})
     return entry
 
@@ -354,6 +366,12 @@ def evaluate_alerts(entries, policy, now=None):
             if attempt.get("result") != "allowed":
                 add("egress-violation", "high", {"host": attempt.get("host"), "reason": attempt.get("reason"),
                                                   "timestamp": entry["timestamp"]})
+
+    for entry in entries:
+        for event in entry.get("registry", []):
+            add("tool-registry-violation", "high", {"tool": event.get("tool"), "event": event.get("event"),
+                                                     "reasons": event.get("reasons"),
+                                                     "timestamp": entry["timestamp"]})
 
     base = rules["baseline"]
     if len(entries) >= base["minHistory"]:

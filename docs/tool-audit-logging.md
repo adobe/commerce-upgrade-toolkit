@@ -51,7 +51,8 @@ python3 .claude/scripts/tool_audit.py export  --project-root .   # Splunk HEC ND
 Alert rules (thresholds in policy): more than 100 invocations per minute per user, more than
 5 consecutive failures, any tool outside the allowlist, 5 argument-validation failures within
 5 minutes, approval denials/timeouts, and a tool's recent volume above 3 times its baseline.
-A broken chain raises a `log-integrity` alert.
+A broken chain raises a `log-integrity` alert. A rejected tool call or failed registry check
+(`tool_registry.py`, see `docs/tool-registry.md`) raises a high-severity `tool-registry-violation` alert.
 
 ## Splunk set-up (deployment side)
 
