@@ -171,10 +171,10 @@
         }
       },
       "digests": {
-        "commands": "eebc591a675c91d7f8def464fc282f3fb2d8ddfd4da70630e06adeafa7ed59c1",
+        "commands": "e70a4aa77eeb481a196d77cefea05f75c60b3060a95ca3ee2920cbd3dca7a726",
         "guardrails": "fb7942e9423c9f0a33a94d9b084ec03e8bffa1c8561b2e2e3c783d1d5201cd2c",
         "hooks": "c7a0d36413753acc03b6ba2473334a551464b97097d4a4c1298ea58dc7c64435",
-        "skills": "ade517a9ceb735bed9a68cbbaffe7706fb866b1db02500fa791ceb481c11d71f"
+        "skills": "4366accc3e936829d1318fc94a3f44fc88e17023f35cd9b01f2fb72e8bfd768f"
       },
       "settingsSha256": "abac4c63d5a18aea39767118081f874e45d4a69104c77521ec0fb97699ad34c8"
     },
@@ -287,7 +287,7 @@
         "hooks": "178e0d805bfc1271baf949b3c84a9b19e5212e95bd2da9becde0abe270ef986c",
         "instructions": "c5dbbbee93231bdee13dc01d67ba43502e1ad3917e7722152c76d3772d3a21ed",
         "prompts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "skills": "66442ffe512fc30ef354ac4b7945b6904569e101d992d68acef5ea527180c485"
+        "skills": "2cf77cafcecec0940fe2bf2775d1ff1680b1995f247d0bb43f65a4faddb9df72"
       },
       "settingsSha256": "eac26ccbeddefaee57d9631f239a90ca5af9c70467ee5ff25d334750da536cfb"
     }
@@ -298,11 +298,11 @@
         "read-project-metadata",
         "write-state-metadata"
       ],
-      "approvedAt": "2026-12-18",
+      "approvedAt": "2026-12-21",
       "approvedBy": "cod74870_adobe",
       "file": "assess_tools.mjs",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-18",
+      "lastReviewed": "2026-12-21",
       "parameters": {
         "flags": [
           "--agent",
@@ -344,7 +344,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "06799ece6e02fada3deca3ea0be18001a0dd9963db40fce644ab9dcff8d25304",
+      "sha256": "b2b776a9dddf927b710f8f4f9fd66bbf7420a4a539f1bc29a05672c9041ecc3d",
       "source": "internal:scripts/assess_tools.mjs",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -625,7 +625,7 @@
         "scan-untrusted-source-for-prompt-injection"
       ],
       "approvedAt": "2026-12-21",
-      "approvedBy": "logicrays",
+      "approvedBy": "cod74870_adobe",
       "file": "scan_injection.py",
       "kodiakScan": "pending",
       "lastReviewed": "2026-12-21",
@@ -689,7 +689,7 @@
         "append-audit-log"
       ],
       "approvedAt": "2026-12-21",
-      "approvedBy": "logicrays",
+      "approvedBy": "cod74870_adobe",
       "file": "tool_audit.py",
       "kodiakScan": "pending",
       "lastReviewed": "2026-12-21",
