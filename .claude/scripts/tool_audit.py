@@ -373,6 +373,12 @@ def evaluate_alerts(entries, policy, now=None):
                                                      "reasons": event.get("reasons"),
                                                      "timestamp": entry["timestamp"]})
 
+    for entry in entries:
+        if entry["tool"] == "scan_injection" and entry["status"] == "blocked":
+            add("injection-suspected", "high", {"timestamp": entry["timestamp"]})
+        elif entry["tool"] == "read_source" and entry["status"] in ("failure", "error", "blocked"):
+            add("secret-path-read-blocked", "medium", {"timestamp": entry["timestamp"]})
+
     base = rules["baseline"]
     if len(entries) >= base["minHistory"]:
         current = now or max(e["epoch"] for e in entries)

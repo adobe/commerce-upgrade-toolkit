@@ -444,6 +444,12 @@ const RULE_CASES = [
   ['di-security-preference', 'app/code/A/B/etc/di.xml', '<config><preference for="Magento\\Framework\\Encryption\\Encryptor" type="A\\B\\Enc"/></config>\n', 'MEDIUM'],
 ];
 RULE_CASES.push(['di-security-plugin', 'app/code/A/B/etc/di.xml', '<config>\n  <type name="Magento\\Framework\\Encryption\\Encryptor">\n    <plugin name="x" type="A\\B\\P"/>\n  </type>\n</config>\n', 'MEDIUM']);
+RULE_CASES.push(
+  ['outbound-http-call', 'app/code/A/B/Model/H.php', '<?php\n$ch = curl_init($url);\n', 'HIGH'],
+  ['crypt-key-read', 'app/code/A/B/Model/K.php', '<?php\n$k = $this->deploymentConfig->get("crypt/key");\n$j = $c->getDeploymentConfig("crypt/key");\n', 'CRITICAL'],
+  ['eval-base64-chain', 'app/code/A/B/Model/B.php', '<?php\neval(base64_decode($p));\n', 'CRITICAL'],
+  ['new-admin-route', 'app/code/A/B/etc/adminhtml/routes.xml', '<config><router id="admin"><route id="x" frontName="x"/></router></config>\n', 'HIGH'],
+);
 const CLEAN_CASES = [
   ['app/code/A/B/Model/R.php', '<?php\n$this->productRepository->get($sku);\n$this->itemFactory->create($data);\n'],
   ['app/code/A/B/Model/ResourceModel/R.php', '<?php\n$c->query("SELECT * FROM t WHERE id = ?", [$id]);\n$select->where("id = ?", $id);\n'],

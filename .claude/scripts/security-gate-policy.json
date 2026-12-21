@@ -73,10 +73,12 @@
     "contentPatterns": [
       "Magento\\\\+(?:Framework\\\\+(?:Encryption|Acl|Security|Authorization)|Authorization|Integration|Vault|Payment|User\\\\+Model\\\\+(?:User|Backend)|Customer\\\\+Model\\\\+(?:Authentication|AccountManagement|Session)|Backend\\\\+Model\\\\+Auth|Backend\\\\+App\\\\+(?:AbstractAction|Action))",
       "ref\\s*=\\s*\"anonymous\"",
-      "(?i)crypt/key|encryption_key|payment/[a-z_]+/(?:key|secret|password|token)"
+      "(?i)crypt/key|encryption_key|payment/[a-z_]+/(?:key|secret|password|token)",
+      "(?i)getDeploymentConfig\\s*\\(\\s*['\\\"]crypt|\\benv\\.php\\b|\\bauth\\.json\\b"
     ],
     "phpContentPatterns": [
       "(?i)crypt/key|encryption_key",
+      "(?i)getDeploymentConfig\\s*\\(\\s*['\\\"]crypt|\\benv\\.php\\b|\\bauth\\.json\\b",
       "Magento\\\\+Framework\\\\+Encryption",
       "Magento\\\\+Vault\\\\+",
       "Magento\\\\+Framework\\\\+Acl\\\\+",

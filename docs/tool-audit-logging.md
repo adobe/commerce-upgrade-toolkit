@@ -53,6 +53,9 @@ Alert rules (thresholds in policy): more than 100 invocations per minute per use
 5 minutes, approval denials/timeouts, and a tool's recent volume above 3 times its baseline.
 A broken chain raises a `log-integrity` alert. A rejected tool call or failed registry check
 (`tool_registry.py`, see `docs/tool-registry.md`) raises a high-severity `tool-registry-violation` alert.
+A blocked `scan_injection.py` run raises a high-severity `injection-suspected` alert, and a blocked
+`read_source.py` read (for example an attempt to reach `env.php`) raises a medium
+`secret-path-read-blocked` alert; see `docs/injection-ir-runbook.md`.
 
 ## Splunk set-up (deployment side)
 

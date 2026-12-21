@@ -10,6 +10,7 @@
     "read_source",
     "research_url",
     "review_change_plan",
+    "scan_injection",
     "security_gate",
     "tool_audit",
     "tool_registry",
@@ -19,12 +20,14 @@
   "exitStatus": {
     "security_gate": {"2": "blocked", "3": "pending-approval"},
     "review_change_plan": {"2": "blocked"},
-    "tool_registry": {"2": "blocked"}
+    "tool_registry": {"2": "blocked"},
+    "scan_injection": {"2": "blocked"}
   },
   "invalidExitCodes": {
     "security_gate": [1],
     "review_change_plan": [1],
-    "tool_registry": [1]
+    "tool_registry": [1],
+    "scan_injection": [1]
   },
   "sessionIdleSeconds": 1800,
   "redaction": {

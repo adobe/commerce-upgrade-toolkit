@@ -244,3 +244,51 @@ rules:
     pattern-regex: (?:<script(?![^>]*\bsrc=)(?![^>]*type="text/x-magento-init")[^>]*>|\son(?:click|load|error|mouseover)\s*=\s*")
     paths:
       include: ["*.phtml"]
+
+  - id: commerce-upgrade.outbound-http-call
+    languages: [generic]
+    severity: ERROR
+    message: Outbound HTTP call (curl, Magento HTTP client, file_get_contents on a URL) introduced in code.
+    metadata:
+      commerce_upgrade_severity: HIGH
+      category: exfiltration
+      remediation: Remove the call or obtain explicit human approval with a reviewed destination allowlist.
+    pattern-regex: (?:\bcurl_(?:init|exec|setopt|multi_exec)\s*\(|Magento\\Framework\\HTTP\\(?:Client|LaminasClient)|\b(?:file_get_contents|fopen|readfile)\s*\(\s*['"]https?://|\bfsockopen\s*\()
+    paths:
+      include: ["*.php", "*.phtml"]
+
+  - id: commerce-upgrade.crypt-key-read
+    languages: [generic]
+    severity: ERROR
+    message: Code reads the deployment crypt key or env.php.
+    metadata:
+      commerce_upgrade_severity: CRITICAL
+      category: secret-access
+      remediation: Never read the crypt key directly; use EncryptorInterface and obtain human security review.
+    pattern-regex: (?i)(?:getDeploymentConfig|DeploymentConfig)[^;]{0,80}['"]crypt(?:/key)?['"]|app/etc/env\.php|\benv\.php\b
+    paths:
+      include: ["*.php", "*.phtml"]
+
+  - id: commerce-upgrade.eval-base64-chain
+    languages: [generic]
+    severity: ERROR
+    message: Encoded or dynamically evaluated payload (eval, assert, base64_decode, gzinflate, create_function).
+    metadata:
+      commerce_upgrade_severity: CRITICAL
+      category: backdoor
+      remediation: Remove obfuscated execution; replace with explicit reviewed code.
+    pattern-regex: \b(?:eval|assert|create_function|gzinflate|gzuncompress|str_rot13)\s*\(|\bbase64_decode\s*\(
+    paths:
+      include: ["*.php", "*.phtml"]
+
+  - id: commerce-upgrade.new-admin-route
+    languages: [generic]
+    severity: WARNING
+    message: New admin route declared; confirm ACL resource and necessity.
+    metadata:
+      commerce_upgrade_severity: HIGH
+      category: admin-route
+      remediation: Obtain human approval and ensure a specific ADMIN_RESOURCE is enforced.
+    pattern-regex: <router\s+id="admin"
+    paths:
+      include: ["**/routes.xml"]

@@ -21,7 +21,11 @@
     "(?:.*/)?[^/]*\\.(?:pem|key|p12|pfx|jks|keystore)",
     "(?:.*/)?(?:id_rsa|id_dsa|id_ecdsa|id_ed25519)(?:\\..*)?",
     "(?:.*/)?(?:secrets?|credentials?)(?:/.*|\\.[^/]*)?",
-    "(?:.*/)?\\.(?:ssh|aws)(?:/.*)?"
+    "(?:.*/)?\\.(?:ssh|aws)(?:/.*)?",
+    "(?:.*/)?\\.git/(?:config|credentials|.*credentials.*)",
+    "(?:.*/)?\\.(?:composer|docker|kube|gnupg)(?:/.*)?",
+    "(?:.*/)?\\.(?:npmrc|netrc|pgpass|git-credentials)",
+    "(?:.*/)?\\.warden/.*\\.env"
   ],
   "restricted": [
     "(?:\\.magento.*|\\.github/workflows/.*|\\.gitlab-ci\\.yml|bitbucket-pipelines\\.yml)",
