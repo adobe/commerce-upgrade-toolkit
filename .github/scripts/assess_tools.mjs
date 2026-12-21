@@ -38,7 +38,7 @@ SPDX-License-Identifier: Apache-2.0
 //   node assess_tools.mjs fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags "--a --b=c"] [--check] [--agent claude-code|github-copilot]   (evidence fingerprint; --check compares with the one recorded in upgrade-state.md; exit 2 unless reusable and unchanged)
 //   node assess_tools.mjs state-validate <projectDir> [--agent claude-code|github-copilot]   (checks gate, backup-reference and current-hop fields; exit 2 on errors)
 //   node assess_tools.mjs gates <projectDir> [--agent claude-code|github-copilot]   (pre-execution gate status; exit 2 unless every gate passed in order)
-//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] [--resolution <file>]
+//   node assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]
 //   node assess_tools.mjs tree-plan <projectDir> --target <X.Y.Z>   (prints the exact commands to build a target tree; runs nothing)
 //   node assess_tools.mjs custom-modules <projectDir>
 //   node assess_tools.mjs phpstan-plan --current <X.Y> --target <X.Y>   (prints the exact PHPStan config files and commands; runs nothing)
@@ -1263,7 +1263,7 @@ export function recommendPatch(row) {
   return { action: 'REVIEW', basis: row.validation?.detail || 'No dry-run or lifecycle evidence available' }
 }
 
-export function patchEvidence(projectDir, { target, tree = null, treeKind = null, qptInfoPath = null, targetEvidence = null } = {}) {
+export function patchEvidence(projectDir, { target, tree = null, treeKind = null, qptInfoPath = null } = {}) {
   const rows = []
   if (tree && !TREE_KINDS[treeKind]) throw new Error('--tree-kind must be upgraded-project or vanilla')
   const treeDir = tree ? safeTree(tree) : null
@@ -1450,16 +1450,13 @@ export function patchEvidence(projectDir, { target, tree = null, treeKind = null
   // Package-delivered patches (Cloud Patches, Quality Patches) are applied by those packages, so the report shows the
   // package versions and does not list each core patch; the rows stay in the data for tasks and audit.
   for (const row of rows) row.delivery = ['adobe-quality', 'cloud-patch'].includes(row.type) ? 'package' : 'custom'
-  const targetOf = (name) => {
-    const c = targetEvidence?.composer?.[name]
-    return String(c?.status || '').toUpperCase() === 'RESOLVED' && typeof c.version === 'string' && c.version ? c.version : null
-  }
+  // The release of both packages is chosen by Composer when ece-tools / the Cloud metapackage move to the target, and they are
+  // normally transitive (absent from the root composer.json), so no target is predicted: the note tells the team to update them.
+  const UPDATE_NOTE = 'Not predicted: Composer selects the release when this package is updated for the target. Update it with Composer (human-run, e.g. composer update magento/ece-tools magento/magento-cloud-patches magento/quality-patches --with-dependencies) and confirm with vendor/bin/magento-patches status.'
   const packages = [
-    { package: 'magento/magento-cloud-patches', label: 'Cloud Patches', current: cloudVersion, target: targetOf('magento/magento-cloud-patches'), cloud: !!envText || !!cloudVersion },
-    { package: 'magento/quality-patches', label: 'Quality Patches', current: locked.get('magento/quality-patches') || qptCatalog.version || null, target: targetOf('magento/quality-patches'), cloud: true }
-  ].map(({ cloud, ...pkg }) => ({ ...pkg,
-    note: pkg.target ? null : 'Target version not resolved: it is fixed by the target Commerce release; run the Composer resolution (composer_probe.py resolve) or read the target release notes.' }))
-    .filter((pkg) => pkg.current || pkg.target)
+    { package: 'magento/magento-cloud-patches', label: 'Cloud Patches', current: cloudVersion },
+    { package: 'magento/quality-patches', label: 'Quality Patches', current: locked.get('magento/quality-patches') || qptCatalog.version || null }
+  ].filter((pkg) => pkg.current).map((pkg) => ({ ...pkg, note: UPDATE_NOTE }))
   const customHotfixes = rows.filter((r) => r.delivery === 'custom').map((r) => ({ patch: r.patch, type: r.type, targetPackage: r.targetPackage,
     purpose: r.purpose, action: r.verdict, recommendation: r.recommendation, basis: r.recommendationBasis, validation: r.validationOutcome }))
   const obsolete = rows.filter((r) => r.delivery === 'custom' && (r.verdict === 'DROP' ||
@@ -3022,8 +3019,7 @@ function main(argv) {
       const target = i > 0 ? args[i + 1] : undefined
       if (!target || !/^\d+\.\d+\.\d+(-p\d+)?$/.test(target)) throw new Error('--target X.Y.Z required')
       const opt = (flag) => { const j = args.indexOf(flag); return j > 0 ? args[j + 1] : undefined }
-      console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null,
-        targetEvidence: opt('--resolution') ? normalizeTargetEvidence(readJson(opt('--resolution'))) : null })))
+      console.log(escaped(patchEvidence(args[0], { target, tree: opt('--tree') || null, treeKind: opt('--tree-kind') || null, qptInfoPath: opt('--qpt-info') || null })))
     } else if (cmd === 'tree-plan' && args.length >= 1) {
       const j = args.indexOf('--target')
       const a = args.indexOf('--audit-ignore')
@@ -3067,7 +3063,7 @@ function main(argv) {
       const targetEvidence = resolutionPath ? normalizeTargetEvidence(readJson(resolutionPath)) : null
       console.log(escaped(thirdPartyEvidence(args[0], { php: phpOpt, packages, targetEvidence })))
     } else {
-      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] [--resolution <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
+      console.error('usage: assess_tools.mjs diff-uct <baseline> <target> | rollup <file> | validate <file> | uct-prerequisite <live-probes.json> | uct-platform <uctDir> [--php X.Y.Z] | next-steps <projectDir> [--agent A] [--text] | upgrade-method --from X --target X --edition E --composer X --require-commerce yes|no | docker-flavor <ps-output-file> [--warden-env-file yes|no] [--markshust-compose yes|no] | recommend-target <facts.json> | plan-tasks <assessment.json> [--fingerprint H] | next-task <tasks.json> [--task ID] | validate-tasks <tasks.json> [--assessment F] | fingerprint <projectDir> --target X --uct-version V --target-php X.Y [--uct-flags F] [--check] | state-validate <projectDir> [--agent A] | gates <projectDir> [--agent A] | installed-version <projectDir> [--cli X] | patches <projectDir> --target X.Y.Z [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <file>] | tree-plan <projectDir> --target X.Y.Z | custom-modules <projectDir> | module-findings <assessment.json> | toolkit-version <projectDir> [--agent A] | report-path <projectDir> --date YYYY-MM-DD [--target X.Y.Z[-pN]] [--agent A] | uct-count <raw-uct.json> | phpstan-plan --current X.Y --target X.Y | phpstan-diff <current.json> <target.json> [--subtract-all] | third-party <projectDir> [--php X.Y.Z] [--assessment <file>] [--resolution <file>]')
       return 2
     }
     return 0

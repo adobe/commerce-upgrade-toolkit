@@ -643,11 +643,10 @@ with reason, comment (`No issues found`, `Minor issues found`, `Major issues fou
 ### 3.7 Patches
 
 Collect the local inventory first with the read-only helper
-`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>] --resolution context/upgrade-findings-third-party.json`.
-Always pass the chapter 3.5 resolution file. Its Cloud Patches and Quality Patches versions are
-Composer-resolved candidates, not lifecycle-confirmed targets. Determine each target from the
-package release lifecycle and target Commerce compatibility before reporting it as confirmed;
-keep chapter 3 and chapter 5.1 consistent. The helper reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
+`node .claude/scripts/assess_tools.mjs patches <projectDir> --target <X.Y.Z> [--tree <dir> --tree-kind upgraded-project|vanilla] [--qpt-info <patches-info.json>]`.
+Cloud Patches and Quality Patches are normally transitive (metapackage, ece-tools, cloud-patches, quality-patches), so
+the root requirements never name them and no target version is predicted for them. Chapter 5.1 shows only their current
+version and a note to update them with Composer. The helper reads `QUALITY_PATCHES` in `.magento.env.yaml`, the Cloud patches version in `composer.lock`,
 hotfix directories (`m2-hotfixes/`, `patches/`, `hotfixes/`, including a README reasons
 table), `composer.json` `extra.patches`, the installed `vendor/magento/quality-patches`
 catalogs and the official QPT `patches-info.json`. Per patch it returns type, target package
@@ -657,14 +656,12 @@ verdict. Rows also carry `purposeSource` (`qpt`, `readme`, `patch-header`, `diff
 `composer-description`, `package`) and, for local patches, `purposeEvidence` (header comment,
 touched files and symbols, added/removed line counts, README reason).
 
-**Package target lifecycle (Cloud Patches and Quality Patches).** For each package, review
-official package release notes and target-Commerce support, required patch availability,
-deprecated/replaced IDs and prerequisites. Record the source URL, retrieval date, content hash
-and selection basis. Do not copy the installed version or assume the newest package is
-compatible. An unchanged target requires the same evidence. If lifecycle evidence or resolution
-is missing/conflicting, display `UNKNOWN` with the candidate and blocker in Note. A scratch-only
-advisory exception remains unconfirmed and never proves lifecycle support. Use the selected
-target QPT catalog for patch-ID lifecycle checks; an older installed catalog cannot confirm
+**Package update (Cloud Patches and Quality Patches).** Composer chooses the release of both packages when
+`magento/ece-tools` and the Cloud metapackage move to the target, so the report states no target. Chapter 5.1 tells the
+team to update them with Composer as a human-run step in the upgrade (for example
+`composer update magento/ece-tools magento/magento-cloud-patches magento/quality-patches --with-dependencies`, outside
+routine scope and needing its own exact-action approval) and to confirm with `vendor/bin/magento-patches status`.
+Use the selected target QPT catalog for patch-ID lifecycle checks; an older installed catalog cannot confirm
 the target. Retrieve and review official references through `websearch-scope`:
 - Cloud patching: https://experienceleague.adobe.com/en/docs/commerce-cloud-service/user-guide/develop/upgrade/apply-patches
 - QPT release notes: https://experienceleague.adobe.com/en/docs/commerce-operations/tools/quality-patches-tool/release-notes
@@ -732,11 +729,8 @@ as plugin/preference/custom module), `REPLACE_WITH_VENDOR_RELEASE`, `REPLACE_WIT
 `UPGRADE_PACKAGE` (delivered by a package that updates with the upgrade), `REVIEW`.
 
 - **Report structure (chapter 5).** The helper also returns `packages`, `customHotfixes`, `obsolete` and `verification`:
-  - `packages`: current and lifecycle-confirmed target version of `magento/magento-cloud-patches` and
-    `magento/quality-patches`. The helper's target from `--resolution` is a candidate until the
-    lifecycle review above is complete. Chapter 5.1 retains `Package | Current | Target | Note`:
-    show the confirmed target or `UNKNOWN`, with lifecycle evidence/selection basis or the
-    candidate and blockers in Note. Individual core patches
+  - `packages`: current version of `magento/magento-cloud-patches` and `magento/quality-patches` and the
+    note to update both with Composer. Chapter 5.1 is `Package | Current | Note` with no Target column. Individual core patches
     those packages apply are not listed in the report; their rows stay in the data file with `delivery: 'package'`.
   - `customHotfixes`: local M2 hotfixes and `extra.patches`, listed separately with the changes required for the target.
   - `obsolete`: custom patches with an evidence-backed removal or replacement recommendation, flagged `REMOVE`
@@ -979,8 +973,8 @@ not label the report clean or ready to upgrade; empty rows mean unavailable find
    vendor confirmation never implies a tool ran or waives a required security/approval gate.
 4. **Custom Modules Compatibility** — `# | Modules | Domain | Purpose | Status | Required | Dependencies |
    Target Compatible | Findings (UCT/PHP) | Complexity | Comments`, with a short legend and the counts explanation. Purpose is the AI-generated business-capability summary from 3.6, never a component list. Non-zero counts link to and filter the chapter 1 findings; zero-finding rows are collapsed behind a toggle (3.6).
-5. **Patches Compatibility** — sub-sections 5.1 Cloud Patches and Quality Patches packages (current and target
-   version; individual core patches are not listed), 5.2 custom M2 hotfixes (the table below), 5.3 obsolete patches
+5. **Patches Compatibility** — sub-sections 5.1 Cloud Patches and Quality Patches packages (current version and the
+   Composer update note, no target; individual core patches are not listed), 5.2 custom M2 hotfixes (the table below), 5.3 obsolete patches
    flagged REMOVE/REPLACE, 5.4 verify patch status (steps from `verification`). The 5.2 table is
    `# | Patch | Type | Target | Purpose | Fixed in <target> |
    Applies to <target> | Action | Complexity | Comments`: exactly these ten columns in this order, no extra columns. "Applies to" holds the dry-run outcome plus the validation environment; "Action" holds the recommendation (RETAIN/REMOVE/REPLACE/ADAPT/MANUAL_REVIEW); "Comments" holds the recommendation basis, QPT lifecycle metadata and dry-run detail. A one-line summary

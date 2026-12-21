@@ -303,7 +303,7 @@ report path are the only success. The partial file is evidence, not consent; del
 
 `thirdParty` is `done` only when every `RESOLVED` package was fetched and scanned (UCT, and PHP when the target PHP differs)
 or carries a recorded `{status:"NOT_RUN", reason}`; `validate --require-summary` fails an unexplained resolved row.
-Run `patches` with `--resolution context/upgrade-findings-third-party.json` so the Cloud/Quality Patches targets match chapter 3.
+Run `patches` without `--resolution`: chapter 5.1 shows the current Cloud/Quality Patches versions and a note to update both with Composer, not a target version.
 `phpCompatibility` runs PHPStan through `uct_runner.py` (PHP 8.4+ image), not the project's older PHP container.
 
 Before writing, run `node .claude/scripts/assess_tools.mjs toolkit-version .` (stop unless `supported`; the toolkit repository itself never produces reports) and
