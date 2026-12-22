@@ -177,3 +177,14 @@ Human checks startup/config loading, masked payment settings, sandbox vault usab
 OAuth integrations and native login/session behaviour. Review decrypt failures locally,
 not in raw reports. Any failure stops this upgrade and the next hop pending human
 recovery review; no automatic restore or key operation.
+
+Extended human-run checklist after a rotation (record pass/fail only, never values):
+
+1. The previous keys are still present in the `crypt/key` list (count only, never print them).
+2. Every `core_config_data` row whose backend model is `Magento\Config\Model\Config\Backend\Encrypted`
+   (payment, carrier and integration settings) still decrypts through the native encryptor.
+3. Every project-defined encrypted custom column from the inventory above still decrypts.
+4. Stored Vault tokens (`vault_payment_token`) still work in a sandbox gateway transaction (authorize and
+   token reuse) for each enabled gateway.
+5. Any failure fails the hop and follows `docs/upgrade-rollback-runbook.md`; the old keys and backups are not
+   deleted until a human has verified all of the above.

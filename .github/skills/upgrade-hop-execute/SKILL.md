@@ -123,6 +123,10 @@ True requires human rotation on current version before Composer, native method a
 non-secret vault/payment verification; store `{date} -- rotated via {method} -- verified:
 {checks}` as `encryptionRotationConfirmation` under approval.
 False still needs reviewed no-rotation rationale. Agents never execute rotation.
+Before any human rotation, the human confirms an external `env.php` backup and a database snapshot (Gate 1/2
+references) and that previous keys will stay in the `crypt/key` list. After rotation the verification covers
+the extended decrypt and Vault checklist in `encryption-and-passwords`; any failed decrypt fails the hop and
+starts the rollback in `docs/upgrade-rollback-runbook.md`.
 
 **Writers quiesced:** before any remediation or Composer mutation, the human must confirm all
 writers for this instance are stopped. Removing a Magento cron entry alone does not establish that
@@ -322,6 +326,25 @@ per-finding security gate. Specialists return proposals when their role/tools ca
 | 4 API Contract | Trace affected callers; approved webapi.xml service/method/URL or schema.graphqls type/field/resolver changes with security review. |
 | 5 Frontend | For headless, mark not-applicable findings/chunk complete without frontend dispatch. Otherwise apply `frontend-upgrade-analysis`; frontend specialist returns reviewed layout/template/JS proposals, developer applies per finding. Persist parent-owned context/upgrade-chunk5-report.md and verify validation. |
 | 6 Decommission | Reconfirm `marketplace-extension-analysis`; human decides remove/replace/fork-and-patch/skip. Obtain exact action/diff approvals separately. Skipped business logic enters Deferred items, not silent success. |
+
+**High-risk findings never run in bulk.** Findings in Chunk 2 (Schema, `db_schema.xml`, `Setup/Patch/`), Chunk 4
+(`webapi.xml`, `acl.xml`, GraphQL schema/resolvers, Adminhtml authorization), payment/Vault/Gateway code and any
+code that uses `EncryptorInterface` or crypt-key handling always run as critical/blocker-only: one fix, one plan,
+one gate and one commit per finding. A choice such as "everything, no shortcuts" or any bulk mode applies to
+low-risk Backend families only (for example deprecated-class replacements). `security_gate.py approve` enforces a
+per-session cap (`approval.highRiskSessionCap` in `security-gate-policy.json`) on highest-tier approvals per risk
+class (schema, api-contract, payment, encryption); when it refuses, stop that class and continue in a new
+session. Never batch high-risk findings into one approval. A removed table/column/constraint/index, narrowed
+column, nullable true to false, route changed to `anonymous`/`self`, removed `ADMIN_RESOURCE`/ACL check,
+removed `Encrypted` backend model or changed Vault token handling raises a two-reviewer approval.
+
+**Provenance.** After a finding passes `verify --applied`, print its trailer for the human's commit message:
+```text
+python3 .github/scripts/security_gate.py trailer <plan> --project-root .
+```
+The `AI-Generated: gate-record=<id>` line links the commit to its gate record for audit and rollback. It does
+not replace the project rules for commit messages (never `Co-Authored-By`). Rollback steps are in
+`docs/upgrade-rollback-runbook.md`.
 
 #### Validation (Chunks 2-6)
 

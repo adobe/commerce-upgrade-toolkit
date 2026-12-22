@@ -173,10 +173,10 @@
       "digests": {
         "commands": "e70a4aa77eeb481a196d77cefea05f75c60b3060a95ca3ee2920cbd3dca7a726",
         "guardrails": "cc7472e8d724ccf6bbd74254d43ddaa6faeaeb0d5c580f4112de96cf34043992",
-        "hooks": "67787d438aad0417fbc64664ac7cb6ea2c6bbc02b1529e3274a86ee667a5a559",
+        "hooks": "e1ebc5a67884b8166b6f9b1598d1ffcf7e77aeba2fc5cd413086c912da1d79eb",
         "skills": "4366accc3e936829d1318fc94a3f44fc88e17023f35cd9b01f2fb72e8bfd768f"
       },
-      "settingsSha256": "dd8bf4f4734cb2956b071c44ed804e1fb24ff41a2655ef80ba1b2379dbfccf16"
+      "settingsSha256": "9ac84907696f01d12c8d91ab7592b6d900a9a452c46b9f0826d9851789bcdc15"
     },
     ".github": {
       "agents": {
@@ -284,7 +284,7 @@
         }
       },
       "digests": {
-        "hooks": "55e12663440cad5a9cd94ccf29c8ccfe0db8f440bf9897bdaa5e4995a91a27b0",
+        "hooks": "6fdfdb83f3f926327c1cff62719bee4597775aeb0a3342ecd555e6f396539f1b",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
         "prompts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "skills": "2cf77cafcecec0940fe2bf2775d1ff1680b1995f247d0bb43f65a4faddb9df72"
@@ -804,7 +804,7 @@
     },
     "pii_redact.py": {
       "kind": "library",
-      "sha256": "1b4ecdeb340e500f1ba38f08183333af801b2ad6b527253e79e9febf94857ccd"
+      "sha256": "c6ad0c1f26db195c0a02466c1cc4566076afd4f38bb05e0861aaf0fa910a754e"
     },
     "security-gate-policy.json": {
       "kind": "policy",

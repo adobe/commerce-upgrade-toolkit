@@ -35,7 +35,8 @@
   ],
   "ruleTargetPatterns": [
     "\\.(?:php|phtml)$",
-    "(?:^|/)etc/(?:webapi|di|csp_whitelist)\\.xml$"
+    "(?:^|/)etc/(?:webapi|di|csp_whitelist)\\.xml$",
+    "(?:^|/)etc/(?:adminhtml/)?system\\.xml$"
   ],
   "authorizedOperators": [],
   "approval": {
@@ -45,7 +46,11 @@
       "windowSeconds": 300
     },
     "highestRiskApprovals": 2,
+    "minReviewSeconds": 15,
+    "highRiskSessionCap": 5,
+    "highRiskSessionSeconds": 28800,
     "highestRiskPathPatterns": [
+      "(?:^|/)etc/db_schema(?:_whitelist)?\\.(?:xml|json)$",
       "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",
       "(?:^|/)etc/webapi\\.xml$",
       "(?i)(?:^|/)(?:Payment|Paypal|Braintree|Vault|Gateway)[^/]*/",
@@ -57,6 +62,10 @@
   },
   "sensitive": {
     "pathPatterns": [
+      "(?:^|/)etc/db_schema(?:_whitelist)?\\.(?:xml|json)$",
+      "(?:^|/)Setup/Patch/",
+      "(?i)(?:^|/)Model/Ui/[^/]*ConfigProvider[^/]*\\.php$",
+      "(?i)(?:^|/)Gateway/",
       "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",
       "(?:^|/)etc/webapi\\.xml$",
       "(?:^|/)etc/(?:schema|schema_[^/]*)\\.graphqls$",

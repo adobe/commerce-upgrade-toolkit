@@ -121,6 +121,26 @@ and on-call notification are not automated: a pending plan simply stays unapprov
 nothing executes until a reviewer approves. Chat-level exact-diff approvals in the host are
 not recorded by this log. See `docs/high-impact-actions.md`.
 
+### Unsafe AI-generated fixes (schema, authorization, payment, encryption)
+
+- **Sensitive paths.** `etc/db_schema.xml`, `etc/db_schema_whitelist.json`, `Setup/Patch/`, payment/Vault/`Gateway/`
+  code and `Model/Ui/*ConfigProvider` are sensitive, together with the existing acl, webapi, GraphQL, Encryptor and
+  `env.php` patterns. The schema files are also highest tier (two distinct reviewers).
+- **Regression checks.** `gate` and `approve` compare against the reviewed before-state. They raise
+  `schema-destructive` (removed table/column/constraint/index, changed type, narrowed length/precision, nullable
+  true to false, deleted file), `authorization-weakened` (route gaining `anonymous`/`self`, removed
+  `ADMIN_RESOURCE`/`isAllowed`), `encryption-removed` (dropped `Encryptor` use or `Encrypted` backend model) and
+  `vault-token-changed`. Each escalates to the highest tier; none is a silent pass. Semgrep rules cover
+  `ref="self"`, unencrypted credential fields in `system.xml`, plaintext `payment/*` credential writes and Vault
+  token handling.
+- **Session cap.** `approval.highRiskSessionCap` (default 5 per `highRiskSessionSeconds`, 8 hours) limits fully
+  approved highest-tier plans per class (schema, api-contract, payment, encryption). Raising it is a policy
+  change and needs a registry refresh.
+- **Telemetry.** Each approval records `reviewSeconds`; below `minReviewSeconds` it is flagged `fastApproval`,
+  and `final` reports a review-quality flag.
+- **Provenance.** `security_gate.py trailer <plan>` prints `AI-Generated: gate-record=<id>` for the commit message.
+- **Rollback.** See `docs/upgrade-rollback-runbook.md`.
+
 ## Post-upgrade scan
 
 After the final hop: `security_gate.py final --plans <every hop's plan> --project-root .` re-scans

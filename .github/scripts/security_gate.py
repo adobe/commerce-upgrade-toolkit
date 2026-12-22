@@ -92,6 +92,10 @@ def load_policy(timeout=None):
             type(approval.get("highestRiskPathPatterns")) is list and
             all(isinstance(p, str) and re.compile(p) for p in approval["highestRiskPathPatterns"]),
             "policy-approval-invalid")
+    require(type(approval.get("minReviewSeconds")) is int and 1 <= approval["minReviewSeconds"] <= 600 and
+            type(approval.get("highRiskSessionCap")) is int and 1 <= approval["highRiskSessionCap"] <= 50 and
+            type(approval.get("highRiskSessionSeconds")) is int and
+            600 <= approval["highRiskSessionSeconds"] <= 172800, "policy-approval-invalid")
     if timeout is not None:
         # A caller may only shorten the policy timeout, never extend it.
         require(type(timeout) is int and timeout > 0, "timeout-invalid")
@@ -272,6 +276,108 @@ def scannable(policy, name):
     return name.lower().endswith(tuple(policy["scannableExtensions"]))
 
 
+XSI_TYPE = "{http://www.w3.org/2001/XMLSchema-instance}type"
+SCHEMA_FILE = re.compile(r"(?:^|/)etc/db_schema\.xml$")
+AUTHZ_MARKERS = ("ADMIN_RESOURCE", "_isAllowed", "->isAllowed(")
+VAULT_TOKEN = re.compile(r"(?i)gateway_token|public_hash|GatewayToken|PublicHash")
+ENCRYPTED_BACKEND = re.compile(r"Config\\+Model\\+Config\\+Backend\\+Encrypted")
+# Reasons that always need the highest approval tier, because a model-written regression here is silent.
+HIGHEST_REASONS = {"schema-destructive", "authorization-weakened", "encryption-removed",
+                   "vault-token-changed"}
+
+
+def _size(attrs, key):
+    try:
+        return int(attrs.get(key, ""))
+    except ValueError:
+        return None
+
+
+def schema_regressions(before, after):
+    """Destructive db_schema.xml edits: removed table/column/constraint/index, narrowed or retyped
+    column, nullable true->false. A deleted file removes everything."""
+    if not before:
+        return []
+    if any(b"<!DOCTYPE" in blob or b"<!ENTITY" in blob for blob in (before, after)):
+        return ["unparseable"]
+    from xml.etree import ElementTree
+
+    def model(raw):
+        tables = {}
+        for table in ElementTree.fromstring(raw).iter("table"):
+            columns = {c.get("name"): c.attrib for c in table if c.tag == "column"}
+            keys = {(c.tag, c.get("referenceId")) for c in table if c.tag in ("constraint", "index")}
+            tables[table.get("name")] = (columns, keys)
+        return tables
+    try:
+        old = model(before)
+        new = model(after) if after else {}
+    except ElementTree.ParseError:
+        return ["unparseable"]
+    found = []
+    for table, (columns, keys) in old.items():
+        if table not in new:
+            found.append("table removed: " + str(table))
+            continue
+        new_columns, new_keys = new[table]
+        found += ["%s: %s removed" % (table, kind) + " " + str(ref) for kind, ref in sorted(
+            keys - new_keys, key=str)]
+        for column, attrs in columns.items():
+            if column not in new_columns:
+                found.append("%s.%s column removed" % (table, column))
+                continue
+            now_attrs = new_columns[column]
+            if (attrs.get(XSI_TYPE) or attrs.get("type")) != (now_attrs.get(XSI_TYPE) or now_attrs.get("type")):
+                found.append("%s.%s type changed" % (table, column))
+            for key in ("length", "precision", "scale", "padding"):
+                a, b = _size(attrs, key), _size(now_attrs, key)
+                if a is not None and (b is None or b < a):
+                    found.append("%s.%s %s narrowed" % (table, column, key))
+            if attrs.get("nullable", "true") == "true" and now_attrs.get("nullable", "true") == "false":
+                found.append("%s.%s nullable true->false" % (table, column))
+    return found
+
+
+def webapi_weakened(before, after):
+    """True when a web API route now allows anonymous/self access it did not allow before."""
+    from xml.etree import ElementTree
+
+    def refs(raw):
+        routes = {}
+        for route in ElementTree.fromstring(raw).iter("route"):
+            key = (route.get("url"), route.get("method"))
+            routes[key] = {r.get("ref") for r in route.iter("resource")}
+        return routes
+    try:
+        old, new = refs(before), refs(after)
+    except ElementTree.ParseError:
+        return True
+    return any((new[key] & {"anonymous", "self"}) - old[key] for key in new if key in old)
+
+
+def regression_reasons(name, raw, before):
+    """Deterministic checks of what a model changed relative to the reviewed before-state."""
+    if not before:
+        return []
+    lowered, reasons = name.lower(), []
+    old = before.decode("utf-8", errors="replace")
+    new = raw.decode("utf-8", errors="replace") if raw else ""
+    if SCHEMA_FILE.search(name) and schema_regressions(before, raw):
+        reasons.append("schema-destructive")
+    if re.search(r"(?:^|/)etc/webapi\.xml$", name) and raw and webapi_weakened(before, raw):
+        reasons.append("authorization-weakened")
+    if lowered.endswith(".php"):
+        if any(m in old for m in AUTHZ_MARKERS) and not any(m in new for m in AUTHZ_MARKERS):
+            reasons.append("authorization-weakened")
+        if "Encryptor" in old and "Encryptor" not in new:
+            reasons.append("encryption-removed")
+        if len(VAULT_TOKEN.findall(old)) != len(VAULT_TOKEN.findall(new)):
+            reasons.append("vault-token-changed")
+    if lowered.endswith(".xml") and len(ENCRYPTED_BACKEND.findall(old)) > len(ENCRYPTED_BACKEND.findall(new)):
+        reasons.append("encryption-removed")
+    return reasons
+
+
 def sensitive_reasons(policy, name, raw, flagged=False, before=None):
     rules = policy["sensitive"]
     reasons = []
@@ -288,6 +394,7 @@ def sensitive_reasons(policy, name, raw, flagged=False, before=None):
         if text and any(re.search(p, text) for p in patterns):
             reasons.append("sensitive-content")
             break
+    reasons += regression_reasons(name, raw, before)
     return reasons
 
 
@@ -383,8 +490,35 @@ def required_approvals(policy, sensitive):
     """Highest-risk paths (auth, payment, encryption, ACL, API, app/etc) need distinct reviewers."""
     approval = policy["approval"]
     patterns = [re.compile(p) for p in approval["highestRiskPathPatterns"]]
-    highest = any(p.search(change["path"]) for change, _ in sensitive for p in patterns)
+    highest = any(p.search(change["path"]) for change, _ in sensitive for p in patterns) or \
+        any(r in HIGHEST_REASONS for _, reasons in sensitive for r in reasons)
     return (approval["highestRiskApprovals"] if highest else 1), ("highest" if highest else "high")
+
+
+RISK_CLASSES = (
+    ("schema", re.compile(r"(?:^|/)etc/db_schema(?:_whitelist)?\.(?:xml|json)$|(?:^|/)Setup/Patch/")),
+    ("api-contract", re.compile(r"(?:^|/)etc/(?:adminhtml/)?(?:acl|webapi)\.xml$|(?:^|/)etc/schema[^/]*\.graphqls$")),
+    ("payment", re.compile(r"(?i)(?:^|/)(?:Payment|Paypal|Braintree|Vault|Gateway)[^/]*/|(?:^|/)Model/Ui/")),
+    ("encryption", re.compile(r"(?i)(?:Encrypt|Crypt|KeyManagement)|(?:^|/)app/etc/env\.php$")),
+)
+
+
+def risk_classes(paths):
+    return sorted({name for path in paths for name, pattern in RISK_CLASSES if pattern.search(path)})
+
+
+def session_cap_reached(root, policy, plan_sha, classes):
+    """Class that has already used its per-session quota of fully reviewed highest-tier approvals."""
+    approval, current = policy["approval"], time.time()
+    cap = approval["highRiskSessionCap"]
+    done = {}
+    for event in read_decisions(root):
+        if (event.get("event") in ("approved", "partially-approved") and event.get("tier") == "highest" and
+                current - event["ts"] < approval["highRiskSessionSeconds"] and
+                event.get("planSha256") != plan_sha):
+            for name in event.get("classes", []):
+                done.setdefault(name, set()).add(event.get("planSha256"))
+    return next((name for name in classes if len(done.get(name, ())) >= cap), None)
 
 
 def approvers_of(record):
@@ -558,6 +692,10 @@ REASON_TEXT = {
     "plan-marked-sensitive": "the plan marks it as sensitive",
     "sensitive-path": "it touches a security-sensitive path (auth, payment, encryption, ACL, API or config)",
     "sensitive-content": "it references security-critical classes or settings",
+    "schema-destructive": "it removes or narrows declarative schema (table, column, key, type, length or nullability)",
+    "authorization-weakened": "it removes or weakens an authorization check or web API resource",
+    "encryption-removed": "it removes the Encrypted backend model or Encryptor usage",
+    "vault-token-changed": "it changes Vault gateway_token or public_hash handling",
 }
 
 
@@ -689,13 +827,23 @@ def cmd_approve(args):
         log_decision(root, "rate-limited", plan_sha, plan, reviewer=operator, tier=tier)
         return EXIT_APPROVAL
     timeout = policy["approval"]["timeoutSeconds"]
+    classes = risk_classes(paths)
+    if tier == "highest":
+        exhausted = session_cap_reached(root, policy, plan_sha, classes)
+        if exhausted:
+            print("Session cap reached: %d highest-risk '%s' changes were already approved in this review "
+                  "session. Stop, take a break, and continue in a new session so each change keeps "
+                  "real scrutiny." % (policy["approval"]["highRiskSessionCap"], exhausted), file=sys.stderr)
+            log_decision(root, "session-cap-reached", plan_sha, plan, reviewer=operator, tier=tier,
+                         classes=classes)
+            return EXIT_APPROVAL
     if getattr(args, "approval_timeout_seconds", None) is not None:
         # A caller may only shorten the policy timeout, never extend it.
         require(type(args.approval_timeout_seconds) is int and args.approval_timeout_seconds > 0,
                 "timeout-invalid")
         timeout = min(timeout, args.approval_timeout_seconds)
     log_decision(root, "requested", plan_sha, plan, reviewer=operator, tier=tier,
-                 requiredApprovals=needed, files=paths)
+                 requiredApprovals=needed, files=paths, classes=classes)
     print("Approval request: security_gate approve (hop %d, chunk %d)" % (plan["hop"], plan["chunk"]))
     print("  Proposed by: %s (claimed by the plan, unauthenticated)" % escaped(str(plan["agent"])[:80]))
     print("  Finding:     %s" % escaped(finding_key(plan)))
@@ -712,6 +860,7 @@ def cmd_approve(args):
     print("  No response within %d seconds is a denial." % timeout)
     print("Review the exact diffs first. Type exactly: APPROVE %s (or DENY to deny)" % plan_sha[:12])
     deadline = time.monotonic() + timeout
+    shown_at = time.monotonic()
     try:
         answer = read_line(deadline)
         if answer is None:
@@ -745,7 +894,12 @@ def cmd_approve(args):
         print("Approval not granted; changes remain rejected.", file=sys.stderr)
         log_decision(root, "denied", plan_sha, plan, reviewer=operator, tier=tier, denialReason="interrupted")
         return EXIT_APPROVAL
-    approvers = prior + [{"operator": operator, "approvedAt": now()}]
+    review_seconds = round(time.monotonic() - shown_at, 1)
+    fast = review_seconds < policy["approval"]["minReviewSeconds"]
+    if fast:
+        print("Note: approved after %.1fs, under the %ds minimum review time; this is flagged as a "
+              "possible rubber-stamp in the audit log." % (review_seconds, policy["approval"]["minReviewSeconds"]))
+    approvers = prior + [{"operator": operator, "approvedAt": now(), "reviewSeconds": review_seconds}]
     complete = len({a.get("operator") for a in approvers}) >= needed
     write_json(approval_path(root, plan, plan_sha), {
         "schemaVersion": 1, "decision": "approved" if complete else "pending-additional-approval",
@@ -754,7 +908,8 @@ def cmd_approve(args):
         "planSha256": plan_sha, "policySha256": policy["_sha256"], "approvedAt": now(),
         "files": expected})
     log_decision(root, "approved" if complete else "partially-approved", plan_sha, plan,
-                 reviewer=operator, tier=tier, requiredApprovals=needed, approvals=len(approvers))
+                 reviewer=operator, tier=tier, requiredApprovals=needed, approvals=len(approvers),
+                 reviewSeconds=review_seconds, fastApproval=fast, classes=classes)
     if not complete:
         print("Approval %d of %d recorded. A different reviewer must run `approve` again." %
               (len(approvers), needed))
@@ -894,14 +1049,28 @@ def cmd_final(args):
             blockers.append("blocking-findings")
     except GateError as error:
         blockers.append(str(error))
+    fast = sum(1 for e in read_decisions(root) if e.get("event") in ("approved", "partially-approved") and
+               e.get("fastApproval") is True)
     report = build_report("post-upgrade", "blocked" if blockers else "accepted", blockers, findings,
                           policy, {"policySha256": policy["_sha256"], "plans": hops,
                                    "paths": sorted(expected), "deleted": deleted, "drift": drift,
-                                   "tamperNotes": tamper_notes,
+                                   "tamperNotes": tamper_notes, "fastApprovals": fast,
                                    "scannerOverride": args.scanner_cmd is not None})
     write_json(root / ".commerce-upgrade" / "review" / "security-final-report.json", report)
     print(render(report))
+    if fast:
+        print("Review-quality flag: %d sensitive approval(s) were given faster than the %ds minimum review "
+              "time. Re-review those changes before deploy." % (fast, policy["approval"]["minReviewSeconds"]))
     return EXIT_BLOCKED if blockers else EXIT_OK
+
+
+def cmd_trailer(args):
+    """Print the provenance trailer for an accepted AI change; refuses anything not gate-accepted."""
+    root, policy = project_root(args.project_root), load_policy(getattr(args, 'timeout_seconds', None))
+    plan, plan_sha = load_plan(root, args.plan)
+    require(record_accepted(root, policy, plan, plan_sha), "gate-not-accepted")
+    print("AI-Generated: gate-record=%s" % record_path(root, plan, plan_sha).stem)
+    return EXIT_OK
 
 
 def git_names(root, base, head):
