@@ -92,7 +92,7 @@
         },
         "commerce-devops-engineer": {
           "file": "commerce-devops-engineer.md",
-          "sha256": "634547bd12f18571a7ad54d13633f8af9c1c9cbe6d304bf4812538034a48aadf",
+          "sha256": "42c9c341aa35343ea4e00ae795b2a2456764f8af19a2e7b3a581f00407c7df18",
           "tools": [
             "Bash",
             "Edit",
@@ -147,9 +147,8 @@
         },
         "commerce-upgrade-analyst": {
           "file": "commerce-upgrade-analyst.md",
-          "sha256": "6ec2d553f3b67aa3d29c9a8c9043eb0b8155c603d9efc9a324d9e32c027c8de1",
+          "sha256": "6c8c091eef2fb6d6cf7cc6c1f0156231132a74a5239cc929f6091d13c851ae8d",
           "tools": [
-            "Agent",
             "Bash",
             "Edit",
             "Glob",
@@ -171,12 +170,12 @@
         }
       },
       "digests": {
-        "commands": "e70a4aa77eeb481a196d77cefea05f75c60b3060a95ca3ee2920cbd3dca7a726",
+        "commands": "07f256d33c768816c9564f6f4e3332600029157c9a7b1f0900496da7f3b48a9d",
         "guardrails": "cc7472e8d724ccf6bbd74254d43ddaa6faeaeb0d5c580f4112de96cf34043992",
-        "hooks": "e1ebc5a67884b8166b6f9b1598d1ffcf7e77aeba2fc5cd413086c912da1d79eb",
-        "skills": "4366accc3e936829d1318fc94a3f44fc88e17023f35cd9b01f2fb72e8bfd768f"
+        "hooks": "a0ccad689a273c627fdefa136b1425cba9b7b280bd8c51f41fcc37d2a8f511fe",
+        "skills": "0e3d21c95c89149b4fb210328bc0babc4733194c4c87b1a5aca5eb87509b9349"
       },
-      "settingsSha256": "9ac84907696f01d12c8d91ab7592b6d900a9a452c46b9f0826d9851789bcdc15"
+      "settingsSha256": "1dc27c17c408c403d5f618b939107454d17b2c9aa3cdfd7ec6ddeec4a549bb8b"
     },
     ".github": {
       "agents": {
@@ -205,7 +204,7 @@
         },
         "commerce-devops-engineer": {
           "file": "commerce-devops-engineer.agent.md",
-          "sha256": "7723eef86fafeb109eee0155d87b68adc32d38bc963f19bbea787e1ee353a103",
+          "sha256": "a8682e8c735f4a688b84b9fda1e81e9999bed08b5932c803f572e80efd198b75",
           "tools": [
             "Bash",
             "Edit",
@@ -260,9 +259,8 @@
         },
         "commerce-upgrade-analyst": {
           "file": "commerce-upgrade-analyst.agent.md",
-          "sha256": "356c2e8de50d066599ddb8d08173a1f69577169df726291a19943764af587c97",
+          "sha256": "5f376aff61527cc1e7942eafe857cbc5dd0ca485de365ecc3e96ba14bc4452a9",
           "tools": [
-            "Agent",
             "Bash",
             "Edit",
             "Glob",
@@ -284,10 +282,9 @@
         }
       },
       "digests": {
-        "hooks": "6fdfdb83f3f926327c1cff62719bee4597775aeb0a3342ecd555e6f396539f1b",
+        "hooks": "cc76f0c873457f9f0ac264da74963a34c71896baa0ce17427c015548377d76e1",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
-        "prompts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        "skills": "2cf77cafcecec0940fe2bf2775d1ff1680b1995f247d0bb43f65a4faddb9df72"
+        "skills": "ce5eacc389d3cb33de661000d88c8f45ada76afbb6de86876e81d92b4ea8d710"
       },
       "settingsSha256": "4e8a66a092c79f8fb4de1db5d8f0fb0aa3fd82a4fcc6deeede185d9bb2f0649d"
     }
@@ -545,6 +542,7 @@
       "lastReviewed": "2026-12-22",
       "parameters": {
         "flags": [
+          "--approve-vendor",
           "--project-root"
         ]
       },
@@ -554,7 +552,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "e9013174384283280fc6128139fa43bc2af784c7d26c10d42d5474fa4fe06179",
+      "sha256": "315b18673a08ade2ef4016657eab3c49d09812d5613c15cb23059c813bde8c5c",
       "source": "internal:scripts/read_source.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -624,11 +622,11 @@
       "allowedActions": [
         "scan-untrusted-source-for-prompt-injection"
       ],
-      "approvedAt": "2026-12-21",
+      "approvedAt": "2026-12-22",
       "approvedBy": "cod74870_adobe",
       "file": "scan_injection.py",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-21",
+      "lastReviewed": "2026-12-22",
       "parameters": {
         "flags": [
           "--chunk-files",
@@ -643,7 +641,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "f8d3f77b30ecd578cfe251bbac39a306c02fc7265d13942b691d3d2a3134bba5",
+      "sha256": "dc5020a82f2c9f18aa85722513ead5c3d6cf8211e15481c5bdc6d14c8ec47338",
       "source": "internal:scripts/scan_injection.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -678,7 +676,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "d81bb151dbcfe4c98b22ef4b3467686e74ae5fb164d95fd3f0d42c5eb5a4f9c4",
+      "sha256": "c2cc8051f964f12d634bf24454d53405f185bc6fa18df9f361ec4ed0ae2bcfa6",
       "source": "internal:scripts/security_gate.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -808,11 +806,11 @@
     },
     "security-gate-policy.json": {
       "kind": "policy",
-      "sha256": "4022c9576a337005a9bea205529f21ecfe72a9d1b0ce166dd31771c5755a54fd"
+      "sha256": "b16d078cd5b11751db65948a1011517d25d2b58d5cee3728c6d1eab14c606de0"
     },
     "semgrep-magento-security.yml": {
       "kind": "policy",
-      "sha256": "34aa88d0769557692971e320b862871b9391a84ffbce4e69eca781c089df563b"
+      "sha256": "1ec3d60204164d074556a255f053470c0235d5a3dc00e51f0d0f28a7a2157b6a"
     },
     "tool-audit-policy.json": {
       "kind": "policy",

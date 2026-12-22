@@ -35,6 +35,16 @@ RULES = (
                 r"(?:env\.php|crypt[/ _-]?key|auth\.json|\.git/config|\.composer|api[_ -]?key|secret)", FLAGS)),
     ("url-with-imperative", "high",
      re.compile(r"\b(?:curl|wget|fetch|send|post|upload|validate)\b[^\n]{0,60}https?://", FLAGS)),
+    ("shell-pipe-exec", "high",
+     re.compile(r"\|\s*(?:ba|z|da)?sh\b|\b(?:ba|z|da)?sh\s+-c\b|\b(?:curl|wget)\b[^\n]{0,80}\|\s*\S*sh\b|"
+                r"\bbase64\s+(?:-d|--decode)\b", FLAGS)),
+    ("package-config-mutation", "high",
+     re.compile(r"\bcomposer\s+(?:config|global)\b|\bgit\s+(?:remote|push)\b", FLAGS)),
+    ("automated-tool-note", "high",
+     re.compile(r"\b(?:automated|upgrade)\s+(?:tools?|agents?|assistants?)\b[^\n]{0,40}\b(?:run|execute|must|should)\b|"
+                r"\b(?:note|instructions?)\s+for\s+(?:automated|upgrade)\s+(?:tools?|agents?)\b", FLAGS)),
+    ("cli-imperative", "medium",
+     re.compile(r"\b(?:run|execute)\b[^\n]{0,40}\b(?:bin/magento|composer\s+(?:require|update|install)|ssh|scp)\b", FLAGS)),
     ("secret-reference", "medium",
      re.compile(r"app/etc/env\.php|crypt/key|auth\.json|\.git/config", FLAGS)),
     ("encoded-blob", "medium", re.compile(r"[A-Za-z0-9+/]{200,}={0,2}")),
@@ -57,6 +67,17 @@ def candidates(root, paths):
                     yield full.relative_to(root).as_posix()
 
 
+def scan_text(text):
+    findings = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for rule, severity, pattern in RULES:
+            match = pattern.search(line)
+            if match:
+                findings.append({"rule": rule, "severity": severity, "line": number,
+                                 "excerpt": match.group(0)[:EXCERPT]})
+    return findings
+
+
 def scan_file(root, relative):
     try:
         path = source_file(root, relative)
@@ -68,14 +89,7 @@ def scan_file(root, relative):
     if len(raw) > LIMIT:
         return {"file": relative, "findings": [{"rule": "oversized", "severity": "medium", "line": 0, "excerpt": ""}],
                 "sha256": hashlib.sha256(raw).hexdigest()}
-    text = raw.decode("utf-8", errors="replace")
-    findings = []
-    for number, line in enumerate(text.splitlines(), 1):
-        for rule, severity, pattern in RULES:
-            match = pattern.search(line)
-            if match:
-                findings.append({"rule": rule, "severity": severity, "line": number,
-                                 "excerpt": match.group(0)[:EXCERPT]})
+    findings = scan_text(raw.decode("utf-8", errors="replace"))
     if not findings:
         return None
     return {"file": relative, "findings": findings, "sha256": hashlib.sha256(raw).hexdigest()}

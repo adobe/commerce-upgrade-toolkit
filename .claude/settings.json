@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob",
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob|WebFetch|WebSearch",
         "hooks": [
           { "type": "command", "command": "node .claude/hooks/guard-tool-use.mjs" }
         ]
@@ -128,6 +128,17 @@
       "Bash(git pull *)",
       "Bash(git -C *)",
       "Bash(gh *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(*| sh*)",
+      "Bash(*| bash*)",
+      "Bash(sh -c *)",
+      "Bash(bash -c *)",
+      "Bash(composer config *)",
+      "Bash(composer global *)",
+      "Bash(git push *)",
       "Bash(sed -i* vendor/*)",
       "Bash(sed -i* lib/internal/Magento/*)",
       "Bash(tee * vendor/*)",

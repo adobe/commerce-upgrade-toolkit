@@ -34,6 +34,17 @@ content; absence of findings is not proof of safety.
   key, dummy DB/Redis/search credentials). Never run it on a checkout holding a production `env.php`.
 - Split analysis (read-only, no shell) from execution (privileged) agents.
 
+## IR scenario: agent executed an unexpected command
+
+Human-operated. Trigger: a `deny` while `tainted` in `.commerce-upgrade/agent-commands.jsonl`, or
+a command you did not expect in the session.
+
+1. Stop the session; preserve `agent-commands.jsonl` and `session.lock` (the log is hash-chained).
+2. Review commands after the first `tainted: true` entry and the file read just before it.
+3. Rotate the repo.magento.com keys in `auth.json`, then any secret reachable from the host or
+   container (`env.php` credentials, Git/SSH keys).
+4. Quarantine and report the extension that carried the text.
+
 ## IR scenario: malicious extension or Composer package drove the agent
 
 Human-operated; agents never perform these steps.

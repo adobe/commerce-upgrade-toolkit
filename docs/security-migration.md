@@ -328,6 +328,14 @@ use time. Source remains untrusted; proposals retain live exact-action approval 
 quarantine gates. Security-sensitive recommendations require corroborating direct source reads.
 Review global/IDE MCP settings yourself: the toolkit never reads or alters home configuration.
 
+## Untrusted content in agent sessions
+
+Run agent sessions in the project's Linux development container, with no mounted host Composer
+`auth.json`, SSH or Git credentials and a non-production `env.php`. The guard hook limits
+commands after untrusted content is read; see `docs/guardrail-enforcement.md` for the taint
+model and `docs/injection-ir-runbook.md` for the response if a session ran an unexpected command
+(rotate the repo.magento.com keys).
+
 ## Ambient developer credentials (Warden/Docker stacks)
 
 Warden mounts the host `~/.composer` (Composer `auth.json`) at `/home/www-data/.composer`, a named

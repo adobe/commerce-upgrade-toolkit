@@ -276,6 +276,7 @@ compatibility scanner.
 - Back up the database and `app/etc/env.php`, including the encryption key, before each hop.
 - Core/vendor changes are flagged, not applied. Frontend analysis produces a review checklist.
 - Guardrails are labelled as technically enforced or instruction-only in [docs/guardrail-enforcement.md](docs/guardrail-enforcement.md). Keep production customer data (`customer_entity`, `sales_order` dumps) out of the local database an agent can query.
+- Run agent sessions inside the project's Linux development container, not on your host, without mounting host `~/.composer/auth.json` or SSH/Git credentials, and with a non-production `env.php`. Rotate the repo.magento.com keys if a session ran a command you did not expect.
 - Production deployment, infrastructure changes and encryption-key operations remain human-controlled.
 - Reports and successful scans are not proof of compatibility or production readiness.
 

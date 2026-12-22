@@ -28,5 +28,14 @@ The toolkit installs agent instructions and local tooling into a Commerce
 project. Review agent actions, validate upgrades in a non-production environment,
 and follow the project's deployment and data-protection controls.
 
+Run agent sessions inside the project's Linux development container (Warden, Cloud Docker
+or Markshust), not on the developer host. The container should not mount the host Composer
+`auth.json` or SSH and Git credentials, and should use a non-production `app/etc/env.php`
+with no live payment, admin or integration secrets. Third-party extension source and
+fetched pages are untrusted: after a session reads them the guard hook restricts commands to
+allowlisted toolkit routines (see `docs/guardrail-enforcement.md`). If a session ran a
+command you did not expect, stop it and rotate the repo.magento.com keys and any secrets
+that were reachable (`docs/injection-ir-runbook.md`).
+
 The open-source license does not establish hosted-service terms, support
 commitments, or a service-level agreement.
