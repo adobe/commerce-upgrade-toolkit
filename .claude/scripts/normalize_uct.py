@@ -14,6 +14,8 @@ import secrets
 import stat
 import sys
 
+sys.dont_write_bytecode = True
+
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 CLASS = rf"{IDENT}(?:\\{IDENT})+"
 PATTERNS = (

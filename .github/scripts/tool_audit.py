@@ -28,6 +28,8 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX

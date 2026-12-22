@@ -526,7 +526,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "5ecdf283d696b35f8618f389cff9703d04c516c874f41594ef96aa34545b67f1",
+      "sha256": "d9655cd2a03ea8cfe71528341758e9598ad90ad695db6b6df0575f97bfcabd65",
       "source": "internal:scripts/normalize_uct.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -676,7 +676,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "c2cc8051f964f12d634bf24454d53405f185bc6fa18df9f361ec4ed0ae2bcfa6",
+      "sha256": "55e7b2323c63c3dedf31b805f3a10071fdce410c103ecfff8e4fb5bf6436f1ef",
       "source": "internal:scripts/security_gate.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -686,11 +686,11 @@
         "read-audit-log",
         "append-audit-log"
       ],
-      "approvedAt": "2026-12-21",
+      "approvedAt": "2026-12-22",
       "approvedBy": "cod74870_adobe",
       "file": "tool_audit.py",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-21",
+      "lastReviewed": "2026-12-22",
       "parameters": {
         "flags": [
           "--project-root"
@@ -702,7 +702,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "5bb9c768f1427c44b65b9b4eebcd2024dd665c9a3e6ba920e33db4794a147a88",
+      "sha256": "cd46d75f621d7a4d195942e83bf464136293caedec26bc08d5b40e5f80e5790c",
       "source": "internal:scripts/tool_audit.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -802,7 +802,7 @@
     },
     "pii_redact.py": {
       "kind": "library",
-      "sha256": "c6ad0c1f26db195c0a02466c1cc4566076afd4f38bb05e0861aaf0fa910a754e"
+      "sha256": "aac215e5fdde7fd4584d798702ad2822e2386c4e5146843b2c92a6aab718b812"
     },
     "security-gate-policy.json": {
       "kind": "policy",

@@ -10,6 +10,9 @@ recognize free-form names or postal addresses; keep production customer data out
 local database and checkout instead of relying on it.
 """
 import re
+import sys
+
+sys.dont_write_bytecode = True
 
 PATTERNS = (
     ("private-key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S)),
