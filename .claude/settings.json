@@ -1,5 +1,14 @@
 {
-  "hooks": {},
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/guard-tool-use.mjs" }
+        ]
+      }
+    ]
+  },
   "permissions": {
     "allow": [
       "Bash(bin/magento --version)",
@@ -90,6 +99,47 @@
       "Bash(docker compose exec * bash*)",
       "Write(vendor/**)",
       "Edit(vendor/**)",
+      "MultiEdit(vendor/**)",
+      "Write(lib/internal/Magento/**)",
+      "Edit(lib/internal/Magento/**)",
+      "MultiEdit(lib/internal/Magento/**)",
+      "Write(setup/**)",
+      "Edit(setup/**)",
+      "MultiEdit(setup/**)",
+      "MultiEdit(app/etc/env.php)",
+      "Bash(git push *)",
+      "Bash(git commit *)",
+      "Bash(git add *)",
+      "Bash(git reset *)",
+      "Bash(git checkout *)",
+      "Bash(git switch *)",
+      "Bash(git restore *)",
+      "Bash(git rebase *)",
+      "Bash(git merge *)",
+      "Bash(git cherry-pick *)",
+      "Bash(git revert *)",
+      "Bash(git clean *)",
+      "Bash(git stash *)",
+      "Bash(git tag *)",
+      "Bash(git branch *)",
+      "Bash(git remote *)",
+      "Bash(git config *)",
+      "Bash(git fetch *)",
+      "Bash(git pull *)",
+      "Bash(git -C *)",
+      "Bash(gh *)",
+      "Bash(sed -i* vendor/*)",
+      "Bash(sed -i* lib/internal/Magento/*)",
+      "Bash(tee * vendor/*)",
+      "Bash(tee * lib/internal/Magento/*)",
+      "Bash(cp * vendor/*)",
+      "Bash(cp * lib/internal/Magento/*)",
+      "Bash(mv * vendor/*)",
+      "Bash(mv * lib/internal/Magento/*)",
+      "Bash(rm * vendor/*)",
+      "Bash(rm * lib/internal/Magento/*)",
+      "Bash(* > vendor/*)",
+      "Bash(* >> vendor/*)",
       "Write(app/etc/env.php)",
       "Edit(app/etc/env.php)",
       "Write(**/auth.json)",

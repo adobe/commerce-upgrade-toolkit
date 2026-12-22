@@ -13,6 +13,7 @@ import sys
 sys.dont_write_bytecode = True
 from normalize_uct import source_file, escaped
 from capture_uct import open_directory
+from pii_redact import redact_text
 
 LIMIT = 2_000_000
 
@@ -51,7 +52,8 @@ def main():
             if (len(raw) > LIMIT or after.st_nlink != 1 or opened.st_size != after.st_size
                     or opened.st_mtime_ns != after.st_mtime_ns):
                 raise ValueError("source changed during read")
-        print(escaped({"file": args.file, "untrusted_data": raw.decode("utf-8", errors="strict")}))
+        print(escaped({"file": args.file,
+                       "untrusted_data": redact_text(raw.decode("utf-8", errors="strict"))}))
         return 0
     except (ValueError, OSError, KeyError, UnicodeError):
         print("Source read blocked; request human review of non-secret source and host permissions.",

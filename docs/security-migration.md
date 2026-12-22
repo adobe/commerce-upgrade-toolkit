@@ -122,8 +122,8 @@ Secret/key operations remain human-only. If the user does not attest to a local/
 granted, return human-run commands and non-secret results for blocked steps.
 Repository frontmatter and path denies cannot constrain arbitrary shell code.
 
-For Copilot CLI, run `copilot config defaultPermissionMode manual` and
-`copilot config disableAllHooks true` before starting (user-wide settings).
+For Copilot CLI, run `copilot config defaultPermissionMode manual` before starting (user-wide settings).
+Keep hooks enabled so the deny-only `guard-tool-use` preToolUse hook stays active.
 Start `copilot` normally (no agent flag), use `/reset-allowed-tools` before approval,
 grant only reviewed routine commands/metadata paths for this run, and clear grants after it.
 Inspect local/global overrides and execution-capable

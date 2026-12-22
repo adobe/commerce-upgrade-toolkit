@@ -297,6 +297,23 @@ async function generateHooks () {
   }
   await fs.writeJson(path.join(destDir, 'check-toolkit-version.json'), hookConfig, { spaces: 2 })
   console.log('  ✓ hooks: check-toolkit-version.mjs -> .github/hooks/check-toolkit-version.mjs + .json (documented, not enforced)')
+
+  // Deny-only guard: unlike the version check it is wired as a real preToolUse hook.
+  const guardSrc = path.join(claudeDir, 'hooks', 'guard-tool-use.mjs')
+  if (await fs.pathExists(guardSrc)) {
+    await fs.copyFile(guardSrc, path.join(destDir, 'guard-tool-use.mjs'))
+    await fs.writeJson(path.join(destDir, 'guard-tool-use.json'), {
+      version: 1,
+      hooks: {
+        preToolUse: [{ type: 'command', bash: 'node .github/hooks/guard-tool-use.mjs', timeoutSec: 10 }]
+      }
+    }, { spaces: 2 })
+    console.log('  ✓ hooks: guard-tool-use.mjs -> .github/hooks/guard-tool-use.mjs + .json (deny-only preToolUse guard)')
+  }
+  const prePush = path.join(claudeDir, 'hooks', 'pre-push.sh')
+  if (await fs.pathExists(prePush)) {
+    await fs.copyFile(prePush, path.join(destDir, 'pre-push.sh'))
+  }
 }
 
 async function generateScripts () {
@@ -364,14 +381,15 @@ async function generateSettingsNotes () {
     'frontmatter and Markdown cannot enforce host isolation or intercept native execution.\n' +
     'Verify effective parent/subagent permissions in an isolated disposable non-production\n' +
     'host without production credentials/access; otherwise return human-run proposals.\n\n' +
-    'For CLI use `copilot config defaultPermissionMode manual` and\n' +
-    '`copilot config disableAllHooks true` (user-wide), then start a fresh project session.\n' +
+    'For CLI use `copilot config defaultPermissionMode manual`, then start a fresh project session.\n' +
+    'Keep hooks enabled: `.github/hooks/guard-tool-use.json` is a deny-only preToolUse guard that blocks\n' +
+    'git/gh writes and writes to vendor/, core paths and env.php. `disableAllHooks true` would switch it off.\n' +
     'Use `/reset-allowed-tools` before/after a run. Start `copilot` normally; no agent flag is required.\n' +
     'Grant only reviewed routine command/path permissions for the active session. No allow-all,\n' +
     'assisted auto-approval or broad shell grants. Path read/write denies do not constrain shell commands;\n' +
     'secret exclusion requires host filesystem isolation. Review execution-capable MCP servers.\n\n' +
     'No MCP server is registered or granted by default.\n' +
-    'No automatic command hooks are shipped. Older installed hooks/settings and root\n' +
+    'No automatic (state-changing) command hooks are shipped; the only active hook is the deny-only guard. Older installed hooks/settings and root\n' +
     'instructions are preserved: compare and merge the reviewed templates manually.\n' +
     'An asset update alone does not change host permissions. See `docs/security-migration.md`.\n'
   await fs.writeFile(path.join(githubDir, 'copilot-settings-notes.md'), notes)

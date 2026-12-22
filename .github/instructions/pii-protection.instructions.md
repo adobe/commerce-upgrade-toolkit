@@ -57,3 +57,7 @@ When generating or running sanitization scripts:
 - MAGE_MODE=production suppresses most debug output — do not override
 - Never enable MAGE_PROFILER in production
 - New Relic custom attributes: use order IDs and product SKUs, not customer data
+
+## Enforcement
+- Technical: `pii_redact.py` redacts emails, tokens, JWTs, private keys and URL credentials in `read_source.py`, `research_url.py` and normalized UCT output before they reach model context
+- Instruction-only: names, postal addresses, phone numbers and database content; keep production customer data out of the local database (see docs/guardrail-enforcement.md)

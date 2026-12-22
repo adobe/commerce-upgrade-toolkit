@@ -42,6 +42,8 @@ Store patch files in patches/ directory at project root.
 Document: issue URL, Magento bug report, why not waiting for official fix.
 
 ## Enforcement
-- settings.json deny rule: Write(vendor/**) blocks any write to vendor/
+- Technical: `Write/Edit/MultiEdit(vendor/**)`, `lib/internal/Magento/**`, `setup/**` and shell writes into them are denied in settings.json, and the guard-tool-use PreToolUse hook blocks them even if these instructions are lost
+- Technical: `security_gate.py final` blocks on core-path changes and on vendor/ changes without a composer.lock change
+- Instruction-only: interpreters that write files indirectly; see docs/guardrail-enforcement.md
 - /review command checks git diff --name-only for vendor/ paths
 - Any PR touching vendor/ must be rejected immediately

@@ -699,8 +699,10 @@ test('canonical and generated research/edit/execute grants are separated', () =>
     !/(bin\/magento|vendor\/bin|docker (ps|inspect))/.test(rule)));
   assert.ok(!settings.permissions.deny.includes('Bash'));
   assert.ok(settings.permissions.deny.includes('Read(app/etc/env.php)'));
-  assert.deepEqual(settings.hooks, {});
-  assert.deepEqual(JSON.parse(read('.github/hooks/check-toolkit-version.json')).hooks, {});
+  assert.equal(settings.hooks.PreToolUse.length, 1)
+  assert.deepEqual(Object.keys(settings.hooks), ['PreToolUse'])
+  assert.equal(settings.hooks.PreToolUse[0].hooks[0].command, 'node .claude/hooks/guard-tool-use.mjs')
+  assert.deepEqual(JSON.parse(read('.github/hooks/check-toolkit-version.json')).hooks, {})
   assert.equal(settings.enabledMcpjsonServers, undefined);
 });
 

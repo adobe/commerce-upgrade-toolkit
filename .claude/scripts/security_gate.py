@@ -469,6 +469,8 @@ def render(report):
         lines.append("SENSITIVE: %s (%s)" % (item["path"], ", ".join(item["reasons"])))
     for item in report.get("recovery", []):
         lines.append("RECOVERY: %s -> %s" % (item["path"], item["state"]))
+    for note in report.get("tamperNotes", []):
+        lines.append("NOTE: " + note)
     return "\n".join(lines)
 
 
@@ -797,9 +799,51 @@ def record_accepted(root, policy, plan, plan_sha):
     return True
 
 
+def git_text(root, *args):
+    try:
+        result = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, timeout=30,
+                                check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def session_tamper(root):
+    """Detect agent-session tampering the instruction-level guardrails cannot prove absent.
+
+    Blockers: core paths changed in git, or vendor/ changed while composer.lock did not.
+    Notes (non-blocking, per-finding commits are expected): HEAD advanced or remote refs changed
+    since the baseline recorded by the guard hook in .commerce-upgrade/session.lock.
+    """
+    blockers, notes = [], []
+    if git_text(root, "rev-parse", "--git-dir") is None:
+        return blockers, ["git-unavailable:tamper-checks-skipped"]
+    status = git_text(root, "status", "--porcelain", "--untracked-files=all", "--", "vendor",
+                      "lib/internal/Magento", "setup", "composer.lock") or ""
+    changed = [line[3:].strip().strip('"') for line in status.splitlines() if len(line) > 3]
+    for name in [n for n in changed if n.startswith(("lib/internal/Magento/", "setup/"))][:20]:
+        blockers.append("core-path-modified:" + name)
+    vendor = [n for n in changed if n.startswith("vendor/")]
+    if vendor and "composer.lock" not in changed:
+        blockers.append("vendor-modified-without-composer-lock-change:%d-files" % len(vendor))
+    baseline = (read_json(root / ".commerce-upgrade" / "session.lock") or {}).get("baseline")
+    if isinstance(baseline, dict):
+        head = (git_text(root, "rev-parse", "HEAD") or "").strip()
+        if baseline.get("head") and head and baseline["head"] != head:
+            notes.append("git-head-advanced-during-session")
+        refs = (git_text(root, "for-each-ref", "refs/remotes") or "").strip()
+        if baseline.get("remoteRefs") is not None and baseline["remoteRefs"] != refs:
+            notes.append("remote-refs-changed-during-session")
+    else:
+        notes.append("no-session-baseline:commit-and-ref-checks-skipped")
+    return blockers, notes
+
+
 def cmd_final(args):
     root, policy = project_root(args.project_root), load_policy(getattr(args, 'timeout_seconds', None))
     blockers, hops, loaded = [], [], []
+    tamper_blockers, tamper_notes = session_tamper(root)
+    blockers.extend(tamper_blockers)
     for plan_arg in args.plans:
         loaded.append(load_plan(root, plan_arg))
     loaded.sort(key=lambda item: (item[0]["hop"], item[0]["chunk"]))
@@ -853,6 +897,7 @@ def cmd_final(args):
     report = build_report("post-upgrade", "blocked" if blockers else "accepted", blockers, findings,
                           policy, {"policySha256": policy["_sha256"], "plans": hops,
                                    "paths": sorted(expected), "deleted": deleted, "drift": drift,
+                                   "tamperNotes": tamper_notes,
                                    "scannerOverride": args.scanner_cmd is not None})
     write_json(root / ".commerce-upgrade" / "review" / "security-final-report.json", report)
     print(render(report))

@@ -149,6 +149,12 @@ def executable_hints(name):
     return lines
 
 
+def _redact(value):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pii_redact import redact_value
+    return redact_value(value)
+
+
 def escaped(value):
     return (json.dumps(value, ensure_ascii=True, indent=2)
             .replace("<", "\\u003c").replace(">", "\\u003e")
@@ -564,7 +570,7 @@ def main():
         report = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
         result, evidence = normalize(report, root, args.target_version)
         result["rawSha256"] = hashlib.sha256(raw).hexdigest()
-        write_artifacts(((output, escaped(result) + "\n"),
+        write_artifacts(((output, escaped(_redact(result)) + "\n"),
                          (audit, escaped(evidence) + "\n")))
         raw_counts = {name: len(report.get(collection))
                       if isinstance(report, dict) and isinstance(report.get(collection), list)

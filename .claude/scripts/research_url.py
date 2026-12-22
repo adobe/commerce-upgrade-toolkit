@@ -27,6 +27,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
 
+
 PATHS = {
     "developer.adobe.com": r"/commerce(?:/.*)?",
     "experienceleague.adobe.com": r"/(?:(?:[a-z]{2}/)?docs/commerce-[A-Za-z0-9-]+(?:/.*)?|en/browse/commerce)",
@@ -241,6 +242,12 @@ def discover_links(url):
             "links": parser.links}
 
 
+def _redact(value):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pii_redact import redact_value
+    return redact_value(value)
+
+
 def escaped_json(value):
     return (json.dumps(value, ensure_ascii=True).replace("<", "\\u003c")
             .replace(">", "\\u003e").replace("&", "\\u0026"))
@@ -358,7 +365,7 @@ def main():
                 result = shape_text_result(
                     result, find=args.find, context=max(0, min(args.context, 2000)),
                     max_matches=max(1, min(args.max_matches, 50)), max_chars=max(100, min(args.max_chars, 50000)))
-        print(escaped_json(result))
+        print(escaped_json(_redact(result)))
         return 0
     except (ValueError, OSError, UnicodeError, URLError) as error:
         cause = error.reason if isinstance(error, URLError) else error

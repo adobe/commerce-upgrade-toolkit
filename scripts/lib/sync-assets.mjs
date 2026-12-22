@@ -147,7 +147,7 @@ export async function assertToolkitComplete(toolRoot, agent) {
     ...guardrails.map(name => agent === 'claude-code'
       ? `${base}/guardrails/${name}.md`
       : `${base}/instructions/${name}.instructions.md`),
-    ...['write-policy.json', 'review_change_plan.py', 'normalize_uct.py', 'research_url.py',
+    ...['write-policy.json', 'review_change_plan.py', 'normalize_uct.py', 'research_url.py', 'pii_redact.py',
       'read_source.py', 'scan_injection.py', 'capture_uct.py',
       'inspect_changed_php.php', 'build_plan.py', 'anchored-fs.mjs',
       'tool_audit.py', 'tool-audit-policy.json', 'tool_registry.py', 'tool-registry.json'].map(name => `${base}/scripts/${name}`),
