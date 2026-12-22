@@ -18,9 +18,12 @@ import { open } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openAnchoredDirectory } from './anchored-fs.mjs';
 
+// Local interpreter caches must never be shipped into a project's installed scripts.
+const skipBytecode = src => path.basename(src) !== '__pycache__';
+
 export async function copyIfExists(from, to) {
   if (await fs.pathExists(from)) {
-    await fs.copy(from, to, { overwrite: true });
+    await fs.copy(from, to, { overwrite: true, filter: skipBytecode });
     return true;
   }
   return false;
@@ -49,7 +52,7 @@ export async function copyDirFull(sourceDir, destDir, label, { pruneIfSourceMiss
     const sourceBasenames = new Set(await fs.readdir(sourceDir));
     await pruneStaleFiles(destDir, sourceBasenames);
   }
-  await fs.copy(sourceDir, destDir, { overwrite: true });
+  await fs.copy(sourceDir, destDir, { overwrite: true, filter: skipBytecode });
   copied.push(label);
   return copied;
 }
@@ -81,16 +84,16 @@ export async function copyDirSplit(sourceDir, destDir, label, projectOwned, prun
   }
 
   for (const entry of sourceEntries) {
-    if (entry.name === '.commerce-upgrade-version') continue;
+    if (entry.name === '.commerce-upgrade-version' || entry.name === '__pycache__') continue;
     const from = path.join(sourceDir, entry.name);
     const to = path.join(destDir, entry.name);
     if (projectOwned.has(entry.name)) {
       if (!await fs.pathExists(to)) {
-        await fs.copy(from, to);
+        await fs.copy(from, to, { filter: skipBytecode });
       }
       continue;
     }
-    await fs.copy(from, to, { overwrite: true });
+    await fs.copy(from, to, { overwrite: true, filter: skipBytecode });
   }
 
   copied.push(label);
