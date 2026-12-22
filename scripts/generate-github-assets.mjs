@@ -236,6 +236,7 @@ async function generateCommands () {
       promptCount++
     }
   }
+  if (promptCount === 0) await fs.remove(promptsDir)
   console.log(`  ✓ commands: ${skillCount} -> .github/skills/<name>/SKILL.md, ${promptCount} -> .github/prompts/*.prompt.md`)
 }
 

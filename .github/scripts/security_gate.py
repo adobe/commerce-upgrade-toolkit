@@ -491,7 +491,7 @@ def required_approvals(policy, sensitive):
     approval = policy["approval"]
     patterns = [re.compile(p) for p in approval["highestRiskPathPatterns"]]
     highest = any(p.search(change["path"]) for change, _ in sensitive for p in patterns) or \
-        any(r in HIGHEST_REASONS for _, reasons in sensitive for r in reasons)
+        any(r in HIGHEST_REASONS for _, reasons in sensitive for r in (reasons or ()))
     return (approval["highestRiskApprovals"] if highest else 1), ("highest" if highest else "high")
 
 
