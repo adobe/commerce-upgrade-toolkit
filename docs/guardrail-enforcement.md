@@ -10,6 +10,24 @@ injected content, so each one is labelled below by how it is actually enforced.
 | **No core / vendor overrides** | `permissions.deny` for `Write/Edit/MultiEdit` on `vendor/`, `lib/internal/Magento/`, `setup/`, `app/etc/env.php` and shell writes (`sed -i`, `tee`, `cp`, `mv`, `rm`, redirects) into them; the same guard hook resolves each target path; `write-policy.json` path denial in `build_plan.py` / `review_change_plan.py`; `security_gate.py final` blocks on `lib/internal/Magento` / `setup` changes and on `vendor/` changes without a `composer.lock` change | Arbitrary interpreters (`python -c`, `php -r`) can still write anywhere the OS user can; only container isolation closes that |
 | **PII protection** | `pii_redact.py` redacts emails, tokens, JWTs, private keys, bearer values and URL credentials in `read_source.py`, `research_url.py` and the normalized UCT result before they reach model context; secret-path denial (`env.php`, `auth.json`, `.git/config`, `.composer`, keys) in `write-policy.json` and `settings.json`; `tool_audit.py` redacts audit entries | Names, postal addresses and phone numbers are **not** detected. There is no database/`bin/magento` data broker: an agent that can run `bin/magento` or a DB client can read customer tables |
 
+## Secrets and PII reaching the model provider
+
+Anything an agent reads or a command prints becomes model context and may be kept in the
+provider's logs and session history. The toolkit therefore prevents the read instead of trying to
+clean up afterwards:
+
+| Control | Mechanism |
+|---|---|
+| Technically enforced | The `guard-tool-use` hook denies Read/View/Grep/Glob and shell readers (`cat`, `less`, `tail`, `php -r`, `docker compose exec ... cat`, `xargs cat`) on `app/etc/env.php`, `app/etc/config.php`, `auth.json`, `.env*` (except `.env.sample`), `.composer/`, `.ssh/`, `.git/config`, private keys and certificates, `var/log/`, and SQL dumps |
+| Technically enforced | The same hook denies `printenv`, bare `env`, unscoped `bin/magento config:show`, `app:config:dump`, `mysqldump`, `docker inspect` (except `.Mounts`), and `mysql` queries on customer, order, admin and credential tables. A scoped `bin/magento config:show <path>` stays allowed |
+| Technically enforced | `pii_redact.py` also masks key-value secrets (`password`, `secret`, `token`, `api_key`, `crypt`, `key` with a long value). Pipe any text you must share through `python3 <agent-dir>/scripts/pii_redact.py` |
+| Not technically enforceable here | Output of an allowed command is not rewritten: no hook can edit built-in tool output before the model sees it. Interpreter one-liners that build a secret path dynamically can evade the path check. The model provider's tenancy, retention and account access are deployment-side: use an enterprise or zero-retention plan and restrict account and session-history access |
+| Not applicable | CLI remote-administration hardening, `cf.lock` package hashes and PCM/App Builder configuration loaders belong to other Adobe products, not to this toolkit |
+
+Use masked or synthetic data locally, and supply credentials only through your approved secret
+store. Never paste env.php, dumps or logs into the agent; share only the non-secret path or vault
+reference the gates ask for.
+
 ## What "PII protection configured at setup" means today
 
 Setup installs the secret-path denials and the redaction helpers above. It does **not** mask or

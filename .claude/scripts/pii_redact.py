@@ -17,13 +17,19 @@ PATTERNS = (
     ("token", re.compile(r"\b(?:ghp|gho|ghs|ghu|github_pat|xox[abprs]|sk|AKIA)[-_A-Za-z0-9]{16,}")),
     ("bearer", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{12,}")),
     ("url-credentials", re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)")),
+    ("secret", re.compile(
+        r"(?i)(?P<k>(?:[\w.-]*(?:pass(?:word|wd)?|secret|(?<![\w.-])key(?=[\"']?\s*(?:=>|[:=])\s*[\"']?[A-Za-z0-9+/=_-]{16,})|api[_-]?key|access[_-]?key|private[_-]?key|token|crypt|authorization)"
+        r"[\w.-]*)[\"']?\s*(?:=>|[:=])\s*)(?P<q>[\"']?)(?![{\[]redacted)(?![{])(?P<v>[^\s\"',;)\]}]{4,})(?P=q)")),
     ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b")),
 )
 
 
 def redact_text(text):
     for label, pattern in PATTERNS:
-        text = pattern.sub("[redacted-%s]" % label, text)
+        if label == "secret":
+            text = pattern.sub(lambda m: "%s%s[redacted-secret]%s" % (m.group("k"), m.group("q"), m.group("q")), text)
+        else:
+            text = pattern.sub("[redacted-%s]" % label, text)
     return text
 
 
@@ -35,3 +41,8 @@ def redact_value(value):
     if isinstance(value, dict):
         return {key: redact_value(item) for key, item in value.items()}
     return value
+
+
+if __name__ == "__main__":
+    import sys
+    sys.stdout.write(redact_text(sys.stdin.read()))

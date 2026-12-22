@@ -18,7 +18,10 @@ SPDX-License-Identifier: Apache-2.0
 //   1. git/gh: only read-only git subcommands are allowed; gh and every other git form is blocked.
 //   2. Core paths (vendor/, lib/internal/Magento/, setup/, app/etc/env.php, .git internals, the
 //      toolkit's own settings and hooks) cannot be written by edit tools or shell write commands.
-//   3. Records a session lock + git baseline in .commerce-upgrade/session.lock so the pre-push
+//   3. Secret and PII sources (env.php, auth.json, .env, SSH/Composer credentials, keys, var/log,
+//      SQL dumps) cannot be read by file tools or shell readers, and environment, config and
+//      database dumps are blocked, so they never enter model context or provider logs.
+//   4. Records a session lock + git baseline in .commerce-upgrade/session.lock so the pre-push
 //      hook and `security_gate.py final` can detect agent-session activity and tampering.
 // Maintainers who legitimately need git or core edits set COMMERCE_UPGRADE_GUARD=off in their
 // own environment (the hook process environment is not reachable from agent shell commands).
@@ -46,6 +49,45 @@ const PROTECTED = [
   /(^|\/)\.git(\/|$)/,
   /(^|\/)\.(claude|github)\/(settings(\.local)?\.json|hooks(\/|$))/,
 ];
+
+const SECRET_READ = [
+  /(^|\/)app\/etc\/(env|config)\.php$/,
+  /(^|\/)auth\.json$/,
+  /(^|\/)\.env(\.(?!sample$|example$|dist$|template$)[\w.-]+)?$/,
+  /(^|\/)\.(composer|ssh|aws|kube|gnupg|docker|npmrc|netrc)(\/|$)/,
+  /(^|\/)\.git\/(config|credentials)$/,
+  /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
+  /\.(pem|key|p12|pfx)$/,
+  /(^|\/)var\/log(\/|$)/,
+  /\.sql(\.(gz|zip|bz2|xz))?$/,
+];
+const DUMP_COMMANDS = [
+  [/(?:^|[;&|(\x60\n]|\$\()\s*(?:printenv|export\s+-p|declare\s+-x)\b/, 'environment dumps can expose credentials'],
+  [/(?:^|[;&|(\x60\n]|\$\()\s*env\s*(?:$|[;&|)])/, 'environment dumps can expose credentials'],
+  [/\bconfig:show\s*(?:$|[;&|)])/, 'unscoped config:show prints encrypted and sensitive configuration; pass a specific path'],
+  [/\b(?:app:config:dump|db:dump|setup:backup|mysqldump|mariadb-dump|pg_dump)\b/, 'database and configuration dumps can contain customer PII and secrets'],
+  [/\b(?:mysql|mariadb)\b[^\n]*\b(?:customer_\w+|sales_order\w*|quote\w*|admin_user\w*|oauth_\w+|core_config_data|vault_payment_token|newsletter_subscriber)\b/i, 'queries against customer, order, admin and credential tables are blocked'],
+  [/\bdocker\s+inspect\b(?![^\n]*\.Mounts)/, 'docker inspect output can contain container environment secrets'],
+];
+
+export function isSecretReadPath(candidate, cwd = process.cwd()) {
+  if (typeof candidate !== 'string' || candidate === '') return false;
+  let relative = candidate.replace(/\\/g, '/');
+  if (path.isAbsolute(relative)) {
+    const inside = path.relative(cwd, relative).replace(/\\/g, '/');
+    relative = inside.startsWith('..') ? relative : inside;
+  }
+  relative = path.posix.normalize(relative.replace(/^~\//, ''));
+  return SECRET_READ.some(pattern => pattern.test(relative));
+}
+
+function checkSecretReads(command, cwd) {
+  for (const [pattern, why] of DUMP_COMMANDS) if (pattern.test(command)) return why;
+  if (/^\s*(ls|stat|test|\[)\s/.test(command)) return null;
+  const tokens = command.split(/[\s=:"'()<>;,|&]+/).filter(Boolean);
+  const hit = tokens.find(t => isSecretReadPath(t, cwd));
+  return hit ? `reading secret or PII source ${hit} is blocked; use read_source.py on non-secret files or a scoped command` : null;
+}
 
 export function isProtectedPath(candidate, cwd = process.cwd()) {
   if (typeof candidate !== 'string' || candidate === '') return false;
@@ -108,10 +150,14 @@ export function evaluate(payload, env = process.env) {
   let reason = null;
   if (/^(bash|shell|powershell|terminal)$/i.test(name)) {
     const command = String(input.command ?? '');
-    reason = checkGit(command) ?? checkShellWrites(command, cwd);
+    reason = checkGit(command) ?? checkShellWrites(command, cwd) ?? checkSecretReads(command, cwd);
   } else if (/^(write|edit|multiedit|notebookedit|create|str_replace_editor|apply_patch)$/i.test(name)) {
     const target = input.file_path ?? input.path ?? input.notebook_path ?? '';
     if (isProtectedPath(String(target), cwd)) reason = `writes to protected path ${target} are blocked`;
+  }
+  else if (/^(read|view|grep|glob|read_file|notebookread)$/i.test(name)) {
+    const target = input.file_path ?? input.path ?? input.notebook_path ?? input.pattern ?? '';
+    if (isSecretReadPath(String(target), cwd)) reason = `reading secret or PII source ${target} is blocked`;
   }
   return reason ? { allow: false, reason: `Blocked by Commerce Upgrade Toolkit guard: ${reason}.` } : { allow: true };
 }

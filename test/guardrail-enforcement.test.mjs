@@ -130,3 +130,31 @@ print(json.dumps(security_gate.session_tamper(pathlib.Path('${dir}'))))`
   writeFileSync(join(dir, 'composer.lock'), 'b\n')
   assert.ok(!run()[0].some(b => b.startsWith('vendor-modified')))
 })
+
+test('guard blocks reads of secret and PII sources and dumps, but not toolkit commands', () => {
+  for (const command of ['cat app/etc/env.php', 'php -r "echo file_get_contents(\'app/etc/env.php\');"',
+    'docker compose exec phpfpm cat app/etc/env.php', 'less var/log/exception.log', 'tail -f var/log/system.log',
+    'cat ~/.composer/auth.json', 'xargs cat < .env', 'cat backup.sql.gz', 'printenv', 'env', 'env | sort',
+    'bin/magento config:show', 'bin/magento app:config:dump', 'mysqldump magento',
+    'mysql -e "select email from customer_entity"', 'docker inspect phpfpm', 'cat id_rsa', 'cat certs/site.pem']) {
+    assert.equal(bash(command), false, command)
+  }
+  for (const command of ['bin/magento config:show catalog/search/engine', 'env PHP_MEMORY_LIMIT=2G php -v',
+    'ls app/etc/env.php', 'cat .env.sample', 'docker inspect --format "{{json .Mounts}}" phpfpm',
+    'bin/magento --version', 'bin/magento module:status', 'cat app/code/A/B/etc/di.xml', 'git status --porcelain']) {
+    assert.equal(bash(command), true, command)
+  }
+  for (const [tool, input] of [['Read', { file_path: 'app/etc/env.php' }], ['View', { path: '/p/auth.json' }],
+    ['Grep', { path: 'var/log/exception.log', pattern: 'x' }], ['Read', { file_path: '/p/.env' }]]) {
+    assert.equal(evaluate({ tool_name: tool, tool_input: input, cwd: '/p' }).allow, false, tool + JSON.stringify(input))
+  }
+  assert.equal(evaluate({ tool_name: 'Read', tool_input: { file_path: 'app/code/A/B/Model/X.php' }, cwd: '/p' }).allow, true)
+})
+
+test('pii_redact masks key-value secrets and the stdin filter works, without touching versions', () => {
+  const r = spawnSync('python3', [join(root, '.claude/scripts/pii_redact.py')], { encoding: 'utf8',
+    input: "'password' => 'hunter22',\nDB_PASSWORD=abcd1234\ncrypt: {key: a1b2c3d4e5f6a7b8c9d0}\nAuthorization: Bearer abcdefghijklmnop\nmagento 2.4.7-p3\n" })
+  assert.equal(r.status, 0, r.stderr)
+  assert.doesNotMatch(r.stdout, /hunter22|abcd1234|a1b2c3d4e5f6|abcdefghijklmnop/)
+  assert.match(r.stdout, /2\.4\.7-p3/)
+})
