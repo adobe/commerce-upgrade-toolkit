@@ -10,16 +10,24 @@ jobs:
   publish:
     if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
+    # Publishing uses npm trusted publishing (OIDC): no long-lived npm token is stored.
+    # The npm package must list this repository and workflow as its trusted publisher.
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-      - uses: actions/setup-node@v7
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - run: npm install
+      # Trusted publishing requires npm >= 11.5.1; Node 22 bundles an older npm.
+      - run: npm install --global npm@11.5.1
+      - run: npm ci
       - run: npm test
-      - uses: JS-DevTools/npm-publish@v4
+      - uses: JS-DevTools/npm-publish@adb65b3e0d15329b47ad3b279d8b5afd05ef77ad # v4.1.6
         with:
-          token: ${{ secrets.ADOBE_BOT_NPM_TOKEN }}
           access: 'public'
+          provenance: true
