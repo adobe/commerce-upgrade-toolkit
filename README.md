@@ -59,6 +59,11 @@ install fails with `EACCES`, use the user-home install in Option B step 2 instea
 aio plugins:install @adobe/commerce-upgrade-toolkit
 ```
 
+Install it only from the `@adobe` npm scope. Do not install Commerce upgrade plugins from a
+personal or look-alike scope (for example `@<user>/aio-cli-plugin-<name>`): an `aio` plugin runs in your
+Commerce project and can reach `app/etc/env.php`, `auth.json` and your Composer, Cloud and `aio` credentials.
+Pin a release with `aio plugins:install @adobe/commerce-upgrade-toolkit@<version>`.
+
 If the plugin is already installed, run `aio plugins:update` to get the latest version
 first. Plugin versions before 1.0.9 refuse macOS hosts.
 

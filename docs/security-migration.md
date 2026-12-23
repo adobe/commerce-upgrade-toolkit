@@ -336,6 +336,34 @@ commands after untrusted content is read; see `docs/guardrail-enforcement.md` fo
 model and `docs/injection-ir-runbook.md` for the response if a session ran an unexpected command
 (rotate the repo.magento.com keys).
 
+## Installing and updating the toolkit (npm supply chain)
+
+The `aio` plugin and `tools-setup` run on the developer's host inside the Commerce project
+root, where `app/etc/env.php` (crypt key), `auth.json`, `~/.composer`, `~/.magento-cloud` and the `aio`
+login are reachable. A compromised plugin package would have the same reach, so the install path is restricted:
+
+- **Official scope only.** Install and document `@adobe/commerce-upgrade-toolkit` and nothing else.
+  Plugins from personal or look-alike npm scopes (for example `@<user>/aio-cli-plugin-<name>`) are not
+  supported and must not be installed in a Commerce project root. Run `aio plugins:uninstall` for any such
+  plugin and check `aio plugins` for leftovers. If its contents cannot be reviewed, treat the project's
+  secrets as exposed and follow your incident process: a human rotates them (`encryption:key:change`,
+  repo.magento.com keys, Cloud SSH/CLI tokens, `aio logout`/login) per the encryption guidance below.
+- **Pinned runtime fetch.** `aio commerce upgrade tools-setup` downloads the toolkit at the plugin's own
+  version by default. A floating tag such as `latest` is accepted only when passed explicitly with
+  `--tools-version`. The download uses `--ignore-scripts`.
+- **Verified before use.** Setup stops unless npm resolved the tarball from the
+  `@adobe/commerce-upgrade-toolkit` registry path with a sha512 integrity hash, the version matches the one
+  requested and `npm audit signatures` passes.
+- **Provenance-backed publishing.** Releases are published from `release/*` pull-request merges through npm
+  trusted publishing (OIDC) with `--provenance`. No long-lived npm token is stored; the npm package must list
+  this repository's publish workflow as its trusted publisher. Workflow actions are pinned to commit SHAs
+  and dependencies install with `npm ci`.
+- **Credential boundary for toolkit scripts.** The Python/Node helpers do not open or print `auth.json`,
+  `env.php`, `~/.magento-cloud` or the `aio` configuration. UCT scans run through `uct_runner.py` without
+  credential mounts. The Composer home mount is used implicitly, and only by the fixed `composer_probe.py`
+  operations described below (the `resolve`/`fetch` scratch run additionally needs separate exact-action
+  approval and links the project's `auth.json` without opening it).
+
 ## Ambient developer credentials (Warden/Docker stacks)
 
 Warden mounts the host `~/.composer` (Composer `auth.json`) at `/home/www-data/.composer`, a named

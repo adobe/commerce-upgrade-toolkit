@@ -26,6 +26,8 @@ Release history for `@adobe/commerce-upgrade-toolkit`.
 
 - **Chapter 5.1 no longer shows a Target for Cloud Patches and Quality Patches.** Both packages are normally transitive (`magento-cloud-metapackage` -> `ece-tools` -> `magento-cloud-patches` -> `quality-patches`) and absent from the root `composer.json`, so the assessment could never resolve a target and printed UNKNOWN. The table is now `Package | Current | Note`: the note tells the team to update both packages with Composer during the upgrade and confirm with `vendor/bin/magento-patches status`. `assess_tools.mjs patches` no longer takes `--resolution`.
 
+- **Verified, pinned `tools-setup` downloads.** `aio commerce upgrade tools-setup` now defaults `--tools-version` to the plugin's own version instead of `latest` and fails closed unless the tarball resolves from the `@adobe/commerce-upgrade-toolkit` registry path with a sha512 integrity hash, the requested version matches and `npm audit signatures` passes. The update notice recommends `--tools-version <latest>` and only accepts a strict `x.y.z` version from the registry.
+- **Trusted publishing.** The npm publish workflow uses OIDC trusted publishing with provenance instead of a stored npm token, pins its actions to commit SHAs and installs with `npm ci`. Documentation warns against installing Commerce upgrade plugins from personal npm scopes.
 
 ## [1.0.16]
 
