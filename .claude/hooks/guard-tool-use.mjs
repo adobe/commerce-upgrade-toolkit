@@ -65,7 +65,7 @@ const CONTAINER_PREFIX = String.raw`(?:warden\s+shell\s+--\s+|docker\s+compose\s
 const SCRIPT_DIR = String.raw`\.(?:claude|github)\/scripts\/`;
 const BROKER_ALLOW = [
   String.raw`python3?\s+${SCRIPT_DIR}(?:normalize_uct|json_to_toon|capture_uct|composer_probe|uct_runner|read_source|research_url|review_change_plan|build_plan|security_gate|tool_audit|scan_injection|tool_registry)\.py(?:\s.*)?`,
-  String.raw`node\s+${SCRIPT_DIR}(?:assess_tools|check-encryption-changes)\.mjs(?:\s.*)?`,
+  String.raw`node\s+${SCRIPT_DIR}(?:assess_tools|check-encryption-changes|check-secret-commit)\.mjs(?:\s.*)?`,
   String.raw`bin\/magento\s+(?:--version|setup:di:compile|setup:db:status|module:status|upgrade:check)(?:\s.*)?`,
   String.raw`vendor\/bin\/(?:phpcs|phpunit)(?:\s.*)?`,
   String.raw`composer\s+(?:--version|list|show|validate|outdated)(?:\s.*)?`,

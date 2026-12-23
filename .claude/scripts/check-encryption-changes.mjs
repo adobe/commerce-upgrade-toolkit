@@ -194,8 +194,11 @@ const MULTILINE_RULES = [
   },
 ];
 
+// env.php and the backup copies of it (env.php.bak, env.php~, env.bak.php, env.php.20260101).
+const ENV_PHP_OR_BACKUP = /(^|[/\\])env(?:[._-](?:bak|backup|old|orig|save|copy)[\w.~-]*)?\.php(?:[._~-][\w.~-]*)?$/i;
+
 function isEnvPhp(file) {
-  return /(^|[/\\])env\.php$/i.test(file);
+  return ENV_PHP_OR_BACKUP.test(file);
 }
 
 function identifierComponents(identifier) {
@@ -308,7 +311,7 @@ function parseNameStatus(raw) {
 }
 
 function relevantFile(path) {
-  return /\.(php|phtml)$/i.test(path) || /(^|[/\\])di\.xml$/i.test(path) || /(^|[/\\])env\.php$/i.test(path);
+  return /\.(php|phtml)$/i.test(path) || /(^|[/\\])di\.xml$/i.test(path) || isEnvPhp(path);
 }
 
 function parseAddedRanges(diffText) {

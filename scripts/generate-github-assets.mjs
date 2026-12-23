@@ -311,9 +311,11 @@ async function generateHooks () {
     }, { spaces: 2 })
     console.log('  ✓ hooks: guard-tool-use.mjs -> .github/hooks/guard-tool-use.mjs + .json (deny-only preToolUse guard)')
   }
-  const prePush = path.join(claudeDir, 'hooks', 'pre-push.sh')
-  if (await fs.pathExists(prePush)) {
-    await fs.copyFile(prePush, path.join(destDir, 'pre-push.sh'))
+  for (const hook of ['pre-push.sh', 'pre-commit.sh']) {
+    const src = path.join(claudeDir, 'hooks', hook)
+    if (await fs.pathExists(src)) {
+      await fs.copyFile(src, path.join(destDir, hook))
+    }
   }
 }
 

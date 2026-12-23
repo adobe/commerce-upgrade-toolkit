@@ -601,6 +601,8 @@ def render(report):
                                               "  [baseline: pre-existing, not blocking]" if f.get("baseline") else ""))
     for item in report.get("sensitive", []):
         lines.append("SENSITIVE: %s (%s)" % (item["path"], ", ".join(item["reasons"])))
+    for path in report.get("secretPaths", []):
+        lines.append("SECRET PATH: %s (see docs/key-exposure-runbook.md)" % path)
     for item in report.get("recovery", []):
         lines.append("RECOVERY: %s -> %s" % (item["path"], item["state"]))
     for note in report.get("tamperNotes", []):
@@ -1087,11 +1089,29 @@ def git_names(root, base, head):
     return [n for n in out.decode("utf-8", "surrogateescape").split("\0") if n]
 
 
+# env.php and the backup copies of it, plus the toolkit's own state directories.
+ENV_PHP_AND_BACKUPS = r"(?:.*/)?env(?:[._-](?:bak|backup|old|orig|save|copy)[\w.~-]*)?\.php(?:[._~-][\w.~-]*)?"
+TOOLKIT_STATE = r"(?:\.commerce-upgrade|var/commerce-upgrade)(?:/.*)?"
+
+
+def secret_paths(names):
+    denied = parse_json(read_file_bytes(HERE / "write-policy.json", MAX_BYTES)).get("denied")
+    require(type(denied) is list, "policy-invalid")
+    patterns = [p for p in denied if p != r"vendor(?:/.*)?"] + [ENV_PHP_AND_BACKUPS, TOOLKIT_STATE]
+    return sorted(n for n in names if any(
+        re.fullmatch(p, n, flags=re.ASCII | re.IGNORECASE) for p in patterns))
+
+
 def cmd_changed_scan(args):
     root, policy = project_root(args.project_root), load_policy(getattr(args, 'timeout_seconds', None))
-    blockers, findings, names = [], [], []
+    blockers, findings, names, committed_secrets = [], [], [], []
     try:
-        names = [n for n in git_names(root, args.base, args.head) if scannable(policy, n)]
+        changed = git_names(root, args.base, args.head)
+        # A committed env.php, its backup or toolkit state would put the crypt key in history: fail the range.
+        committed_secrets = secret_paths(changed)
+        if committed_secrets:
+            blockers.append("secret-path-committed")
+        names = [n for n in changed if scannable(policy, n)]
         files = []
         for name in names:
             target = contained(root, name, must_exist=False)
@@ -1107,7 +1127,7 @@ def cmd_changed_scan(args):
         sensitive = []
     report = build_report("ci", "blocked" if blockers else "accepted", blockers, findings, policy,
                           {"policySha256": policy["_sha256"], "paths": sorted(names),
-                           "sensitive": sensitive})
+                           "sensitive": sensitive, "secretPaths": committed_secrets})
     if args.output:
         write_json(Path(args.output).absolute(), report)
     print(render(report))
