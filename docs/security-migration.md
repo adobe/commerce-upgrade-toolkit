@@ -354,10 +354,14 @@ login are reachable. A compromised plugin package would have the same reach, so 
 - **Verified before use.** Setup stops unless npm resolved the tarball from the
   `@adobe/commerce-upgrade-toolkit` registry path with a sha512 integrity hash, the version matches the one
   requested and `npm audit signatures` passes.
-- **Provenance-backed publishing.** Releases are published from `release/*` pull-request merges through npm
-  trusted publishing (OIDC) with `--provenance`. No long-lived npm token is stored; the npm package must list
-  this repository's publish workflow as its trusted publisher. Workflow actions are pinned to commit SHAs
-  and dependencies install with `npm ci`.
+- **Provenance-backed, isolated publishing.** Releases are published from `release/*` pull-request merges
+  through npm trusted publishing (OIDC) with `--provenance`. No long-lived npm token is stored; the npm
+  package must list this repository's publish workflow and the `npm-release` environment as its trusted
+  publisher. The `build-test` job runs repository code (`npm ci --ignore-scripts`, tests, `npm pack`) with no
+  credentials; the separate `publish` job runs under the `npm-release` environment, never checks out or
+  installs repository code, and publishes only the verified tarball. Workflow actions are pinned to commit
+  SHAs and `npm run check:workflows` enforces this in CI. See `docs/release-security-runbook.md` for the
+  administrator setup, release audit and compromise response.
 - **Credential boundary for toolkit scripts.** The Python/Node helpers do not open or print `auth.json`,
   `env.php`, `~/.magento-cloud` or the `aio` configuration. UCT scans run through `uct_runner.py` without
   credential mounts. The Composer home mount is used implicitly, and only by the fixed `composer_probe.py`
