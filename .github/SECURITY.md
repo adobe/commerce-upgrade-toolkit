@@ -37,5 +37,17 @@ allowlisted toolkit routines (see `docs/guardrail-enforcement.md`). If a session
 command you did not expect, stop it and rotate the repo.magento.com keys and any secrets
 that were reachable (`docs/injection-ir-runbook.md`).
 
+**Known issue (High): Commerce encryption key in git history.** `app/etc/env.php` holds the crypt key
+(payment vault tokens, API and OAuth secrets) and the database credentials. A project whose ignore rules do
+not cover `env.php`, its backups or the toolkit state directories (`.commerce-upgrade/`,
+`var/commerce-upgrade/`) can end up committing them, and a pushed or shared repository then exposes the key.
+Before any hop: write the ignore rules before `git init` (or add them to `.git/info/exclude`), confirm
+`git check-ignore -v app/etc/env.php` matches and `git ls-files app/etc/env.php` prints nothing (otherwise
+`git rm --cached app/etc/env.php`), run `node .claude/scripts/check-secret-commit.mjs hygiene .`, install the
+optional pre-commit and pre-push hooks, keep `env.php` backups outside the project, and do not push agent
+working branches until a human has reviewed `git show --stat` for every commit. If a key was exposed, a human
+rotates it with `bin/magento encryption:key:change` (CLI only from 2.4.8), rotates the database credentials and
+purges history; see `docs/key-exposure-runbook.md`.
+
 The open-source license does not establish hosted-service terms, support
 commitments, or a service-level agreement.

@@ -362,6 +362,13 @@ login are reachable. A compromised plugin package would have the same reach, so 
   installs repository code, and publishes only the verified tarball. Workflow actions are pinned to commit
   SHAs and `npm run check:workflows` enforces this in CI. See `docs/release-security-runbook.md` for the
   administrator setup, release audit and compromise response.
+- **Secrets kept out of git.** Per-hop `env.php` backups are referenced, never written into the project (Gate 1
+  refuses an in-project path). Gate 1 and Gate 3 run `check-secret-commit.mjs hygiene`, which blocks when
+  `app/etc/env.php` is not ignored or a secret path is tracked and never edits `.gitignore` or history. Setup
+  writes the ignore entries; optional pre-commit/pre-push hooks and a CI range check reject `env.php`, its
+  backups, `auth.json`, toolkit state directories and crypt-key or database-credential content, printing paths
+  and rule ids only. `--no-verify` bypasses the hooks; CI is the backstop. See `docs/key-exposure-runbook.md`
+  for detection and the human-run response to an exposed key.
 - **Credential boundary for toolkit scripts.** The Python/Node helpers do not open or print `auth.json`,
   `env.php`, `~/.magento-cloud` or the `aio` configuration. UCT scans run through `uct_runner.py` without
   credential mounts. The Composer home mount is used implicitly, and only by the fixed `composer_probe.py`
