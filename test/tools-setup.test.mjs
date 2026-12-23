@@ -45,13 +45,29 @@ function fixture(run) {
 const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');
 const args = process.argv.slice(2);
 fs.appendFileSync(process.env.COMMERCE_UPGRADE_CALLS, JSON.stringify(args) + '\\n');
+if (args[0] === 'audit') {
+  assert.deepEqual(args, ['audit', 'signatures']);
+  assert(fs.existsSync(path.join(process.cwd(), 'package.json')));
+  if (process.env.COMMERCE_UPGRADE_FAIL_AUDIT) { console.error('Simulated signature failure'); process.exit(1); }
+  process.exit(0);
+}
 assert.equal(args[0], 'install');
-for (const flag of ['--no-save', '--no-package-lock', '--ignore-scripts', '--no-audit', '--no-fund']) assert(args.includes(flag));
+for (const flag of ['--save-exact', '--no-package-lock', '--ignore-scripts', '--no-audit', '--no-fund']) assert(args.includes(flag));
+assert(!args.includes('--no-save'));
 if (process.env.COMMERCE_UPGRADE_FAIL_DOWNLOAD) { console.error('Simulated npm failure'); process.exit(42); }
 const prefix = args[args.indexOf('--prefix') + 1];
 const target = path.join(prefix, 'node_modules', '@adobe', 'commerce-upgrade-toolkit');
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.cpSync(process.env.COMMERCE_UPGRADE_PACKAGE_SOURCE, target, { recursive: true });
+const version = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8')).version;
+const entry = {
+  version,
+  resolved: 'https://registry.npmjs.org/@adobe/commerce-upgrade-toolkit/-/commerce-upgrade-toolkit-' + version + '.tgz',
+  integrity: 'sha512-' + 'A'.repeat(86) + '=='
+};
+Object.assign(entry, JSON.parse(process.env.COMMERCE_UPGRADE_LOCK_OVERRIDE || '{}'));
+fs.writeFileSync(path.join(prefix, 'node_modules', '.package-lock.json'),
+  JSON.stringify({ packages: { 'node_modules/@adobe/commerce-upgrade-toolkit': entry } }));
 `, { mode: 0o755 })
     const env = {
       ...process.env,
@@ -100,9 +116,11 @@ for (const [agent, agentDir, instruction] of [
     assert.equal(readFileSync(marker, 'utf8'), `${version}\n`)
     assert.equal(readFileSync(join(project, instruction), 'utf8'), 'Customer instructions\n')
     const invocations = readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-    assert.equal(invocations.length, 2)
-    assert.equal(invocations[0].at(-1), '@adobe/commerce-upgrade-toolkit@latest')
-    assert.equal(invocations[1].at(-1), `@adobe/commerce-upgrade-toolkit@${version}`)
+    const installs = invocations.filter(args => args[0] === 'install')
+    assert.equal(installs.length, 2)
+    assert.equal(installs[0].at(-1), `@adobe/commerce-upgrade-toolkit@${version}`, 'defaults to the plugin version, not a floating tag')
+    assert.equal(installs[1].at(-1), `@adobe/commerce-upgrade-toolkit@${version}`)
+    assert.equal(invocations.filter(args => args[0] === 'audit').length, 2, 'registry signatures are verified on every download')
   }))
 }
 
@@ -138,6 +156,23 @@ for (const [label, change, message] of [
     assert.equal(result.status, 1)
     assert.match(result.stderr, message)
     assert.equal(existsSync(join(project, '.github')), false)
+  }))
+}
+
+for (const [label, env, args, message] of [
+  ['failed registry signature check', { COMMERCE_UPGRADE_FAIL_AUDIT: '1' }, [], /package verification.*exit code 1/],
+  ['tarball outside the @adobe scope', {
+    COMMERCE_UPGRADE_LOCK_OVERRIDE: JSON.stringify({ resolved: 'https://registry.npmjs.org/@adobe-thillai/commerce-upgrade-toolkit/-/commerce-upgrade-toolkit-1.0.0.tgz' })
+  }, [], /not resolved from the @adobe\/commerce-upgrade-toolkit registry path/],
+  ['missing integrity hash', { COMMERCE_UPGRADE_LOCK_OVERRIDE: JSON.stringify({ integrity: 'sha1-abc' }) }, [], /no sha512 integrity hash/],
+  ['different version than requested', { COMMERCE_UPGRADE_LOCK_OVERRIDE: JSON.stringify({ version: '9.9.9' }) }, ['--tools-version', version], /Requested .* but npm installed 9\.9\.9/]
+]) {
+  test(`download with ${label} is rejected without project installation`, () => fixture(({ project, env: base }) => {
+    const result = cli(project, { ...base, ...env }, ['--agent', 'GitHub Copilot', ...args])
+    assert.equal(result.status, 1, result.stderr + result.stdout)
+    assert.match(result.stderr, message)
+    assert.equal(existsSync(join(project, '.github')), false)
+    assert.equal(existsSync(join(project, '.claude')), false)
   }))
 }
 
