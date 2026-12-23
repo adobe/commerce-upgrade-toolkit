@@ -112,6 +112,16 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+// Ignore rules that keep the Commerce encryption key, database credentials, their backups and the
+// toolkit's state out of git. Written into the project's .gitignore by setup/update.
+export const SECRET_IGNORE_ENTRIES = [
+  '/app/etc/env.php',
+  '/app/etc/env.php*',
+  '/app/etc/env.*.php',
+  '/var/commerce-upgrade/',
+  '/auth.json'
+];
+
 export function upsertGitignoreBlock(content, blockStart, blockEnd, blockBody) {
   const startIdx = content.indexOf(blockStart);
   const endIdx = content.indexOf(blockEnd);

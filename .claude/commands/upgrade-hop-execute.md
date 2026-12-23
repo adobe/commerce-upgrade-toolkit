@@ -81,9 +81,9 @@ Unknown required answers block execution, not the explanatory review/runbook.
 |---|---|
 | Scope | Standing local/dev profile, run notice printed, instance/hop/routine scope and verified identity. |
 | Frontend | headless/luma/hyva/both; unknown cannot select chunks/tests. |
-| Gate 1: configuration/key backup | External `env.php` backup confirmation and non-secret path/vault reference; never contents/key material. |
+| Gate 1: configuration/key backup | External `env.php` backup confirmation and non-secret path/vault reference; never contents/key material. The repository must also pass the secret-hygiene check below. |
 | Gate 2: DB/media | Full DB backup reference (including core_config_data/vault_payment_token); media/persistent-file coverage reference, valid n/a or acknowledged advisory gap. |
-| Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
+| Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. A project that is not a git repository blocks until a human has written the ignore rules and run `git init`; the workflow never initializes a repository. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
 | Writers quiesced | Live confirmation that scheduled cron and other producers cannot start new writes, queue consumers have drained and stopped, and other application/integration writers are stopped; non-secret external `quiesceRef` evidence. |
 
@@ -106,6 +106,18 @@ keys of its **Current hop** section (no free-form blocks) and check it:
 node .claude/scripts/assess_tools.mjs state-validate . --agent claude-code
 ```
 Exit 0 means every gate, backup reference and hop field is well formed; fix what it lists before continuing.
+
+**Secret hygiene (Gate 1 and Gate 3).** Before recording either gate as `passed`, run:
+```bash
+node .claude/scripts/check-secret-commit.mjs hygiene .
+```
+Exit 0 means `app/etc/env.php` is ignored by git and no secret path (`env.php`, a backup of it, `auth.json`,
+`.env*`, keys, `.commerce-upgrade/`, `var/commerce-upgrade/`) is tracked. Exit 2 blocks the gate and lists the
+human commands (add the ignore rules, `git rm --cached`). Record the gate `blocked`; never edit `.gitignore`,
+untrack files or rewrite history for the user. A tracked secret that was ever committed is a key exposure: stop
+and point to `docs/key-exposure-runbook.md`. Advise the human to install the optional `pre-commit` and
+`pre-push` hooks from `.claude/hooks/`, which reject env.php, its backups and crypt key/database credential
+content before a commit or push.
 
 Bare yes is not backup/rotation evidence. Hold `configKeyRef`, `dbBackupRef`,
 `mediaBackupRef` for the hop's `dev-prehop` checkpoint. An advisory media gap requires explicit acknowledgement;
