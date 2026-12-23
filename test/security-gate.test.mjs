@@ -375,13 +375,23 @@ test('workflows run CI only for PR updates and publish only merged release PRs',
   const publishEvents = publish.slice(publish.indexOf('\non:'), publish.indexOf('\npermissions:'));
   assert.match(publishEvents, /pull_request:\n    types: \[closed\]\n    branches:\n      - "release\/\*"/);
   assert.doesNotMatch(publishEvents, /push:|create:|schedule:|workflow_dispatch:|pull_request_target:/);
-  assert.match(publish, /publish:\n    if: github\.event\.pull_request\.merged == true/);
-  assert.match(publish, /ref: \$\{\{ github\.event\.pull_request\.merge_commit_sha \}\}/);
-  assert.match(publish, /uses: JS-DevTools\/npm-publish@[0-9a-f]{40} # v4/);
-  assert.match(publish, /id-token: write/);
-  assert.match(publish, /provenance: true/);
-  assert.match(publish, /run: npm ci/);
-  assert.doesNotMatch(publish, /NPM_TOKEN|run: npm install$/m);
+  const jobs = publish.slice(publish.indexOf('\njobs:'));
+  const build = jobs.slice(jobs.indexOf('\n  build-test:'), jobs.indexOf('\n  publish:'));
+  const release = jobs.slice(jobs.indexOf('\n  publish:'));
+  assert.match(build, /if: github\.event\.pull_request\.merged == true/);
+  assert.match(build, /ref: \$\{\{ github\.event\.pull_request\.merge_commit_sha \}\}/);
+  assert.match(build, /run: npm ci --ignore-scripts/);
+  assert.match(build, /run: npm test/);
+  assert.match(build, /timeout-minutes: \d+/);
+  assert.doesNotMatch(build, /secrets\.|id-token|environment:/, 'the job that runs repo code must hold no credentials');
+  assert.match(release, /needs: build-test/);
+  assert.match(release, /environment: npm-release/);
+  assert.match(release, /id-token: write/);
+  assert.match(release, /timeout-minutes: \d+/);
+  assert.match(release, /npm publish "dist\/\$TARBALL" --provenance/);
+  assert.doesNotMatch(release, /actions\/checkout|npm (ci|install)|npm test|JS-DevTools/, 'publish job must not run repo code');
+  assert.match(publish, /concurrency:/);
+  assert.doesNotMatch(publish, /NPM_TOKEN|run: npm install/);
   for (const line of publish.split('\n').filter(entry => /^\s+- uses:/.test(entry))) {
     assert.match(line, /@[0-9a-f]{40} # v/, `action must be pinned to a commit SHA: ${line.trim()}`);
   }
