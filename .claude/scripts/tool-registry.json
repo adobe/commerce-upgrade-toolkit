@@ -172,7 +172,7 @@
       "digests": {
         "commands": "07f256d33c768816c9564f6f4e3332600029157c9a7b1f0900496da7f3b48a9d",
         "guardrails": "cc7472e8d724ccf6bbd74254d43ddaa6faeaeb0d5c580f4112de96cf34043992",
-        "hooks": "a0ccad689a273c627fdefa136b1425cba9b7b280bd8c51f41fcc37d2a8f511fe",
+        "hooks": "bfb9e5f5da16d466617014996c326a3dc2e9697b93cf208826a97c089cdc314f",
         "skills": "0e3d21c95c89149b4fb210328bc0babc4733194c4c87b1a5aca5eb87509b9349"
       },
       "settingsSha256": "1dc27c17c408c403d5f618b939107454d17b2c9aa3cdfd7ec6ddeec4a549bb8b"
@@ -282,8 +282,9 @@
         }
       },
       "digests": {
-        "hooks": "cc76f0c873457f9f0ac264da74963a34c71896baa0ce17427c015548377d76e1",
+        "hooks": "404419a9e96d768cab085cd4b3e92f517084a4a192358b99cb4bd000b3536d00",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
+        "prompts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "skills": "ce5eacc389d3cb33de661000d88c8f45ada76afbb6de86876e81d92b4ea8d710"
       },
       "settingsSha256": "4e8a66a092c79f8fb4de1db5d8f0fb0aa3fd82a4fcc6deeede185d9bb2f0649d"
