@@ -284,7 +284,6 @@
       "digests": {
         "hooks": "404419a9e96d768cab085cd4b3e92f517084a4a192358b99cb4bd000b3536d00",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
-        "prompts": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
         "skills": "ce5eacc389d3cb33de661000d88c8f45ada76afbb6de86876e81d92b4ea8d710"
       },
       "settingsSha256": "4e8a66a092c79f8fb4de1db5d8f0fb0aa3fd82a4fcc6deeede185d9bb2f0649d"
