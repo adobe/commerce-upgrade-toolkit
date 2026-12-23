@@ -170,9 +170,9 @@
         }
       },
       "digests": {
-        "commands": "07f256d33c768816c9564f6f4e3332600029157c9a7b1f0900496da7f3b48a9d",
+        "commands": "83f588b9443e3ec24936f9e564a155393f1c2b304fcbbc68341d7cb3f8303737",
         "guardrails": "cc7472e8d724ccf6bbd74254d43ddaa6faeaeb0d5c580f4112de96cf34043992",
-        "hooks": "bfb9e5f5da16d466617014996c326a3dc2e9697b93cf208826a97c089cdc314f",
+        "hooks": "47551c4307b536c3b4c4abeb9260a4ae16bce2cffb6a90e982d40e1894cb6d5f",
         "skills": "0e3d21c95c89149b4fb210328bc0babc4733194c4c87b1a5aca5eb87509b9349"
       },
       "settingsSha256": "1dc27c17c408c403d5f618b939107454d17b2c9aa3cdfd7ec6ddeec4a549bb8b"
@@ -282,9 +282,9 @@
         }
       },
       "digests": {
-        "hooks": "404419a9e96d768cab085cd4b3e92f517084a4a192358b99cb4bd000b3536d00",
+        "hooks": "e3d2b0f77731291a60066b0ed889190913b238dc4da36c6fdd41547e52e88d8b",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
-        "skills": "ce5eacc389d3cb33de661000d88c8f45ada76afbb6de86876e81d92b4ea8d710"
+        "skills": "ba1d193b01cee44da637338c65aacfb8218dd02b470a04720ca52e22bbef5145"
       },
       "settingsSha256": "4e8a66a092c79f8fb4de1db5d8f0fb0aa3fd82a4fcc6deeede185d9bb2f0649d"
     }
@@ -418,11 +418,11 @@
       "allowedActions": [
         "read-git-diff"
       ],
-      "approvedAt": "2026-12-18",
+      "approvedAt": "2026-12-23",
       "approvedBy": "cod74870_adobe",
       "file": "check-encryption-changes.mjs",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-18",
+      "lastReviewed": "2026-12-23",
       "parameters": {
         "flags": [
           "--base"
@@ -437,7 +437,7 @@
         "commerce-devops-engineer",
         "commerce-qa-engineer"
       ],
-      "sha256": "797cdf7b1ce72916f6baf44e5b0782fddfb889609495e83178d067c172e3ebdb",
+      "sha256": "8a217175ab70f10159e81c2fe76adb6e896e747bf61b45855893478d5d5f851b",
       "source": "internal:scripts/check-encryption-changes.mjs",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -651,11 +651,11 @@
         "scan-change-plan",
         "record-human-approval"
       ],
-      "approvedAt": "2026-12-22",
+      "approvedAt": "2026-12-23",
       "approvedBy": "cod74870_adobe",
       "file": "security_gate.py",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-22",
+      "lastReviewed": "2026-12-23",
       "parameters": {
         "flags": [
           "--applied",
@@ -676,7 +676,7 @@
         "orchestrator",
         "commerce-upgrade-analyst"
       ],
-      "sha256": "55e7b2323c63c3dedf31b805f3a10071fdce410c103ecfff8e4fb5bf6436f1ef",
+      "sha256": "dd29c2fef91501efedb940cef1b0a944ff622fd956e1d0d4a0bfecea98509566",
       "source": "internal:scripts/security_gate.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
