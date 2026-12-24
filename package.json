@@ -14,6 +14,8 @@
     "generate:github": "node scripts/generate-github-assets.mjs",
     "check:encryption": "node .claude/scripts/check-encryption-changes.mjs",
     "check:secret-safety": "node scripts/check-secret-safety.mjs",
+    "check:workflows": "node scripts/check-workflow-policy.mjs",
+    "check:listeners": "node scripts/check-local-listener-policy.mjs",
     "test": "node --test"
   },
   "oclif": {

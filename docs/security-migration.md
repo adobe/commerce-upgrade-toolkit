@@ -122,8 +122,8 @@ Secret/key operations remain human-only. If the user does not attest to a local/
 granted, return human-run commands and non-secret results for blocked steps.
 Repository frontmatter and path denies cannot constrain arbitrary shell code.
 
-For Copilot CLI, run `copilot config defaultPermissionMode manual` and
-`copilot config disableAllHooks true` before starting (user-wide settings).
+For Copilot CLI, run `copilot config defaultPermissionMode manual` before starting (user-wide settings).
+Keep hooks enabled so the deny-only `guard-tool-use` preToolUse hook stays active.
 Start `copilot` normally (no agent flag), use `/reset-allowed-tools` before approval,
 grant only reviewed routine commands/metadata paths for this run, and clear grants after it.
 Inspect local/global overrides and execution-capable
@@ -328,6 +328,65 @@ use time. Source remains untrusted; proposals retain live exact-action approval 
 quarantine gates. Security-sensitive recommendations require corroborating direct source reads.
 Review global/IDE MCP settings yourself: the toolkit never reads or alters home configuration.
 
+## Untrusted content in agent sessions
+
+Run agent sessions in the project's Linux development container, with no mounted host Composer
+`auth.json`, SSH or Git credentials and a non-production `env.php`. The guard hook limits
+commands after untrusted content is read; see `docs/guardrail-enforcement.md` for the taint
+model and `docs/injection-ir-runbook.md` for the response if a session ran an unexpected command
+(rotate the repo.magento.com keys).
+
+## Local listeners and bridges
+
+The toolkit ships no network listener, bridge or MCP server: its only channel is a child process on
+inherited stdio, so a browser page or another local process has no endpoint to call. The result,
+the high-impact action gates, the release blockers and the controls any future listener must meet
+(loopback or Unix-socket bind, 256-bit per-session token, `Host` and `Origin` checks, no CORS,
+POST-and-JSON only, failure rate limiting, generic errors) are in
+[local-channel-inventory.md](local-channel-inventory.md). `npm run check:listeners` fails CI if a
+listener, wildcard bind, permissive CORS header or remote MCP endpoint is added without them.
+A bridge that lives in a separately installed component is outside this package and must be
+inventoried by its owners; the incident response is in `docs/injection-ir-runbook.md`.
+
+## Installing and updating the toolkit (npm supply chain)
+
+The `aio` plugin and `tools-setup` run on the developer's host inside the Commerce project
+root, where `app/etc/env.php` (crypt key), `auth.json`, `~/.composer`, `~/.magento-cloud` and the `aio`
+login are reachable. A compromised plugin package would have the same reach, so the install path is restricted:
+
+- **Official scope only.** Install and document `@adobe/commerce-upgrade-toolkit` and nothing else.
+  Plugins from personal or look-alike npm scopes (for example `@<user>/aio-cli-plugin-<name>`) are not
+  supported and must not be installed in a Commerce project root. Run `aio plugins:uninstall` for any such
+  plugin and check `aio plugins` for leftovers. If its contents cannot be reviewed, treat the project's
+  secrets as exposed and follow your incident process: a human rotates them (`encryption:key:change`,
+  repo.magento.com keys, Cloud SSH/CLI tokens, `aio logout`/login) per the encryption guidance below.
+- **Pinned runtime fetch.** `aio commerce upgrade tools-setup` downloads the toolkit at the plugin's own
+  version by default. A floating tag such as `latest` is accepted only when passed explicitly with
+  `--tools-version`. The download uses `--ignore-scripts`.
+- **Verified before use.** Setup stops unless npm resolved the tarball from the
+  `@adobe/commerce-upgrade-toolkit` registry path with a sha512 integrity hash, the version matches the one
+  requested and `npm audit signatures` passes.
+- **Provenance-backed, isolated publishing.** Releases are published from `release/*` pull-request merges
+  through npm trusted publishing (OIDC) with `--provenance`. No long-lived npm token is stored; the npm
+  package must list this repository's publish workflow and the `npm-release` environment as its trusted
+  publisher. The `build-test` job runs repository code (`npm ci --ignore-scripts`, tests, `npm pack`) with no
+  credentials; the separate `publish` job runs under the `npm-release` environment, never checks out or
+  installs repository code, and publishes only the verified tarball. Workflow actions are pinned to commit
+  SHAs and `npm run check:workflows` enforces this in CI. See `docs/release-security-runbook.md` for the
+  administrator setup, release audit and compromise response.
+- **Secrets kept out of git.** Per-hop `env.php` backups are referenced, never written into the project (Gate 1
+  refuses an in-project path). Gate 1 and Gate 3 run `check-secret-commit.mjs hygiene`, which blocks when
+  `app/etc/env.php` is not ignored or a secret path is tracked and never edits `.gitignore` or history. Setup
+  writes the ignore entries; optional pre-commit/pre-push hooks and a CI range check reject `env.php`, its
+  backups, `auth.json`, toolkit state directories and crypt-key or database-credential content, printing paths
+  and rule ids only. `--no-verify` bypasses the hooks; CI is the backstop. See `docs/key-exposure-runbook.md`
+  for detection and the human-run response to an exposed key.
+- **Credential boundary for toolkit scripts.** The Python/Node helpers do not open or print `auth.json`,
+  `env.php`, `~/.magento-cloud` or the `aio` configuration. UCT scans run through `uct_runner.py` without
+  credential mounts. The Composer home mount is used implicitly, and only by the fixed `composer_probe.py`
+  operations described below (the `resolve`/`fetch` scratch run additionally needs separate exact-action
+  approval and links the project's `auth.json` without opening it).
+
 ## Ambient developer credentials (Warden/Docker stacks)
 
 Warden mounts the host `~/.composer` (Composer `auth.json`) at `/home/www-data/.composer`, a named
@@ -356,7 +415,11 @@ Passwords are one-way hashes and independent of the two-way crypt key. Neither a
 bump nor research alone authorizes key rotation or a no-rotation decision. Human operators
 review exact environment/action, protected backups, recovery and verification, then perform
 any supported `encryption:key:change`, `crypt:key:rotate` or Admin operation themselves.
-Agents never directly write env.php/secrets or auto-execute key commands. Auth/payment config
+Agents never directly write env.php/secrets or auto-execute key commands: the `guard-tool-use` hook and
+`settings.json` deny `encryption:key:change`, `encryption:data:re-encrypt` and `crypt:key:rotate`, and the CI
+encryption-safety check (`ENC_AGENT_KEY_ROTATION`) fails a change that adds one to agent rules, scripts or
+workflows without a `human-approval:` marker. Gate 4 is verify-only and reports new-key-active, residual
+old-key rows by table and retained old keys separately (`docs/key-rotation-runbook.md`). Auth/payment config
 changes additionally need exact-action approval and security review. Record only non-secret
 provenance and verification metadata.
 

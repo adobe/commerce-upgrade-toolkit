@@ -11,14 +11,15 @@ frontmatter and Markdown cannot enforce host isolation or intercept native execu
 Verify effective parent/subagent permissions in an isolated disposable non-production
 host without production credentials/access; otherwise return human-run proposals.
 
-For CLI use `copilot config defaultPermissionMode manual` and
-`copilot config disableAllHooks true` (user-wide), then start a fresh project session.
+For CLI use `copilot config defaultPermissionMode manual`, then start a fresh project session.
+Keep hooks enabled: `.github/hooks/guard-tool-use.json` is a deny-only preToolUse guard that blocks
+git/gh writes and writes to vendor/, core paths and env.php. `disableAllHooks true` would switch it off.
 Use `/reset-allowed-tools` before/after a run. Start `copilot` normally; no agent flag is required.
 Grant only reviewed routine command/path permissions for the active session. No allow-all,
 assisted auto-approval or broad shell grants. Path read/write denies do not constrain shell commands;
 secret exclusion requires host filesystem isolation. Review execution-capable MCP servers.
 
 No MCP server is registered or granted by default.
-No automatic command hooks are shipped. Older installed hooks/settings and root
+No automatic (state-changing) command hooks are shipped; the only active hook is the deny-only guard. Older installed hooks/settings and root
 instructions are preserved: compare and merge the reviewed templates manually.
 An asset update alone does not change host permissions. See `docs/security-migration.md`.

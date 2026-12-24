@@ -14,7 +14,7 @@ SPDX-License-Identifier: Apache-2.0
 'use strict'
 
 const { Command, Flags } = require('@oclif/core')
-const { lstat, mkdtemp, readFile, rm } = require('node:fs/promises')
+const { lstat, mkdtemp, readFile, rm, writeFile } = require('node:fs/promises')
 const { spawn } = require('node:child_process')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
@@ -22,6 +22,8 @@ const { pathToFileURL } = require('node:url')
 const { promptForAgent } = require('../../commerce-upgrade/agent/select')
 
 const TOOLKIT_PACKAGE = '@adobe/commerce-upgrade-toolkit'
+const OWN_VERSION = require('../../../../package.json').version
+const TARBALL_NAME = TOOLKIT_PACKAGE.split('/')[1]
 const AGENTS = {
   'GitHub Copilot': 'github-copilot',
   'Claude Code': 'claude-code'
@@ -36,6 +38,33 @@ function runCommand(command, args, cwd) {
       else reject(new Error(`${command} failed with ${signal ? `signal ${signal}` : `exit code ${code}`}.`))
     })
   })
+}
+
+// Fails closed unless npm resolved the package from the @adobe scope with a sha512 integrity hash
+// and the registry signatures (and provenance, where published) verify.
+async function verifyDownload(downloadDir, requestedVersion, cwd) {
+  const lock = JSON.parse(await readFile(path.join(downloadDir, 'node_modules', '.package-lock.json'), 'utf8'))
+  const entry = lock.packages?.[`node_modules/${TOOLKIT_PACKAGE}`]
+  if (!entry || !/^\d+\.\d+\.\d+$/.test(entry.version || '')) {
+    throw new Error(`npm did not install ${TOOLKIT_PACKAGE} at an exact version.`)
+  }
+  if (/^\d+\.\d+\.\d+$/.test(requestedVersion) && entry.version !== requestedVersion) {
+    throw new Error(`Requested ${requestedVersion} but npm installed ${entry.version}.`)
+  }
+  let resolvedPath
+  try {
+    resolvedPath = new URL(entry.resolved).pathname
+  } catch {
+    throw new Error('The downloaded package has no resolvable registry URL.')
+  }
+  if (decodeURIComponent(resolvedPath).replace(/^\//, '') !== `${TOOLKIT_PACKAGE}/-/${TARBALL_NAME}-${entry.version}.tgz`) {
+    throw new Error(`The downloaded tarball was not resolved from the ${TOOLKIT_PACKAGE} registry path.`)
+  }
+  if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(entry.integrity || '')) {
+    throw new Error('The downloaded package has no sha512 integrity hash.')
+  }
+  await runCommand('npm', ['audit', 'signatures'], cwd)
+  return entry
 }
 
 class ToolsSetupCommand extends Command {
@@ -69,15 +98,20 @@ class ToolsSetupCommand extends Command {
 
       currentStep = 'package download'
       downloadDir = await mkdtemp(path.join(tmpdir(), 'commerce-upgrade-tools-'))
+      // npm audit signatures only checks dependencies recorded in a package.json, so the scratch directory gets one.
+      await writeFile(path.join(downloadDir, 'package.json'), '{"private":true}\n')
       this.log(`Downloading ${TOOLKIT_PACKAGE}@${toolsVersion} from npm...`)
       await runCommand('npm', [
-        'install', '--prefix', downloadDir, '--no-save', '--no-package-lock',
+        'install', '--prefix', downloadDir, '--save-exact', '--no-package-lock',
         '--ignore-scripts', '--no-audit', '--no-fund', `${TOOLKIT_PACKAGE}@${toolsVersion}`
       ], downloadDir)
 
+      currentStep = 'package verification'
+      const verified = await verifyDownload(downloadDir, toolsVersion, downloadDir)
+
       const toolRoot = path.join(downloadDir, 'node_modules', TOOLKIT_PACKAGE)
       const pkg = JSON.parse(await readFile(path.join(toolRoot, 'package.json'), 'utf8'))
-      if (pkg.name !== TOOLKIT_PACKAGE || !/^\d+\.\d+\.\d+$/.test(pkg.version)) {
+      if (pkg.name !== TOOLKIT_PACKAGE || !/^\d+\.\d+\.\d+$/.test(pkg.version) || pkg.version !== verified.version) {
         throw new Error('Downloaded package has an unsupported toolkit name or version.')
       }
       if (pkg.commerceUpgradeToolkit?.installerApiVersion !== 1) {
@@ -87,7 +121,7 @@ class ToolsSetupCommand extends Command {
         const stat = await lstat(path.join(toolRoot, 'scripts', script))
         if (!stat.isFile()) throw new Error(`Downloaded toolkit is missing its installer entry point: ${script}`)
       }
-      this.log(`Downloaded toolkit v${pkg.version} for ${selectedAgent}`)
+      this.log(`Downloaded toolkit v${pkg.version} for ${selectedAgent} (verified registry signatures, ${verified.integrity.slice(0, 19)}...)`)
 
       currentStep = 'host support check'
       const { openAnchoredDirectory } = await import(
@@ -150,8 +184,8 @@ ToolsSetupCommand.flags = {
   }),
   'tools-version': Flags.string({
     char: 'v',
-    description: 'Exact toolkit version or npm tag',
-    default: 'latest'
+    description: "Exact toolkit version or npm tag; defaults to this plugin's own version",
+    default: OWN_VERSION
   })
 }
 
@@ -159,6 +193,7 @@ ToolsSetupCommand.examples = [
   '$ aio commerce upgrade tools-setup',
   '$ aio commerce upgrade tools-setup --agent "GitHub Copilot"',
   '$ aio commerce upgrade tools-setup --agent "Claude Code" --tools-version 1.0.1',
+  '$ aio commerce upgrade tools-setup --tools-version latest',
   '$ aio commerce upgrade tools-setup --project /path/to/commerce/project'
 ]
 

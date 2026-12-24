@@ -2036,13 +2036,11 @@ test('patchEvidence reports package versions, custom hotfixes, obsolete flags an
   }))
   writeFileSync(join(root, 'm2-hotfixes/ACSD-9-fix.patch'), '--- a/vendor/magento/module-x/A.php\n+++ b/vendor/magento/module-x/A.php\n')
   writeFileSync(join(root, 'm2-hotfixes/CUSTOM-X.patch'), '--- a/vendor/acme/mod/A.php\n+++ b/vendor/acme/mod/A.php\n')
-  const resolution = normalizeTargetEvidence({ data: { packages: [{ name: 'magento/magento-cloud-patches', status: 'RESOLVED', version: '1.0.9' }, { name: 'magento/quality-patches', status: 'RESOLVED', version: '1.1.87' }] } })
-  const r = patchEvidence(root, { target: '2.4.9', targetEvidence: resolution })
-  assert.deepEqual(r.packages.map((p) => [p.package, p.current, p.target]), [
-    ['magento/magento-cloud-patches', '1.0.5', '1.0.9'], ['magento/quality-patches', '1.1.50', '1.1.87']],
-  'the status written by composer_probe.py (uppercase RESOLVED) is read')
-  const unresolved = patchEvidence(root, { target: '2.4.9' })
-  assert.match(unresolved.packages[1].note, /Target version not resolved/)
+  const r = patchEvidence(root, { target: '2.4.9' })
+  assert.deepEqual(r.packages.map((p) => [p.package, p.current, 'target' in p]), [
+    ['magento/magento-cloud-patches', '1.0.5', false], ['magento/quality-patches', '1.1.50', false]],
+  'no target is predicted for the transitive Cloud/Quality Patches packages')
+  assert.ok(r.packages.every((p) => /composer update magento\/ece-tools magento\/magento-cloud-patches magento\/quality-patches/.test(p.note)))
   assert.deepEqual(r.customHotfixes.map((h) => h.patch).sort(), ['ACSD-9-fix.patch', 'CUSTOM-X.patch'])
   assert.deepEqual(r.obsolete.map((o) => [o.patch, o.flag]), [['ACSD-9-fix.patch', 'REMOVE']])
   assert.ok(r.verification.some((v) => /magento-patches status/.test(v.command)))

@@ -61,6 +61,17 @@ jobs:
       - name: Secret-output gate
         run: npm run check:secret-safety
 
+      - name: Workflow supply-chain policy
+        run: npm run check:workflows
+
+      - name: Local listener policy (no bridge, no wildcard bind, no CORS)
+        run: npm run check:listeners
+
+      - name: Secret-commit guard (env.php, backups, crypt key)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: node .claude/scripts/check-secret-commit.mjs range "$BASE_SHA" HEAD .
+
       - name: Setup Python
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:

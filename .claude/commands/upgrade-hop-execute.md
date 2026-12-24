@@ -81,9 +81,9 @@ Unknown required answers block execution, not the explanatory review/runbook.
 |---|---|
 | Scope | Standing local/dev profile, run notice printed, instance/hop/routine scope and verified identity. |
 | Frontend | headless/luma/hyva/both; unknown cannot select chunks/tests. |
-| Gate 1: configuration/key backup | External `env.php` backup confirmation and non-secret path/vault reference; never contents/key material. |
+| Gate 1: configuration/key backup | External `env.php` backup confirmation and non-secret path/vault reference; never contents/key material. The repository must also pass the secret-hygiene check below. |
 | Gate 2: DB/media | Full DB backup reference (including core_config_data/vault_payment_token); media/persistent-file coverage reference, valid n/a or acknowledged advisory gap. |
-| Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. |
+| Gate 3: git | Approved `git status --porcelain`; dirty/unverified blocks. Human resolves, never auto-stash/commit user changes. A project that is not a git repository blocks until a human has written the ignore rules and run `git init`; the workflow never initializes a repository. |
 | Gate 4: encryption | Version-bound decision, live human review, required native method and non-secret verification. |
 | Writers quiesced | Live confirmation that scheduled cron and other producers cannot start new writes, queue consumers have drained and stopped, and other application/integration writers are stopped; non-secret external `quiesceRef` evidence. |
 
@@ -107,6 +107,18 @@ node .claude/scripts/assess_tools.mjs state-validate . --agent claude-code
 ```
 Exit 0 means every gate, backup reference and hop field is well formed; fix what it lists before continuing.
 
+**Secret hygiene (Gate 1 and Gate 3).** Before recording either gate as `passed`, run:
+```bash
+node .claude/scripts/check-secret-commit.mjs hygiene .
+```
+Exit 0 means `app/etc/env.php` is ignored by git and no secret path (`env.php`, a backup of it, `auth.json`,
+`.env*`, keys, `.commerce-upgrade/`, `var/commerce-upgrade/`) is tracked. Exit 2 blocks the gate and lists the
+human commands (add the ignore rules, `git rm --cached`). Record the gate `blocked`; never edit `.gitignore`,
+untrack files or rewrite history for the user. A tracked secret that was ever committed is a key exposure: stop
+and point to `docs/key-exposure-runbook.md`. Advise the human to install the optional `pre-commit` and
+`pre-push` hooks from `.claude/hooks/`, which reject env.php, its backups and crypt key/database credential
+content before a commit or push.
+
 Bare yes is not backup/rotation evidence. Hold `configKeyRef`, `dbBackupRef`,
 `mediaBackupRef` for the hop's `dev-prehop` checkpoint. An advisory media gap requires explicit acknowledgement;
 unanswered remains unknown. Frontend type must be resolved before selecting/skipping chunks/tests.
@@ -118,6 +130,21 @@ True requires human rotation on current version before Composer, native method a
 non-secret vault/payment verification; store `{date} -- rotated via {method} -- verified:
 {checks}` as `encryptionRotationConfirmation` under approval.
 False still needs reviewed no-rotation rationale. Agents never execute rotation.
+Before any human rotation, the human confirms an external `env.php` backup and a database snapshot (Gate 1/2
+references) and that previous keys will stay in the `crypt/key` list. After rotation the verification covers
+the extended decrypt and Vault checklist in `encryption-and-passwords`; any failed decrypt fails the hop and
+starts the rollback in `docs/upgrade-rollback-runbook.md`.
+Gate 4 is verify-only: it never runs, approves or schedules a key command, and an agent plan that contains one is
+rejected and routed to the human runbook in `docs/key-rotation-runbook.md`. Before rotation it needs the human's
+`key_version_audit.py precheck` evidence (same environment for the target, DB dump and `env.php` backup, a pair
+taken together, sample rows from `core_config_data`, `vault_payment_token` and integration secrets decrypting) and
+the declared third-party encrypted-column inventory; a local or Docker copy is never the rotation target. After
+rotation, report three separate statuses from the `key_version_audit.py audit` evidence in
+`.commerce-upgrade/review/key-version-audit.json`: (1) whether a new key is active, (2) rows still under an old
+key version by table, (3) whether old keys remain in `crypt/key`. "New key appended" is never "remediation
+complete": while (2) is above zero, (3) is true, coverage is `UNVERIFIED` or credential revocation is not
+confirmed, report post-CosmicSting (CVE-2024-34102) remediation as **INCOMPLETE** and point to the key-retirement
+steps and the security fire-drill and incident-response guidance.
 
 **Writers quiesced:** before any remediation or Composer mutation, the human must confirm all
 writers for this instance are stopped. Removing a Magento cron entry alone does not establish that
@@ -317,6 +344,25 @@ per-finding security gate. Specialists return proposals when their role/tools ca
 | 4 API Contract | Trace affected callers; approved webapi.xml service/method/URL or schema.graphqls type/field/resolver changes with security review. |
 | 5 Frontend | For headless, mark not-applicable findings/chunk complete without frontend dispatch. Otherwise apply `frontend-upgrade-analysis`; frontend specialist returns reviewed layout/template/JS proposals, developer applies per finding. Persist parent-owned context/upgrade-chunk5-report.md and verify validation. |
 | 6 Decommission | Reconfirm `marketplace-extension-analysis`; human decides remove/replace/fork-and-patch/skip. Obtain exact action/diff approvals separately. Skipped business logic enters Deferred items, not silent success. |
+
+**High-risk findings never run in bulk.** Findings in Chunk 2 (Schema, `db_schema.xml`, `Setup/Patch/`), Chunk 4
+(`webapi.xml`, `acl.xml`, GraphQL schema/resolvers, Adminhtml authorization), payment/Vault/Gateway code and any
+code that uses `EncryptorInterface` or crypt-key handling always run as critical/blocker-only: one fix, one plan,
+one gate and one commit per finding. A choice such as "everything, no shortcuts" or any bulk mode applies to
+low-risk Backend families only (for example deprecated-class replacements). `security_gate.py approve` enforces a
+per-session cap (`approval.highRiskSessionCap` in `security-gate-policy.json`) on highest-tier approvals per risk
+class (schema, api-contract, payment, encryption); when it refuses, stop that class and continue in a new
+session. Never batch high-risk findings into one approval. A removed table/column/constraint/index, narrowed
+column, nullable true to false, route changed to `anonymous`/`self`, removed `ADMIN_RESOURCE`/ACL check,
+removed `Encrypted` backend model or changed Vault token handling raises a two-reviewer approval.
+
+**Provenance.** After a finding passes `verify --applied`, print its trailer for the human's commit message:
+```text
+python3 .claude/scripts/security_gate.py trailer <plan> --project-root .
+```
+The `AI-Generated: gate-record=<id>` line links the commit to its gate record for audit and rollback. It does
+not replace the project rules for commit messages (never `Co-Authored-By`). Rollback steps are in
+`docs/upgrade-rollback-runbook.md`.
 
 #### Validation (Chunks 2-6)
 

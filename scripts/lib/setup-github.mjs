@@ -20,6 +20,7 @@ import {
   copyDirSplit,
   copyLegalNotices,
   upsertGitignoreBlock,
+  SECRET_IGNORE_ENTRIES,
   CONTEXT_PROJECT_OWNED,
   writeInstalledVersion,
   preflightVersionMarker,
@@ -144,7 +145,8 @@ export async function runGithubCopilotSetup({ toolRoot, projectRoot, installType
     '/.commerce-upgrade-reconcile-*/',
     '/.vscode/.commerce-upgrade-reconcile-*/',
     '/.claude/.commerce-upgrade-reconcile-*/',
-    '/.commerce-upgrade/'
+    '/.commerce-upgrade/',
+    ...SECRET_IGNORE_ENTRIES
   ].join('\n');
 
   await fs.writeFile(gitignorePath, upsertGitignoreBlock(gitignore, blockStart, blockEnd, blockBody));

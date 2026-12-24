@@ -35,11 +35,37 @@
   ],
   "ruleTargetPatterns": [
     "\\.(?:php|phtml)$",
-    "(?:^|/)etc/(?:webapi|di|csp_whitelist)\\.xml$"
+    "(?:^|/)etc/(?:webapi|di|csp_whitelist)\\.xml$",
+    "(?:^|/)etc/(?:adminhtml/)?system\\.xml$"
   ],
   "authorizedOperators": [],
+  "approval": {
+    "timeoutSeconds": 600,
+    "rateLimit": {
+      "maxRequests": 10,
+      "windowSeconds": 300
+    },
+    "highestRiskApprovals": 2,
+    "minReviewSeconds": 15,
+    "highRiskSessionCap": 5,
+    "highRiskSessionSeconds": 28800,
+    "highestRiskPathPatterns": [
+      "(?:^|/)etc/db_schema(?:_whitelist)?\\.(?:xml|json)$",
+      "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",
+      "(?:^|/)etc/webapi\\.xml$",
+      "(?i)(?:^|/)(?:Payment|Paypal|Braintree|Vault|Gateway)[^/]*/",
+      "(?i)(?:^|/)(?:payment|vault)(?:/|\\.)",
+      "(?i)(?:^|/)(?:Authorization|Authentication|Authenticat[a-z]*|Auth|OAuth|Oauth|Sso|Identity|Integration|TwoFactorAuth|Security)(?:/|\\.|$)",
+      "(?i)(?:^|/)(?:Encryption|Encryptor|Crypt|KeyManagement|EncryptionKey)[^/]*",
+      "(?:^|/)app/etc/(?:env|config)\\.php$"
+    ]
+  },
   "sensitive": {
     "pathPatterns": [
+      "(?:^|/)etc/db_schema(?:_whitelist)?\\.(?:xml|json)$",
+      "(?:^|/)Setup/Patch/",
+      "(?i)(?:^|/)Model/Ui/[^/]*ConfigProvider[^/]*\\.php$",
+      "(?i)(?:^|/)Gateway/",
       "(?:^|/)etc/(?:adminhtml/)?acl\\.xml$",
       "(?:^|/)etc/webapi\\.xml$",
       "(?:^|/)etc/(?:schema|schema_[^/]*)\\.graphqls$",
@@ -56,10 +82,12 @@
     "contentPatterns": [
       "Magento\\\\+(?:Framework\\\\+(?:Encryption|Acl|Security|Authorization)|Authorization|Integration|Vault|Payment|User\\\\+Model\\\\+(?:User|Backend)|Customer\\\\+Model\\\\+(?:Authentication|AccountManagement|Session)|Backend\\\\+Model\\\\+Auth|Backend\\\\+App\\\\+(?:AbstractAction|Action))",
       "ref\\s*=\\s*\"anonymous\"",
-      "(?i)crypt/key|encryption_key|payment/[a-z_]+/(?:key|secret|password|token)"
+      "(?i)crypt/key|encryption_key|payment/[a-z_]+/(?:key|secret|password|token)",
+      "(?i)getDeploymentConfig\\s*\\(\\s*['\\\"]crypt|\\benv\\.php\\b|\\bauth\\.json\\b"
     ],
     "phpContentPatterns": [
       "(?i)crypt/key|encryption_key",
+      "(?i)getDeploymentConfig\\s*\\(\\s*['\\\"]crypt|\\benv\\.php\\b|\\bauth\\.json\\b",
       "Magento\\\\+Framework\\\\+Encryption",
       "Magento\\\\+Vault\\\\+",
       "Magento\\\\+Framework\\\\+Acl\\\\+",

@@ -53,7 +53,8 @@ function fetchLatestVersion() {
       { timeout: NPM_VIEW_TIMEOUT_MS },
       (error, stdout) => {
         if (error) return resolve(null);
-        resolve(stdout.trim() || null);
+        const version = stdout.trim();
+        resolve(/^\d+\.\d+\.\d+$/.test(version) ? version : null);
       }
     );
     child.on('error', () => resolve(null));
@@ -72,10 +73,10 @@ async function main() {
   const lastNotified = readTrimmed(lastNotifiedPath);
   if (lastNotified === latestVersion) return; // already notified for this version
 
-  const userNotice = `Adobe Commerce Upgrade Toolkit: a newer version (v${latestVersion}) is available — you have v${installedVersion}. Run "aio commerce upgrade tools-setup" and select the same agent to update.`;
+  const userNotice = `Adobe Commerce Upgrade Toolkit: a newer version (v${latestVersion}) is available — you have v${installedVersion}. Run "aio commerce upgrade tools-setup --tools-version ${latestVersion}" and select the same agent to update.`;
   const modelContext =
     `A newer toolkit version (v${latestVersion}) is available; installed is v${installedVersion}.\n` +
-    `Ask the user if they'd like to update now — if yes, run: aio commerce upgrade tools-setup and select the same agent.\n` +
+    `Ask the user if they'd like to update now — if yes, run: aio commerce upgrade tools-setup --tools-version ${latestVersion} and select the same agent.\n` +
     `After it finishes, tell the user to restart their coding agent session to pick up the changes.`;
 
   // `systemMessage` renders directly in the UI regardless of whether the user

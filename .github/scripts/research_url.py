@@ -11,10 +11,12 @@ context, so large pages do not need ad-hoc post-processing. Everything returned 
 import argparse
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
 import signal
+import socket
 import ssl
 import subprocess
 import sys
@@ -25,6 +27,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
 
+
 PATHS = {
     "developer.adobe.com": r"/commerce(?:/.*)?",
     "experienceleague.adobe.com": r"/(?:(?:[a-z]{2}/)?docs/commerce-[A-Za-z0-9-]+(?:/.*)?|en/browse/commerce)",
@@ -32,6 +35,34 @@ PATHS = {
     "repo.magento.com": r"/.*",
     "github.com": r"/(?:magento|adobe-commerce)(?:/[A-Za-z0-9_.-]+)*",
 }
+
+
+METADATA_ADDRESSES = {ipaddress.ip_address(a) for a in ("169.254.169.254", "169.254.170.2", "fd00:ec2::254")}
+
+
+def note_egress(host, result, reason=None):
+    """Record the outbound attempt in the tool audit log when the logger is installed."""
+    try:
+        from tool_audit import note_egress as record
+    except ImportError:
+        return
+    record(host, 443, "https", result, reason)
+
+
+def resolve_public(host):
+    """Resolve the approved host and refuse any non-public destination (SSRF, metadata, rebinding)."""
+    try:
+        addresses = {ipaddress.ip_address(info[4][0].split("%")[0])
+                     for info in socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)}
+    except (socket.gaierror, ValueError) as error:
+        note_egress(host, "blocked", "unresolved")
+        raise ValueError("approved host did not resolve") from error
+    for address in addresses:
+        mapped = getattr(address, "ipv4_mapped", None) or address
+        if mapped in METADATA_ADDRESSES or not mapped.is_global:
+            note_egress(host, "blocked", "non-public-address")
+            raise ValueError("approved host resolves to a non-public or metadata address")
+    return sorted(str(address) for address in addresses)
 
 
 def validate(url):
@@ -74,11 +105,25 @@ def tls_context():
                        "or SSL_CERT_DIR with your approved CA trust store.")
 
 
+def validate_egress(url):
+    try:
+        return validate(url)
+    except ValueError:
+        try:
+            host = urlsplit(url).hostname or "invalid"
+        except ValueError:
+            host = "invalid"
+        note_egress(host, "blocked", "not-allowlisted")
+        raise
+
+
 def fetch(url):
-    validate(url)
+    validate_egress(url)
     opener = build_opener(NoRedirect(), HTTPSHandler(context=tls_context()))
     for attempt in range(6):
-        validate(url)
+        validate_egress(url)
+        resolve_public(urlsplit(url).hostname)
+        note_egress(urlsplit(url).hostname, "allowed")
         try:
             with opener.open(url, timeout=20) as response:
                 validate(response.geturl())
@@ -99,13 +144,15 @@ def fetch(url):
             if not location:
                 raise ValueError("redirect without target")
             # Validate before the next network request, not after fetching.
-            url = validate(urljoin(url, location))
+            url = validate_egress(urljoin(url, location))
     raise ValueError("too many redirects")
 
 
 def fetch_curl(url, *, max_requests=6):
     for _ in range(max_requests):
-        validate(url)
+        validate_egress(url)
+        pinned = resolve_public(urlsplit(url).hostname)[0]
+        note_egress(urlsplit(url).hostname, "allowed")
         with tempfile.TemporaryDirectory(prefix="commerce-upgrade-research-") as directory:
             body_path = os.path.join(directory, "body")
             headers_path = os.path.join(directory, "headers")
@@ -118,7 +165,8 @@ def fetch_curl(url, *, max_requests=6):
             for variable, flag in (("SSL_CERT_FILE", "--cacert"), ("SSL_CERT_DIR", "--capath")):
                 if os.environ.get(variable):
                     command.extend([flag, os.environ[variable]])
-            command.extend(["--url", url])
+            host = urlsplit(url).hostname
+            command.extend(["--resolve", f"{host}:443:{pinned}", "--url", url])
             try:
                 completed = subprocess.run(command, capture_output=True, timeout=25, check=False)
             except subprocess.TimeoutExpired as error:
@@ -146,7 +194,7 @@ def fetch_curl(url, *, max_requests=6):
                 locations = headers.get_all("Location", [])
                 if len(locations) != 1:
                     raise ValueError("Redirect requires exactly one target.")
-                url = validate(urljoin(url, locations[0]))
+                url = validate_egress(urljoin(url, locations[0]))
                 continue
             if status != 200:
                 raise HTTPError(url, status, responses.get(status, "HTTP request rejected"), {}, None)
@@ -192,6 +240,12 @@ def discover_links(url):
     parser.close()
     return {**{key: value for key, value in evidence.items() if key != "untrusted_data"},
             "links": parser.links}
+
+
+def _redact(value):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pii_redact import redact_value
+    return redact_value(value)
 
 
 def escaped_json(value):
@@ -311,7 +365,7 @@ def main():
                 result = shape_text_result(
                     result, find=args.find, context=max(0, min(args.context, 2000)),
                     max_matches=max(1, min(args.max_matches, 50)), max_chars=max(100, min(args.max_chars, 50000)))
-        print(escaped_json(result))
+        print(escaped_json(_redact(result)))
         return 0
     except (ValueError, OSError, UnicodeError, URLError) as error:
         cause = error.reason if isinstance(error, URLError) else error
@@ -329,4 +383,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from tool_audit import logged_main
+    sys.exit(logged_main("research_url", main))

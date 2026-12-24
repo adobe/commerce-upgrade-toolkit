@@ -63,7 +63,7 @@ async function walk(root, agent, relDir, out) {
   }
   for (const entry of entries) {
     const rel = `${relDir}/${entry.name}`;
-    if (isIgnored(agent, rel)) continue;
+    if (isIgnored(agent, rel) || entry.name === '__pycache__') continue;
     if (entry.isSymbolicLink()) out[rel] = 'symlink';
     else if (entry.isDirectory()) await walk(root, agent, rel, out);
     else if (entry.isFile()) out[rel] = sha256(await fs.readFile(path.join(root, rel)));

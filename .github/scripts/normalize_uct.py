@@ -14,6 +14,8 @@ import secrets
 import stat
 import sys
 
+sys.dont_write_bytecode = True
+
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
 CLASS = rf"{IDENT}(?:\\{IDENT})+"
 PATTERNS = (
@@ -147,6 +149,12 @@ def executable_hints(name):
             lines.append("found %s, but %s is not on PATH: add it to PATH and rerun "
                          "(nothing was executed from there)" % (candidate, directory))
     return lines
+
+
+def _redact(value):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from pii_redact import redact_value
+    return redact_value(value)
 
 
 def escaped(value):
@@ -564,7 +572,7 @@ def main():
         report = json.loads(raw, object_pairs_hook=unique_object, parse_constant=reject_constant)
         result, evidence = normalize(report, root, args.target_version)
         result["rawSha256"] = hashlib.sha256(raw).hexdigest()
-        write_artifacts(((output, escaped(result) + "\n"),
+        write_artifacts(((output, escaped(_redact(result)) + "\n"),
                          (audit, escaped(evidence) + "\n")))
         raw_counts = {name: len(report.get(collection))
                       if isinstance(report, dict) and isinstance(report.get(collection), list)
@@ -581,4 +589,5 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    from tool_audit import logged_main
+    sys.exit(logged_main("normalize_uct", main))

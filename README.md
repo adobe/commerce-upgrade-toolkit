@@ -59,6 +59,11 @@ install fails with `EACCES`, use the user-home install in Option B step 2 instea
 aio plugins:install @adobe/commerce-upgrade-toolkit
 ```
 
+Install it only from the `@adobe` npm scope. Do not install Commerce upgrade plugins from a
+personal or look-alike scope (for example `@<user>/aio-cli-plugin-<name>`): an `aio` plugin runs in your
+Commerce project and can reach `app/etc/env.php`, `auth.json` and your Composer, Cloud and `aio` credentials.
+Pin a release with `aio plugins:install @adobe/commerce-upgrade-toolkit@<version>`.
+
 If the plugin is already installed, run `aio plugins:update` to get the latest version
 first. Plugin versions before 1.0.9 refuse macOS hosts.
 
@@ -275,7 +280,11 @@ compatibility scanner.
 - Approve the environment, hop plan and exact changes before applying fixes.
 - Back up the database and `app/etc/env.php`, including the encryption key, before each hop.
 - Core/vendor changes are flagged, not applied. Frontend analysis produces a review checklist.
+- Guardrails are labelled as technically enforced or instruction-only in [docs/guardrail-enforcement.md](docs/guardrail-enforcement.md). Keep production customer data (`customer_entity`, `sales_order` dumps) out of the local database an agent can query.
+- Run agent sessions inside the project's Linux development container, not on your host, without mounting host `~/.composer/auth.json` or SSH/Git credentials, and with a non-production `env.php`. Rotate the repo.magento.com keys if a session ran a command you did not expect.
+- Keep `app/etc/env.php`, its backups, `auth.json` and the toolkit state directories (`.commerce-upgrade/`, `var/commerce-upgrade/`) out of git. Setup writes the ignore rules into the project's `.gitignore`; for a project with no repository, add them before `git init`. Gate 1 and Gate 3 run `node .claude/scripts/check-secret-commit.mjs hygiene .` and block the hop if `env.php` is not ignored or a secret path is tracked. Optional pre-commit and pre-push hooks and the CI check reject commits that add these paths or crypt-key and database-credential content. Do not push agent working branches until a human has reviewed `git show --stat` for every commit. If a key may have been committed, follow [docs/key-exposure-runbook.md](docs/key-exposure-runbook.md) (High severity; rotation with `bin/magento encryption:key:change`, CLI only from 2.4.8, is human-run).
 - Production deployment, infrastructure changes and encryption-key operations remain human-controlled.
+- The toolkit starts no network listener or bridge: its only channel is a child process on your terminal ([docs/local-channel-inventory.md](docs/local-channel-inventory.md)). For any local helper, editor extension or agent host you run beside it, stop it when no upgrade is active and do not browse untrusted sites while logged in through `aio login` or with Composer credentials mounted (for example the Warden `~/.composer` mount); a web page can reach local services through cross-origin requests or DNS rebinding.
 - Reports and successful scans are not proof of compatibility or production readiness.
 
 Reports are self-contained local files in your Commerce project. Read the [security guidance](docs/security-migration.md)

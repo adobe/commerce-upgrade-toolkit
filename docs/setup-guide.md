@@ -145,7 +145,13 @@ aio commerce upgrade tools-setup --agent "GitHub Copilot"
 | --- | --- |
 | `--agent`, `-a` | `GitHub Copilot` or `Claude Code`; prompts if omitted. |
 | `--project`, `-p` | Existing Commerce project; defaults to the current directory. |
-| `--tools-version`, `-v` | Exact toolkit version or npm tag; defaults to `latest`. |
+| `--tools-version`, `-v` | Exact toolkit version or npm tag; defaults to the installed plugin's own version. Use `--tools-version latest` to fetch the newest release. |
+
+Before it runs anything it downloaded, setup checks that npm resolved the tarball from the
+`@adobe/commerce-upgrade-toolkit` registry path with a sha512 integrity hash, that the version
+matches the one requested, and that `npm audit signatures` passes (registry signatures, and provenance
+where published). Any failure stops setup before the project is touched. If your npm registry mirror
+does not serve signatures, setup fails closed; use the public registry for this step.
 
 Setup verifies the installed version and managed-file integrity before reporting completion.
 The installed marker is `.github/context/.commerce-upgrade-version` for Copilot or

@@ -18,9 +18,12 @@ import { open } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openAnchoredDirectory } from './anchored-fs.mjs';
 
+// Local interpreter caches must never be shipped into a project's installed scripts.
+const skipBytecode = src => path.basename(src) !== '__pycache__';
+
 export async function copyIfExists(from, to) {
   if (await fs.pathExists(from)) {
-    await fs.copy(from, to, { overwrite: true });
+    await fs.copy(from, to, { overwrite: true, filter: skipBytecode });
     return true;
   }
   return false;
@@ -49,7 +52,7 @@ export async function copyDirFull(sourceDir, destDir, label, { pruneIfSourceMiss
     const sourceBasenames = new Set(await fs.readdir(sourceDir));
     await pruneStaleFiles(destDir, sourceBasenames);
   }
-  await fs.copy(sourceDir, destDir, { overwrite: true });
+  await fs.copy(sourceDir, destDir, { overwrite: true, filter: skipBytecode });
   copied.push(label);
   return copied;
 }
@@ -81,16 +84,16 @@ export async function copyDirSplit(sourceDir, destDir, label, projectOwned, prun
   }
 
   for (const entry of sourceEntries) {
-    if (entry.name === '.commerce-upgrade-version') continue;
+    if (entry.name === '.commerce-upgrade-version' || entry.name === '__pycache__') continue;
     const from = path.join(sourceDir, entry.name);
     const to = path.join(destDir, entry.name);
     if (projectOwned.has(entry.name)) {
       if (!await fs.pathExists(to)) {
-        await fs.copy(from, to);
+        await fs.copy(from, to, { filter: skipBytecode });
       }
       continue;
     }
-    await fs.copy(from, to, { overwrite: true });
+    await fs.copy(from, to, { overwrite: true, filter: skipBytecode });
   }
 
   copied.push(label);
@@ -108,6 +111,16 @@ export function compareVersions(a, b) {
   }
   return 0;
 }
+
+// Ignore rules that keep the Commerce encryption key, database credentials, their backups and the
+// toolkit's state out of git. Written into the project's .gitignore by setup/update.
+export const SECRET_IGNORE_ENTRIES = [
+  '/app/etc/env.php',
+  '/app/etc/env.php*',
+  '/app/etc/env.*.php',
+  '/var/commerce-upgrade/',
+  '/auth.json'
+];
 
 export function upsertGitignoreBlock(content, blockStart, blockEnd, blockBody) {
   const startIdx = content.indexOf(blockStart);
@@ -147,9 +160,10 @@ export async function assertToolkitComplete(toolRoot, agent) {
     ...guardrails.map(name => agent === 'claude-code'
       ? `${base}/guardrails/${name}.md`
       : `${base}/instructions/${name}.instructions.md`),
-    ...['write-policy.json', 'review_change_plan.py', 'normalize_uct.py', 'research_url.py',
-      'read_source.py', 'capture_uct.py',
-      'inspect_changed_php.php', 'build_plan.py', 'anchored-fs.mjs'].map(name => `${base}/scripts/${name}`),
+    ...['write-policy.json', 'review_change_plan.py', 'normalize_uct.py', 'research_url.py', 'pii_redact.py',
+      'read_source.py', 'scan_injection.py', 'capture_uct.py',
+      'inspect_changed_php.php', 'build_plan.py', 'anchored-fs.mjs',
+      'tool_audit.py', 'tool-audit-policy.json', 'tool_registry.py', 'tool-registry.json'].map(name => `${base}/scripts/${name}`),
   ];
   for (const relative of required) {
     let current = path.resolve(toolRoot);

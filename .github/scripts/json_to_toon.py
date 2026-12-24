@@ -90,4 +90,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    from tool_audit import logged_main
+    logged_main("json_to_toon", main)

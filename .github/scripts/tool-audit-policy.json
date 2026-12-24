@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "allowedTools": [
+    "assess_tools",
+    "build_plan",
+    "capture_uct",
+    "composer_probe",
+    "json_to_toon",
+    "normalize_uct",
+    "read_source",
+    "research_url",
+    "review_change_plan",
+    "scan_injection",
+    "security_gate",
+    "tool_audit",
+    "tool_registry",
+    "uct_runner"
+  ],
+  "subcommandTools": ["security_gate", "review_change_plan", "research_url", "tool_registry"],
+  "exitStatus": {
+    "security_gate": {"2": "blocked", "3": "pending-approval"},
+    "review_change_plan": {"2": "blocked"},
+    "tool_registry": {"2": "blocked"},
+    "scan_injection": {"2": "blocked"}
+  },
+  "invalidExitCodes": {
+    "security_gate": [1],
+    "review_change_plan": [1],
+    "tool_registry": [1],
+    "scan_injection": [1]
+  },
+  "sessionIdleSeconds": 1800,
+  "redaction": {
+    "sensitiveKeyPattern": "(?i)(pass(word|wd)?|secret|token|api[-_]?key|authori[sz]ation|credential|cookie|session[-_]?id|private|bearer|e-?mail|phone|ssn|card|crypt|(^|[-_])key($|[-_]))",
+    "sensitiveValuePatterns": [
+      "(?i)bearer\\s+\\S+",
+      "eyJ[\\w-]{10,}\\.[\\w-]{10,}\\.[\\w-]+",
+      "-----BEGIN [A-Z ]+-----",
+      "\\b(?:ghp|gho|ghs|github_pat|xox[abprs]|sk|AKIA)[-_A-Za-z0-9]{16,}",
+      "[A-Za-z][A-Za-z0-9+.-]*://[^/\\s:@]+:[^/\\s@]+@",
+      "[\\w.+-]+@[\\w-]+\\.[\\w.-]+"
+    ],
+    "maxStringLength": 120,
+    "maxItems": 20,
+    "maxDepth": 3
+  },
+  "alerts": {
+    "volumePerMinute": 100,
+    "consecutiveFailures": 5,
+    "validationFailures": {"count": 5, "windowSeconds": 300},
+    "baseline": {"minHistory": 50, "spikeFactor": 3, "windowSeconds": 300}
+  }
+}
