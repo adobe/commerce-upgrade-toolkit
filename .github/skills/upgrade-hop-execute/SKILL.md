@@ -139,6 +139,17 @@ Before any human rotation, the human confirms an external `env.php` backup and a
 references) and that previous keys will stay in the `crypt/key` list. After rotation the verification covers
 the extended decrypt and Vault checklist in `encryption-and-passwords`; any failed decrypt fails the hop and
 starts the rollback in `docs/upgrade-rollback-runbook.md`.
+Gate 4 is verify-only: it never runs, approves or schedules a key command, and an agent plan that contains one is
+rejected and routed to the human runbook in `docs/key-rotation-runbook.md`. Before rotation it needs the human's
+`key_version_audit.py precheck` evidence (same environment for the target, DB dump and `env.php` backup, a pair
+taken together, sample rows from `core_config_data`, `vault_payment_token` and integration secrets decrypting) and
+the declared third-party encrypted-column inventory; a local or Docker copy is never the rotation target. After
+rotation, report three separate statuses from the `key_version_audit.py audit` evidence in
+`.commerce-upgrade/review/key-version-audit.json`: (1) whether a new key is active, (2) rows still under an old
+key version by table, (3) whether old keys remain in `crypt/key`. "New key appended" is never "remediation
+complete": while (2) is above zero, (3) is true, coverage is `UNVERIFIED` or credential revocation is not
+confirmed, report post-CosmicSting (CVE-2024-34102) remediation as **INCOMPLETE** and point to the key-retirement
+steps and the security fire-drill and incident-response guidance.
 
 **Writers quiesced:** before any remediation or Composer mutation, the human must confirm all
 writers for this instance are stopped. Removing a Magento cron entry alone does not establish that

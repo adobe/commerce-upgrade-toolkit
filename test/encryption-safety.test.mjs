@@ -1101,3 +1101,26 @@ test('both flavour scanners detect the same unsafe untracked file', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ENC_AGENT_KEY_ROTATION flags an unmarked executable key-rotation command in agent surfaces', () => {
+  const dir = makeRepo();
+  try {
+    mkdirSync(join(dir, '.claude', 'skills'), { recursive: true });
+    mkdirSync(join(dir, '.claude', 'scripts'), { recursive: true });
+    mkdirSync(join(dir, '.claude', 'commands'), { recursive: true });
+    mkdirSync(join(dir, 'docs'), { recursive: true });
+    const key = ['encryption', 'key', 'change'].join(':');
+    const reencrypt = ['encryption', 'data', 're-encrypt'].join(':');
+    writeFileSync(join(dir, '.claude', 'skills', 'unmarked.md'), `# Rotate\n\n\`\`\`bash\n{containerPrefix} bin/magento ${key}\n\`\`\`\n`);
+    writeFileSync(join(dir, '.claude', 'scripts', 'rotate.sh'), `#!/bin/sh\nbin/magento ${reencrypt} core_config_data\n`);
+    writeFileSync(join(dir, '.claude', 'commands', 'marked.md'), `<!-- human-approval: runbook -->\n\`\`\`bash\nbin/magento ${key}\n\`\`\`\n`);
+    writeFileSync(join(dir, '.claude', 'skills', 'prose.md'), `Agents never execute \`${key}\`.\n`);
+    writeFileSync(join(dir, 'docs', 'runbook.md'), `bin/magento ${key}\n`);
+    const result = runChecker(dir);
+    assert.equal(result.status, 1);
+    const hits = parseJson(result).violations.filter((v) => v.rule === 'ENC_AGENT_KEY_ROTATION').map((v) => v.file).sort();
+    assert.deepEqual(hits, ['.claude/scripts/rotate.sh', '.claude/skills/unmarked.md']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

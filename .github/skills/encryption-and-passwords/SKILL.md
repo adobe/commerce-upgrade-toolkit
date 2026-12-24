@@ -96,6 +96,7 @@ native/custom/extension coverage and tested recovery; uncovered fields block rot
 3. **Confirmed native rotation only.** Commerce generates the key; never construct/pass
    key material in argv, variables, screenshots or captures.
    CLI branch, only if available and approved:
+   <!-- human-approval: human-only runbook step, never agent-run -->
    ```bash
    {containerPrefix} bin/magento encryption:key:change
    ```
@@ -105,6 +106,7 @@ native/custom/extension coverage and tested recovery; uncovered fields block rot
    switching. Verify installed-version session invalidation; expect forced login where
    documented.
 4. **Complete re-encryption and verify coverage.** Where supported:
+   <!-- human-approval: human-only runbook step, never agent-run -->
    ```bash
    {containerPrefix} bin/magento encryption:data:list-re-encryptors
    {containerPrefix} bin/magento encryption:data:re-encrypt core_config_data sales_order_payment
@@ -125,8 +127,22 @@ native/custom/extension coverage and tested recovery; uncovered fields block rot
    cache operations, cron/consumers/integrations and storefront/API access. Record only
    non-secret outcome; toolkit never resumes services automatically.
 
+## Consistency precheck and key-version audit (verify-only evidence)
+
+Before step 1, the human records evidence that the rotation targets the environment whose database it will
+re-encrypt (never a local copy restored from another snapshot), that the DB dump and `env.php` backup were taken
+together, and that sample rows from `core_config_data`, `vault_payment_token` and integration secrets decrypt with
+the current key list. `python3 .github/scripts/key_version_audit.py precheck --input <file>` validates that
+evidence; `blocked` stops rotation. After rotation, `key_version_audit.py audit` validates the human's counts per
+key-version prefix and reports separately: new key active, rows still under an old key version by table, old keys
+remaining in `crypt/key`. Never report "new key appended" as remediation complete; any residue, retained old key,
+undeclared coverage or unconfirmed credential revocation means post-CosmicSting (CVE-2024-34102) remediation is
+**INCOMPLETE**. The helper never connects to the database, reads `env.php` or decrypts. Procedure, SQL and the
+key-retirement and fire-drill steps: `docs/key-rotation-runbook.md`.
+
 ## Custom encrypted fields — inventory before rotating
 
+Record every table and column read through `EncryptorInterface` as a `table.column` registry for the audit.
 Inventory installed third-party paths, not only app/code:
 ```bash
 {containerPrefix} composer show --installed --path --format=json

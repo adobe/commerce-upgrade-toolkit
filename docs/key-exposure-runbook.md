@@ -72,6 +72,8 @@ Work with your incident-response owner and open the incident through your normal
    and verified. Do not delete an old key before a human security reviewer signs off. See the
    `encryption-and-passwords` skill and `docs/upgrade-rollback-runbook.md` (Scenario 2), and the Adobe
    encryption-key documentation: https://experienceleague.adobe.com/en/docs/commerce-admin/systems/security/encryption-key
+   Run the precheck and the key-version audit in `docs/key-rotation-runbook.md`; a retained old key means the
+   remediation is incomplete.
 4. **Re-encrypt and rotate secrets that were readable with the old key:** payment vault tokens (re-tokenize or
    re-verify with the payment provider as that provider requires), integration and OAuth secrets and tokens,
    encrypted system configuration values and any custom encrypted columns.

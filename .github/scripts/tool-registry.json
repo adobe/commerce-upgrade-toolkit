@@ -170,12 +170,12 @@
         }
       },
       "digests": {
-        "commands": "83f588b9443e3ec24936f9e564a155393f1c2b304fcbbc68341d7cb3f8303737",
+        "commands": "887280b33e9541063dd5fd27e6433fcbb789faf3deaf91e60a9f52d082573548",
         "guardrails": "cc7472e8d724ccf6bbd74254d43ddaa6faeaeb0d5c580f4112de96cf34043992",
-        "hooks": "47551c4307b536c3b4c4abeb9260a4ae16bce2cffb6a90e982d40e1894cb6d5f",
-        "skills": "0e3d21c95c89149b4fb210328bc0babc4733194c4c87b1a5aca5eb87509b9349"
+        "hooks": "e00995a8cfb8de74cf6151e9c8d784ec740378ecd229fb6a360d64d084eda40a",
+        "skills": "83f61a38b6a6e4a8cf76588b3287506a61fdc4e718f6fb479a87f5411d5273f0"
       },
-      "settingsSha256": "1dc27c17c408c403d5f618b939107454d17b2c9aa3cdfd7ec6ddeec4a549bb8b"
+      "settingsSha256": "0ca8a9b34e42f4ea70ca9cb97cb098ce4f2a62b6556e61e544421cb712873333"
     },
     ".github": {
       "agents": {
@@ -282,9 +282,9 @@
         }
       },
       "digests": {
-        "hooks": "e3d2b0f77731291a60066b0ed889190913b238dc4da36c6fdd41547e52e88d8b",
+        "hooks": "3310f20fe33d681d353c90aa7b38c1fd1cefc0a802c4a65e73f16d806fe348c2",
         "instructions": "db892cde8b0aba49a91e7d624cd68ffdc9a3d8bedde997f5e0ae0bfa3d7304f1",
-        "skills": "ba1d193b01cee44da637338c65aacfb8218dd02b470a04720ca52e22bbef5145"
+        "skills": "a4b929d9fa51807c47344b10db9c7dc47eace7cfe6e48ec6f94be2ef5341abb1"
       },
       "settingsSha256": "4e8a66a092c79f8fb4de1db5d8f0fb0aa3fd82a4fcc6deeede185d9bb2f0649d"
     }
@@ -418,11 +418,11 @@
       "allowedActions": [
         "read-git-diff"
       ],
-      "approvedAt": "2026-12-23",
+      "approvedAt": "2026-12-24",
       "approvedBy": "cod74870_adobe",
       "file": "check-encryption-changes.mjs",
       "kodiakScan": "pending",
-      "lastReviewed": "2026-12-23",
+      "lastReviewed": "2026-12-24",
       "parameters": {
         "flags": [
           "--base"
@@ -437,7 +437,7 @@
         "commerce-devops-engineer",
         "commerce-qa-engineer"
       ],
-      "sha256": "8a217175ab70f10159e81c2fe76adb6e896e747bf61b45855893478d5d5f851b",
+      "sha256": "5810858a4ec07fecc2b799ec77b36edbe2337bcc620021c6181d2a9c665cd041",
       "source": "internal:scripts/check-encryption-changes.mjs",
       "threatForgeReview": "pending",
       "version": "1.0.16"
@@ -527,6 +527,38 @@
       ],
       "sha256": "b7a776b8832bf5c2b73489b165094fbb908326d3528da085acfe7479d28789ab",
       "source": "internal:scripts/json_to_toon.py",
+      "threatForgeReview": "pending",
+      "version": "1.0.16"
+    },
+    "key_version_audit": {
+      "allowedActions": [
+        "validate-evidence",
+        "print-readonly-sql",
+        "write-review-evidence"
+      ],
+      "approvedAt": "2026-12-24",
+      "approvedBy": "cod74870_adobe",
+      "file": "key_version_audit.py",
+      "kodiakScan": "pending",
+      "lastReviewed": "2026-12-24",
+      "parameters": {
+        "flags": [
+          "--column",
+          "--input",
+          "--project-root"
+        ]
+      },
+      "requiresApproval": false,
+      "riskTier": "low",
+      "roles": [
+        "orchestrator",
+        "commerce-upgrade-analyst",
+        "commerce-developer",
+        "commerce-devops-engineer",
+        "commerce-qa-engineer"
+      ],
+      "sha256": "75aa0243431eb4ec23b826c7e8ef0d6368cde7b4c0596878875c2f63e6973c93",
+      "source": "internal:scripts/key_version_audit.py",
       "threatForgeReview": "pending",
       "version": "1.0.16"
     },

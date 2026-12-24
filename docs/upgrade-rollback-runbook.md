@@ -26,6 +26,8 @@ and hosting profile; see the Adobe Commerce upgrade and Cloud documentation on E
 3. Verify with the extended checklist in the `encryption-and-passwords` skill (decrypt all `Encrypted` config
    values and custom columns, sandbox Vault token reuse).
 4. Keep writers stopped until a human security reviewer signs off.
+5. Restore the pair **before** `setup:upgrade`, DI compile and static content deploy continue. Key retirement and
+   the key-version audit are in `docs/key-rotation-runbook.md`.
 
 ## Scenario 3: weakened authorization or payment change merged
 
@@ -40,5 +42,5 @@ Commerce incident-response process. Record timeline, commits, gate records and r
 
 ## Fire drills (deployment-side)
 
-Practise Scenario 1 and Scenario 2 on a cloned staging environment with sandbox payment credentials, and add them
+Practise Scenario 1 and Scenario 2 (and the two key scenarios in `docs/key-rotation-runbook.md`) on a cloned staging environment with sandbox payment credentials, and add them
 to the team's incident-readiness programme.

@@ -64,7 +64,7 @@ const SHELL_META = /[;&|<>`\n\r]|\$\(|\$\{/;
 const CONTAINER_PREFIX = String.raw`(?:warden\s+shell\s+--\s+|docker\s+compose\s+exec\s+(?:-T\s+)?[\w.-]+\s+|docker\s+exec\s+(?:-\w+\s+)*[\w.-]+\s+|bin\/cli(?:notty)?\s+)?`;
 const SCRIPT_DIR = String.raw`\.(?:claude|github)\/scripts\/`;
 const BROKER_ALLOW = [
-  String.raw`python3?\s+${SCRIPT_DIR}(?:normalize_uct|json_to_toon|capture_uct|composer_probe|uct_runner|read_source|research_url|review_change_plan|build_plan|security_gate|tool_audit|scan_injection|tool_registry)\.py(?:\s.*)?`,
+  String.raw`python3?\s+${SCRIPT_DIR}(?:normalize_uct|json_to_toon|capture_uct|composer_probe|uct_runner|read_source|research_url|review_change_plan|build_plan|security_gate|tool_audit|scan_injection|tool_registry|key_version_audit)\.py(?:\s.*)?`,
   String.raw`node\s+${SCRIPT_DIR}(?:assess_tools|check-encryption-changes|check-secret-commit)\.mjs(?:\s.*)?`,
   String.raw`bin\/magento\s+(?:--version|setup:di:compile|setup:db:status|module:status|upgrade:check)(?:\s.*)?`,
   String.raw`vendor\/bin\/(?:phpcs|phpunit)(?:\s.*)?`,
@@ -156,6 +156,7 @@ const DUMP_COMMANDS = [
   [/\bconfig:show\s*(?:$|[;&|)])/, 'unscoped config:show prints encrypted and sensitive configuration; pass a specific path'],
   [/\b(?:app:config:dump|db:dump|setup:backup|mysqldump|mariadb-dump|pg_dump)\b/, 'database and configuration dumps can contain customer PII and secrets'],
   [/\b(?:mysql|mariadb)\b[^\n]*\b(?:customer_\w+|sales_order\w*|quote\w*|admin_user\w*|oauth_\w+|core_config_data|vault_payment_token|newsletter_subscriber)\b/i, 'queries against customer, order, admin and credential tables are blocked'],
+  [/\bmagento\s+(?:encryption:key:change|encryption:data:re-encrypt|crypt:key:rotate)\b/, 'encryption key rotation and re-encryption are human-only operations; write a human-run runbook instead'],
   [/\bdocker\s+inspect\b(?![^\n]*\.Mounts)/, 'docker inspect output can contain container environment secrets'],
 ];
 

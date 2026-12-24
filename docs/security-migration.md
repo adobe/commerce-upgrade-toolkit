@@ -403,7 +403,11 @@ Passwords are one-way hashes and independent of the two-way crypt key. Neither a
 bump nor research alone authorizes key rotation or a no-rotation decision. Human operators
 review exact environment/action, protected backups, recovery and verification, then perform
 any supported `encryption:key:change`, `crypt:key:rotate` or Admin operation themselves.
-Agents never directly write env.php/secrets or auto-execute key commands. Auth/payment config
+Agents never directly write env.php/secrets or auto-execute key commands: the `guard-tool-use` hook and
+`settings.json` deny `encryption:key:change`, `encryption:data:re-encrypt` and `crypt:key:rotate`, and the CI
+encryption-safety check (`ENC_AGENT_KEY_ROTATION`) fails a change that adds one to agent rules, scripts or
+workflows without a `human-approval:` marker. Gate 4 is verify-only and reports new-key-active, residual
+old-key rows by table and retained old keys separately (`docs/key-rotation-runbook.md`). Auth/payment config
 changes additionally need exact-action approval and security review. Record only non-secret
 provenance and verification metadata.
 

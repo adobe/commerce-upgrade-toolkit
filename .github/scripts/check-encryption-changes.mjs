@@ -16,7 +16,8 @@ SPDX-License-Identifier: Apache-2.0
 //
 // Usage: node .claude/scripts/check-encryption-changes.mjs [--base <ref>]
 //
-// Scans NEW/changed PHP, PHTML and di.xml content; env.php touches are blocked path-only
+// Scans NEW/changed PHP, PHTML and di.xml content, plus agent rules/skills/commands/hooks/scripts/workflows
+// for an executable key-rotation command without a human-approval marker; env.php touches are blocked path-only
 // (including deletions, without reading configuration). Never scans pre-existing untouched
 // lines) across three always-checked sources — staged, working tree, and untracked files —
 // plus, when --base is given, the committed diff from merge-base(<ref>, HEAD) to HEAD. Each
@@ -192,10 +193,33 @@ const MULTILINE_RULES = [
         (!lowerTag.startsWith('<type') || /<plugin\b/i.test(tag));
     },
   },
+  {
+    // Agent rules, skills, commands, hooks, scripts and workflows must not carry an executable key-rotation
+    // command unless a human-approval marker sits on the same line or within the preceding lines (the
+    // human-only runbook). Prose that merely names the command is not an invocation and is not flagged.
+    id: 'ENC_AGENT_KEY_ROTATION',
+    appliesTo: (file) => isAgentSurface(file),
+    pattern: /\bmagento\s+(?:encryption:key:change|encryption:data:re-encrypt|crypt:key:rotate)\b/gi,
+    matches: (match, content) => {
+      const upTo = content.slice(0, match.index + match[0].length).split('\n');
+      return !upTo.slice(-HUMAN_APPROVAL_WINDOW).some((line) => HUMAN_APPROVAL_MARKER.test(line));
+    },
+  },
 ];
 
 // env.php and the backup copies of it (env.php.bak, env.php~, env.bak.php, env.php.20260101).
 const ENV_PHP_OR_BACKUP = /(^|[/\\])env(?:[._-](?:bak|backup|old|orig|save|copy)[\w.~-]*)?\.php(?:[._~-][\w.~-]*)?$/i;
+
+const HUMAN_APPROVAL_MARKER = /human-approval\s*:/i;
+const HUMAN_APPROVAL_WINDOW = 7;
+const AGENT_SURFACE = /^(?:\.claude|\.github)\/(?:skills|agents|commands|hooks|scripts|guardrails|instructions|prompts|workflows)\/|^(?:CLAUDE|AGENTS)\.md$|^\.github\/copilot-instructions\.md$/;
+// The guard hook, this checker and the permission lists name the commands in order to deny them.
+const AGENT_SURFACE_EXEMPT = /(?:^|\/)(?:guard-tool-use\.mjs|check-encryption-changes\.mjs)$/;
+
+function isAgentSurface(file) {
+  const path = file.replace(/\\/g, '/');
+  return AGENT_SURFACE.test(path) && !AGENT_SURFACE_EXEMPT.test(path) && /\.(?:md|mjs|js|py|sh|ya?ml|json|txt)$/i.test(path);
+}
 
 function isEnvPhp(file) {
   return ENV_PHP_OR_BACKUP.test(file);
@@ -311,7 +335,7 @@ function parseNameStatus(raw) {
 }
 
 function relevantFile(path) {
-  return /\.(php|phtml)$/i.test(path) || /(^|[/\\])di\.xml$/i.test(path) || isEnvPhp(path);
+  return /\.(php|phtml)$/i.test(path) || /(^|[/\\])di\.xml$/i.test(path) || isEnvPhp(path) || isAgentSurface(path);
 }
 
 function parseAddedRanges(diffText) {

@@ -65,7 +65,8 @@ test('settings and Copilot hook wiring keep the guard installed', () => {
   assert.match(entry.matcher, /MultiEdit/)
   assert.equal(entry.hooks[0].command, 'node .claude/hooks/guard-tool-use.mjs')
   for (const rule of ['Bash(git push *)', 'Bash(git commit *)', 'Bash(gh *)', 'MultiEdit(vendor/**)',
-    'Write(lib/internal/Magento/**)', 'Write(setup/**)', 'Bash(sed -i* vendor/*)', 'Read(app/etc/env.php)']) {
+    'Write(lib/internal/Magento/**)', 'Write(setup/**)', 'Bash(sed -i* vendor/*)', 'Read(app/etc/env.php)',
+    'Bash(*bin/magento encryption:key:change*)', 'Bash(*bin/magento encryption:data:re-encrypt*)', 'Bash(*bin/magento crypt:key:rotate*)']) {
     assert.ok(settings.permissions.deny.includes(rule), rule)
   }
   assert.ok(!settings.permissions.allow.some(rule => /git (push|commit|add|reset)/.test(rule)))
@@ -136,12 +137,12 @@ test('guard blocks reads of secret and PII sources and dumps, but not toolkit co
     'docker compose exec phpfpm cat app/etc/env.php', 'less var/log/exception.log', 'tail -f var/log/system.log',
     'cat ~/.composer/auth.json', 'xargs cat < .env', 'cat backup.sql.gz', 'printenv', 'env', 'env | sort',
     'bin/magento config:show', 'bin/magento app:config:dump', 'mysqldump magento',
-    'mysql -e "select email from customer_entity"', 'docker inspect phpfpm', 'cat id_rsa', 'cat certs/site.pem']) {
+    'mysql -e "select email from customer_entity"', 'docker inspect phpfpm', 'bin/magento encryption:key:change', 'docker compose exec phpfpm bin/magento encryption:data:re-encrypt core_config_data', 'php bin/magento crypt:key:rotate', 'cat id_rsa', 'cat certs/site.pem']) {
     assert.equal(bash(command), false, command)
   }
   for (const command of ['bin/magento config:show catalog/search/engine', 'env PHP_MEMORY_LIMIT=2G php -v',
     'ls app/etc/env.php', 'cat .env.sample', 'docker inspect --format "{{json .Mounts}}" phpfpm',
-    'bin/magento --version', 'bin/magento module:status', 'cat app/code/A/B/etc/di.xml', 'git status --porcelain']) {
+    'bin/magento --version', 'bin/magento encryption:data:list-re-encryptors', 'bin/magento module:status', 'cat app/code/A/B/etc/di.xml', 'git status --porcelain']) {
     assert.equal(bash(command), true, command)
   }
   for (const [tool, input] of [['Read', { file_path: 'app/etc/env.php' }], ['View', { path: '/p/auth.json' }],
