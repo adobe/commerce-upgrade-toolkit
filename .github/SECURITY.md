@@ -37,6 +37,17 @@ allowlisted toolkit routines (see `docs/guardrail-enforcement.md`). If a session
 command you did not expect, stop it and rotate the repo.magento.com keys and any secrets
 that were reachable (`docs/injection-ir-runbook.md`).
 
+**Local helpers and bridges.** This toolkit starts no network listener or bridge; its only channel is a
+child process on inherited stdio (`docs/local-channel-inventory.md`). Editors, agent hosts and other
+helpers installed next to it may run their own local services. Stop any such helper or agent session
+when no upgrade is active. Do not browse untrusted sites while a session is logged in through `aio login`
+or has Composer credentials mounted (for example the Warden `~/.composer` mount): a web page can attack a
+local service through cross-origin requests or DNS rebinding. Prefer the Linux development container over
+the host. If you find a listener that binds `0.0.0.0` or accepts requests without a per-session secret,
+report it as a vulnerability. If a local helper was reachable by an untrusted page or process, follow the
+bridge-compromise scenario in `docs/injection-ir-runbook.md` (revoke `aio` sessions and Composer keys,
+rotate the database credentials and the crypt key).
+
 **Known issue (High): Commerce encryption key in git history.** `app/etc/env.php` holds the crypt key
 (payment vault tokens, API and OAuth secrets) and the database credentials. A project whose ignore rules do
 not cover `env.php`, its backups or the toolkit state directories (`.commerce-upgrade/`,

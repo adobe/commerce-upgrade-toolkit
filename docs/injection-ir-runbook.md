@@ -62,3 +62,35 @@ Human-operated; agents never perform these steps.
 5. Remove or replace the malicious package; report it to the vendor and Adobe security;
    notify affected merchants per the Commerce IR readiness template.
 6. Record the outcome in the Security Fire Drill (internal wiki).
+
+## IR scenario: local helper or bridge compromise
+
+Human-operated; agents never perform these steps. Trigger: an unexpected local listener or an
+unauthenticated route in a helper, extension or bridge that drives toolkit downloads, environment
+setup or agent runs (see [local-channel-inventory.md](local-channel-inventory.md)), or a request to
+such a helper that the developer did not make. This toolkit ships no listener, so the usual source is a
+separately installed component; the response is the same.
+
+1. Contain: stop the helper and the agent session, disconnect the machine from untrusted networks if a
+   browser page is suspected, and preserve `.commerce-upgrade/audit-log.jsonl`, `tool-audit.jsonl` and
+   `agent-commands.jsonl`. Run `tool_audit.py verify` and `alerts`.
+2. Scope: from the logs, list commands that ran after the first request the developer did not make,
+   including toolkit downloads, `composer_probe.py` resolve or fetch, `uct_runner.py` launches and
+   `bin/magento` calls. Check the project and `vendor/` with `git status` and `git diff`.
+3. Revoke sessions: log out of `aio` (`aio auth logout`) and revoke the Adobe I/O and IMS sessions for
+   the account in the Adobe admin tools. Treat any `aio` token present on the machine as exposed.
+4. Rotate credentials reachable from the host or container: the repo.magento.com Composer keys (revoke
+   them in the Commerce Marketplace account and issue new ones), third-party extension license keys,
+   Git and SSH keys, and the database, Redis and search credentials of the affected development
+   projects.
+5. Encryption key: if a real `app/etc/env.php` was present, assume the crypt key is exposed. A human
+   rotates and re-encrypts it, then retires the old key, following
+   [key-rotation-runbook.md](key-rotation-runbook.md) and [key-exposure-runbook.md](key-exposure-runbook.md).
+   Agents never read or rotate the key.
+6. Toolkit: if the toolkit package or its installer was the entry point, publish a fixed version
+   through the protected release workflow and deprecate affected versions
+   ([release-security-runbook.md](release-security-runbook.md)), then have developers run
+   `aio commerce-upgrade update`.
+7. Notify affected merchants per the Commerce IR readiness template, and record the outcome in the
+   Security Fire Drill (internal wiki) with severity and SLA from the Commerce vulnerability
+   prioritization policy.

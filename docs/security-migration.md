@@ -336,6 +336,18 @@ commands after untrusted content is read; see `docs/guardrail-enforcement.md` fo
 model and `docs/injection-ir-runbook.md` for the response if a session ran an unexpected command
 (rotate the repo.magento.com keys).
 
+## Local listeners and bridges
+
+The toolkit ships no network listener, bridge or MCP server: its only channel is a child process on
+inherited stdio, so a browser page or another local process has no endpoint to call. The result,
+the high-impact action gates, the release blockers and the controls any future listener must meet
+(loopback or Unix-socket bind, 256-bit per-session token, `Host` and `Origin` checks, no CORS,
+POST-and-JSON only, failure rate limiting, generic errors) are in
+[local-channel-inventory.md](local-channel-inventory.md). `npm run check:listeners` fails CI if a
+listener, wildcard bind, permissive CORS header or remote MCP endpoint is added without them.
+A bridge that lives in a separately installed component is outside this package and must be
+inventoried by its owners; the incident response is in `docs/injection-ir-runbook.md`.
+
 ## Installing and updating the toolkit (npm supply chain)
 
 The `aio` plugin and `tools-setup` run on the developer's host inside the Commerce project

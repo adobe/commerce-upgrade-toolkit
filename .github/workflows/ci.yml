@@ -64,6 +64,9 @@ jobs:
       - name: Workflow supply-chain policy
         run: npm run check:workflows
 
+      - name: Local listener policy (no bridge, no wildcard bind, no CORS)
+        run: npm run check:listeners
+
       - name: Secret-commit guard (env.php, backups, crypt key)
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
