@@ -442,6 +442,32 @@
       "threatForgeReview": "pending",
       "version": "1.0.16"
     },
+    "check-secret-commit": {
+      "allowedActions": [
+        "read-git-diff"
+      ],
+      "approvedAt": "2026-12-24",
+      "approvedBy": "cod74870_adobe",
+      "file": "check-secret-commit.mjs",
+      "kodiakScan": "pending",
+      "lastReviewed": "2026-12-24",
+      "parameters": {
+        "flags": []
+      },
+      "requiresApproval": false,
+      "riskTier": "low",
+      "roles": [
+        "orchestrator",
+        "commerce-upgrade-analyst",
+        "commerce-developer",
+        "commerce-devops-engineer",
+        "commerce-qa-engineer"
+      ],
+      "sha256": "9f209427409f9599d84464bd03c04fc168549ed2b4a0d500ff8d5fb36f50e60d",
+      "source": "internal:scripts/check-secret-commit.mjs",
+      "threatForgeReview": "pending",
+      "version": "1.0.16"
+    },
     "composer_probe": {
       "allowedActions": [
         "composer-metadata-read",
